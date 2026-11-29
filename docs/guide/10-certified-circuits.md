@@ -449,13 +449,13 @@ The walk needs, for every pair, the slot of its monomial among the slots the wir
 - for each layer, the number of its wires;
 - for each wire, the number of its slots.
 
-The gadget instances are added by the catalogue's block, #222, in a section of their own.
+The catalogue's bindings come after the counts, in a section of their own (version 3 of the format, ADR 0095): for each binding point of the required set a declared variable or none, and for each required assertion the circuit's term that realises it. The walk reads none of it; the catalogue's check does, and a wrong binding makes it refuse.
 
 It carries no coefficient, no meaning, no kind and no fact: those are computed from the circuit. A wrong count makes the walk refuse; it cannot make a false fact, because a fact is what the circuit's own terms collect.
 
 The certificate also carries the identifier of the circuit it was made for. The checker's driver, `Circuit_Check`, compares it with the circuit's and refuses a mismatch (`Wrong_Circuit`): a guard against passing the wrong file, no part of the theorem. The link between certificate and circuit that the statement rests on is the structure the walk checks and the digests of register row T9.
 
-The bytes are in `src/circuit_certificates.ads`: the magic `LFCK`, version 2, the identifier, then each layer in the order of the walk with its counts, all integers in ULEB128 as in the circuit file. `Circuit_Certificates.Read` refuses any other bytes with a status of its own.
+The bytes are in `src/circuit_certificates.ads`: the magic `LFCK`, version 3, the identifier, then each layer in the order of the walk with its counts, then the section of bindings, all integers in ULEB128 as in the circuit file, the bindings as differences from the previous one. `Circuit_Certificates.Read` refuses any other bytes with a status of its own. Version 2, the counts without the section, is refused with `Old_Version`, so a certificate without bindings is never taken for one with an empty section.
 
 **Why there is no hint.** ADR 0093 had the certificate name each pair's slot as well, to spare the search. On the registered hash circuit, all but 32 of the 7,666,061 pairs open a new slot. That certificate was 14.4 MB, and the search it spared costs 1.5 comparisons per pair. ADR 0094 withdrew the hint.
 
@@ -678,6 +678,8 @@ The cases, one per check of `Accepts` and one per status of the certificate's re
 | over the inputs | honest, on an instance with `Max_Vars` 3, below the four inputs | `Too_Many_Vars` |
 | another circuit | one byte of the circuit identifier changed | `Wrong_Circuit` |
 | the reader | a wrong magic, a wrong version, a file cut short, an integer of five bytes, a count over its bound, a byte after the end | `Bad_Magic`, `Bad_Version`, `Truncated`, `Bad_Integer`, `Bound_Exceeded`, `Trailing` |
+| the reader, version 2 | the walk's counts without the section of bindings | `Old_Version` |
+| the reader, the bindings | an honest section, accepted with the counts; the section cut short, inside the bindings and inside the assertions; more binding points than `Max_Bindings`, more assertions than `Max_Required`; a bound variable below 1 and one above the reader's bound; a term numbered 0; a byte after the section | `Accepted`; `Truncated` (twice); `Too_Many_Bindings` (twice); `Bound_Exceeded` (three times); `Trailing` |
 
 One check of `Accepts` needs a word. **`Spans_Ok`** has no hostile certificate file: `Circuit_Certificates.Read` computes the spans from the counts, and its postcondition gives `Spans_Ok` whenever it returns `Ok`. The walk's check is for a certificate built otherwise, and the harness builds one: the honest certificate of `c1` copied into a record with one wire more after the last span. `Spans_Ok` refuses it, since the spans must end at the last entry, and the walk refuses it with `Cert_Mismatch`; the copy without the tail is accepted.
 

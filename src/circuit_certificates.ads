@@ -1,5 +1,5 @@
 --  Circuit_Certificates: the certificate of the circuit checker as data
---  (ADR 0093, ADR 0094), and its reader from bytes.
+--  (ADR 0093, ADR 0094, ADR 0095), and its reader from bytes.
 --
 --  For each layer, in the order of the walk (from the last layer, which
 --  reads the inputs, to layer 0), the certificate gives each wire's
@@ -7,25 +7,39 @@
 --  pair's slot among its wire's slots (ADR 0094). It carries no
 --  coefficient, no meaning, no kind and no fact either: the checker
 --  computes them from the circuit, and a wrong count makes it refuse.
---  The gadget instances are added by the catalogue's block, in a section
---  of their own.
+--
+--  Version 3 adds the bindings of the catalogue (ADR 0095), untrusted
+--  as the counts are: for each binding point of the required set, in
+--  its order, a declared variable or none; for each required assertion,
+--  the circuit's term that realises it. The catalogue's check reads them
+--  against the circuit and refuses a wrong one; a wrong binding can make
+--  it refuse, not accept.
 --
 --  The bytes, all integers ULEB128 as in the circuit file (Uleb128):
 --
 --    "LFCK"  magic
---    2       version
+--    3       version
 --    32      the identifier of the circuit the certificate is for
 --    NL      the number of layers
 --    then, for each layer from the last to 0:
 --      NW      its wires (the layer's outputs)
 --      NW times: the wire's slot count
+--    NB      the binding points
+--    NB times: 0 for none, or 1 + the zigzag of the bound variable less
+--              the previous bound variable (0 before the first)
+--    NA      the required assertions
+--    NA times: the zigzag of the term less the previous term (0 before
+--              the first); terms are numbered from 1 over the layers in
+--              the order of the walk, and in a layer in the file's order
 --
---  and nothing after. Read refuses a file that does not follow it, or
---  whose counts exceed the bounds below, with a status of its own.
+--  and nothing after. The zigzag of d is 2 d for d >= 0 and -2 d - 1
+--  for d < 0. Read refuses a file that does not follow it, or whose
+--  counts exceed the bounds below, with a status of its own; a file of
+--  version 2, the walk's counts alone, with Old_Version.
 --
---  Documentation: docs/guide/10-certified-circuits.md, Section 3.
---  Decisions: ADR 0091 (the certificate), ADR 0093 (the model), ADR 0094
---  (no hints).
+--  Documentation: docs/guide/10-certified-circuits.md, Section 3 and
+--  the section on the catalogue. Decisions: ADR 0091 (the certificate),
+--  ADR 0093 (the model), ADR 0094 (no hints), ADR 0095 (the bindings).
 --
 --  Proof status: Silver (absence of run-time errors on any bytes, and
 --  the Post of Read). Nothing here relates the certificate to a circuit:
@@ -58,6 +72,12 @@ package Circuit_Certificates is
    --  overflow.
    subtype Capacity is Positive range 1 .. 2 ** 26;
 
+   --  The catalogue's capacities for the bindings (ADR 0095, the limits),
+   --  and the largest variable or term a binding may name.
+   Max_Bindings : constant := 2 ** 21;
+   Max_Required : constant := 2 ** 19;
+   Max_Ref      : constant := 2 ** 26;
+
    subtype Layer_Count is Natural range 0 .. Max_Layers;
    subtype Slot_Count is Natural range 0 .. Max_Count;
 
@@ -70,14 +90,26 @@ package Circuit_Certificates is
 
    type Count_Array is array (Natural range <>) of Slot_Count;
 
+   --  A binding: 0 for none, or a variable.
+   subtype Binding is Natural range 0 .. Max_Ref;
+   type Binding_Array is array (Natural range <>) of Binding;
+   --  A term of the circuit, numbered from 1.
+   subtype Term_Ref is Positive range 1 .. Max_Ref;
+   type Term_Ref_Array is array (Natural range <>) of Term_Ref;
+
    --  Layers (I) is the I-th layer of the walk: the circuit's layer
    --  NL - I. The spans tile the array of counts in that order;
    --  First_Wire is an offset: wire J of the layer (from 0) is
-   --  Counts (First_Wire + J + 1).
-   type Certificate (NL : Layer_Count; NW : Natural) is record
+   --  Counts (First_Wire + J + 1). Bindings and Asserts are the
+   --  catalogue's section, in the order of the required set.
+   type Certificate
+     (NL : Layer_Count; NW : Natural; NB : Natural; NA : Natural)
+   is record
       Circuit_Id : Bytes_32;
       Layers     : Span_Array (1 .. NL);
       Counts     : Count_Array (1 .. NW);
+      Bindings   : Binding_Array (1 .. NB);
+      Asserts    : Term_Ref_Array (1 .. NA);
    end record;
 
    --  The spans tile the array, layer after layer, from the first entry
@@ -101,12 +133,16 @@ package Circuit_Certificates is
 
    type Status is
      (Ok,
-      Bad_Magic,       --  not "LFCK"
-      Bad_Version,     --  a version other than 2
-      Truncated,       --  the bytes end inside the certificate
-      Bad_Integer,     --  an integer of more than four bytes
-      Bound_Exceeded,  --  a count beyond the capacities above
-      Trailing);       --  bytes after the certificate
+      Bad_Magic,          --  not "LFCK"
+      Old_Version,        --  version 2, without the bindings
+      Bad_Version,        --  a version other than 2 or 3
+      Truncated,          --  the bytes end inside the certificate
+      Bad_Integer,        --  an integer of more than four bytes
+      Bound_Exceeded,     --  a count, variable or term beyond the
+                          --  capacities above
+      Too_Many_Bindings,  --  more than Max_Bindings binding points or
+                          --  Max_Required assertions
+      Trailing);          --  bytes after the certificate
 
    procedure Read
      (B  : Byte_Array;
@@ -116,7 +152,10 @@ package Circuit_Certificates is
      Global => null,
      Pre    => B'First = 0,
      Post   => (St = Ok) = (K /= null)
-               and then (if St = Ok then Spans_Ok (K.all));
+               and then (if St = Ok then
+                           Spans_Ok (K.all)
+                           and then K.NB <= Max_Bindings
+                           and then K.NA <= Max_Required);
 
    procedure Free (K : in out Cert_Access) with
      Global => null,

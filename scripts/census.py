@@ -48,9 +48,11 @@ the terms of one wire, the slots of one wire and of one layer, and the
 pairs of one term's expansion.
 
 With --certificate, it also writes the certificate the walk expects
-(Circuit_Certificates, ADR 0094): for each layer, each wire's slot
-count. The certificate of the registered hash circuit in tests/vectors/
-is written this way.
+(Circuit_Certificates, ADR 0094), in version 3 (ADR 0095): for each
+layer, each wire's slot count, then an empty section of bindings. The
+walk's part of the certificate of the registered hash circuit in
+tests/vectors/ is written this way; scripts/bindings.py writes its
+bindings.
 
 Run from the repository root:
   python3 -I scripts/census.py CIRCUIT.lfc2 gf2_128|p256 [--json OUT]
@@ -98,7 +100,7 @@ def census(data, field):
 
     layers = circ["layers"]
     ninput = circ["ninput"]
-    cert = [b"LFCK", cv.uleb(2), ident, cv.uleb(len(layers))]
+    cert = [b"LFCK", cv.uleb(3), ident, cv.uleb(len(layers))]
     prev = [{0: one}] + [{i: one} for i in range(1, ninput)]
     nvar = ninput
     out = hashlib.sha256()
@@ -159,7 +161,7 @@ def census(data, field):
         "shapes": sorted([[a, b, c, n] for (a, b, c), n in shapes.items()],
                          key=lambda x: -x[3]),
         "facts_sha256": out.hexdigest(),
-        "certificate": b"".join(cert),
+        "certificate": b"".join(cert) + cv.uleb(0) + cv.uleb(0),
     }
     return "ok", res
 

@@ -100,12 +100,14 @@ check(res["facts_sha256"] == want, "zero coefficients kept: the bytes")
 check(res["kinds"] == {"linear": 1, "declared": 1},
       f"zero coefficients kept: kinds {res['kinds']}")
 
-# 4. The certificate (ADR 0094): each wire's slot count, the distinct
-#    monomials of its expansion. o0 = x1 + x2 + x1: two slots.
+# 4. The certificate (ADR 0094, version 3 of ADR 0095): each wire's slot
+#    count, the distinct monomials of its expansion, then an empty section
+#    of bindings, which scripts/bindings.py fills. o0 = x1 + x2 + x1: two
+#    slots.
 data, res = run([(3, [(0, 0, 1, 1), (0, 0, 2, 1), (0, 0, 1, 1)])], 3, 1)
 _, _, _, ident = cv.read_lfc2(FLD, data)
-want = (b"LFCK" + cv.uleb(2) + ident + cv.uleb(1)
-        + cv.uleb(1) + cv.uleb(2))
+want = (b"LFCK" + cv.uleb(3) + ident + cv.uleb(1)
+        + cv.uleb(1) + cv.uleb(2) + cv.uleb(0) + cv.uleb(0))
 check(res["certificate"] == want, "the certificate's bytes")
 
 # 5. A linear wire longer than Max_Form is declared: o0 = x1 + x2 + x3 +

@@ -304,8 +304,9 @@ do_cli() {
    cli/bin/first_step_bench --field p256 --circuit $m/${h}_sig.lfc2 --check
    #  The checker's walk on the registered hash circuit with its pinned
    #  certificate (ADR 0094), in the release build; then one changed
-   #  count of the certificate and one changed byte of the circuit, each
-   #  refused (exit status 1).
+   #  count of the certificate, one changed byte of the circuit and the
+   #  certificate in the previous version, 2, without the bindings (ADR
+   #  0095), each refused (exit status 1).
    header "cli: longfellow_check_circuit, the walk on the registered hash circuit"
    local cert=tests/vectors/certificates/${h}_hash.lfck out mut
    out="$(cli/bin/longfellow_check_circuit --field gf2_128 \
@@ -316,8 +317,39 @@ do_cli() {
       exit 1
    fi
    mut="$(mktemp -d)"
-   python3 -I -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[-1] ^= 1; open(sys.argv[2], "wb").write(d)' \
-      "$cert" "$mut/count.lfck"
+   #  The first wire's count of the first layer: after the magic, the
+   #  version, the identifier, the layer count and the layer's wire count
+   #  (one ULEB128 integer each), its low bit flipped.
+   python3 -I -c '
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+p = 4 + 1 + 32
+for _ in range(2):
+    while d[p] >= 0x80:
+        p += 1
+    p += 1
+d[p] ^= 1
+open(sys.argv[2], "wb").write(d)' "$cert" "$mut/count.lfck"
+   #  Version 2: the walk's part alone, the layers read to find where the
+   #  section of bindings starts.
+   python3 -I -c '
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+p = 4
+def nxt():
+    global p
+    v, s = 0, 0
+    while True:
+        b = d[p]; p += 1; v |= (b & 0x7F) << s; s += 7
+        if b < 0x80:
+            return v
+assert nxt() == 3, "the pinned certificate is not version 3"
+p += 32
+for _ in range(nxt()):
+    for _ in range(nxt()):
+        nxt()
+d[4] = 2
+open(sys.argv[2], "wb").write(d[:p])' "$cert" "$mut/old.lfck"
    python3 -I -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[len(d) // 2] ^= 1; open(sys.argv[2], "wb").write(d)' \
       "$m/${h}_hash.lfc2" "$mut/circuit.lfc2"
    status=0
@@ -332,6 +364,13 @@ do_cli() {
       --certificate $cert || status=$?
    if [ "$status" -ne 1 ]; then
       echo "cli: a changed byte of the circuit is not refused (exit $status)" >&2
+      exit 1
+   fi
+   status=0
+   cli/bin/longfellow_check_circuit --field gf2_128 --circuit $m/${h}_hash.lfc2 \
+      --certificate "$mut/old.lfck" || status=$?
+   if [ "$status" -ne 1 ]; then
+      echo "cli: a certificate of version 2 is not refused (exit $status)" >&2
       exit 1
    fi
    status=0
@@ -507,11 +546,19 @@ do_vectors() {
          exit 1
       fi
    done
-   #  The pinned certificate of the hash circuit (ADR 0094) is the one
-   #  census.py writes, and has the digest pinned beside it.
+   #  The walk's part of the pinned certificate of the hash circuit (ADR
+   #  0094) is the one census.py writes: census.py's certificate ends
+   #  with an empty section of bindings (two zero bytes), and the pinned
+   #  one has the same bytes before its section, which scripts/bindings.py
+   #  writes (ADR 0095). The whole file has the digest pinned beside it.
    local pinned=tests/vectors/certificates/8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121_hash.lfck
-   if ! cmp -s "$pinned" "$scratch/hash.lfck"; then
-      echo "vectors: $pinned is not the certificate census.py writes" >&2
+   if ! python3 -I -c '
+import sys
+census = open(sys.argv[1], "rb").read()
+pinned = open(sys.argv[2], "rb").read()
+sys.exit(0 if census[-2:] == b"\0\0" and pinned.startswith(census[:-2]) else 1)' \
+      "$scratch/hash.lfck" "$pinned"; then
+      echo "vectors: the walk's part of $pinned is not the one census.py writes" >&2
       exit 1
    fi
    if ! (cd tests/vectors/certificates && sha256sum -c "$(basename "$pinned").sha256"); then

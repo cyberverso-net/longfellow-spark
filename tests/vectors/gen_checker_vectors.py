@@ -55,7 +55,8 @@ def fail(msg):
 
 def parse_cert(data):
     """(identifier, layers): the inverse of cert_bytes, for honest
-    certificates only; a layer is the list of its wires' slot counts."""
+    certificates only; a layer is the list of its wires' slot counts.
+    The bindings section of census.py's certificate is empty."""
     if data[:4] != b"LFCK":
         fail("census certificate: magic")
     pos = 4
@@ -71,25 +72,55 @@ def parse_cert(data):
             if b < 0x80:
                 return v
 
-    if nxt() != 2:
+    if nxt() != 3:
         fail("census certificate: version")
     ident = data[pos:pos + 32]
     pos += 32
     layers = []
     for _ in range(nxt()):
         layers.append([nxt() for _ in range(nxt())])
+    if nxt() != 0 or nxt() != 0:
+        fail("census certificate: a bindings section that is not empty")
     if pos != len(data):
         fail("census certificate: trailing bytes")
     return ident, layers
 
 
-def cert_bytes(ident, layers, version=2):
+def zigzag(d):
+    return 2 * d if d >= 0 else -2 * d - 1
+
+
+def section_bytes(bindings, asserts):
+    """The bindings section of version 3 (ADR 0095): each binding 0 for
+    none or 1 + the zigzag of its delta from the previous bound variable;
+    each assertion the zigzag of its delta from the previous term."""
+    out = bytearray(cv.uleb(len(bindings)))
+    prev = 0
+    for v in bindings:
+        if v is None:
+            out += cv.uleb(0)
+        else:
+            out += cv.uleb(1 + zigzag(v - prev))
+            prev = v
+    out += cv.uleb(len(asserts))
+    prev = 0
+    for t in asserts:
+        out += cv.uleb(zigzag(t - prev))
+        prev = t
+    return bytes(out)
+
+
+def walk_bytes(ident, layers, version):
     out = bytearray(b"LFCK") + cv.uleb(version) + ident + cv.uleb(len(layers))
     for counts in layers:
         out += cv.uleb(len(counts))
         for c in counts:
             out += cv.uleb(c)
     return bytes(out)
+
+
+def cert_bytes(ident, layers, bindings=(), asserts=()):
+    return walk_bytes(ident, layers, 3) + section_bytes(bindings, asserts)
 
 
 def with_layer(layers, i, counts):
@@ -232,6 +263,8 @@ def main():
         case(name, "c1", "gf2_128", "certificate_refused", status, data)
 
     reader("bad_magic", b"LFCX" + ok[4:], "bad_magic")
+    # Version 2, the walk's counts alone, as before the bindings.
+    reader("old_version", walk_bytes(ia, la, 2), "old_version")
     reader("bad_version", ok[:4] + cv.uleb(1) + ok[5:], "bad_version")
     reader("truncated", ok[:-1], "truncated")
     reader("bad_integer",
@@ -241,6 +274,43 @@ def main():
            cert_bytes(ia, with_layer(la, 0, [1, 1, 70000, 1, 0])),
            "bound_exceeded")
     reader("trailing", ok + b"\x00", "trailing")
+
+    # The bindings section (ADR 0095). The walk reads none of it: an
+    # honest section is accepted with the counts, and the reader refuses
+    # a section that does not follow the format, one case each. Whether a
+    # binding names a declared variable of the right place, whether a
+    # named term is an assertion, and whether the section has as many
+    # entries as the required set, is the catalogue's check, with its own
+    # hostile certificates.
+    walk_part = walk_bytes(ia, la, 3)
+    binds = [None, 7, 8, None, 5, 1000]
+    terms = [3, 1, 12]
+    case("honest_bindings", "c1", "gf2_128", "accepted", "-",
+         cert_bytes(ia, la, binds, terms))
+    full = cert_bytes(ia, la, binds, terms)
+    reader("truncated_section", full[:-2], "truncated")
+    reader("truncated_bindings",
+           walk_part + cv.uleb(len(binds)) + section_bytes(binds, [])[1:4],
+           "truncated")
+    reader("too_many_bindings", walk_part + cv.uleb(2 ** 21 + 1),
+           "too_many_bindings")
+    reader("too_many_required",
+           walk_part + cv.uleb(0) + cv.uleb(2 ** 19 + 1),
+           "too_many_bindings")
+    # A bound variable below 1: delta -1 from none before it.
+    reader("binding_below_one",
+           walk_part + cv.uleb(1) + cv.uleb(1 + zigzag(-1)) + cv.uleb(0),
+           "bound_exceeded")
+    # A bound variable above Max_Ref (2^26).
+    reader("binding_above_ref",
+           walk_part + cv.uleb(1) + cv.uleb(1 + zigzag(2 ** 26 + 1))
+           + cv.uleb(0),
+           "bound_exceeded")
+    # Term 0: the terms are numbered from 1.
+    reader("term_zero",
+           walk_part + cv.uleb(0) + cv.uleb(1) + cv.uleb(zigzag(0)),
+           "bound_exceeded")
+    reader("trailing_section", full + b"\x00", "trailing")
 
     lines += cases
     (out_dir / "checker.txt").write_text("\n".join(lines) + "\n")

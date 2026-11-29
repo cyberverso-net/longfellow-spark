@@ -2,7 +2,8 @@
 --  vectors of gen_checker_vectors.py: small circuits written by hand,
 --  their honest certificates, which are accepted, and one hostile
 --  certificate for each check of Circuit_Checker.Accepts and each status
---  of the certificate reader, each refused with its status.
+--  of the certificate reader, version 3 with the catalogue's bindings
+--  among them, each refused with its status.
 --
 --  Every certificate goes through Circuit_Check, the checker on two
 --  files: the circuit's reader, the certificate's reader, the comparison
@@ -252,7 +253,7 @@ procedure Checker_KAT is
       end if;
       declare
          Same_Size : constant CC.Certificate := K.all;
-         Tail      : CC.Certificate (K.NL, K.NW + 1);
+         Tail      : CC.Certificate (K.NL, K.NW + 1, K.NB, K.NA);
       begin
          CK.Walk (P.all, Same_Size, WSt);
          Check (WSt = CK.Accepted,
@@ -260,6 +261,8 @@ procedure Checker_KAT is
          Tail.Circuit_Id := K.Circuit_Id;
          Tail.Layers := K.Layers;
          Tail.Counts := K.Counts & [1 => 0];
+         Tail.Bindings := K.Bindings;
+         Tail.Asserts := K.Asserts;
          Check (not CC.Spans_Ok (Tail), "built: Spans_Ok accepts a tail");
          CK.Walk (P.all, Tail, WSt);
          Check (WSt = CK.Cert_Mismatch,

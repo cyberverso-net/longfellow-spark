@@ -120,6 +120,8 @@ The certificate gains a section of bindings, untrusted, after the walk's counts:
 
 The constant c with which a required assertion is c times the circuit's is computed by the check, not carried.
 
+**The version.** The section is carried by version 3 of the certificate's format (`src/circuit_certificates.ads`); version 2 had the walk's counts alone. The reader refuses version 2 with a status of its own (`Old_Version`), so a certificate without bindings is never taken for one with an empty section. The pinned certificate of the registered hash circuit is regenerated in version 3, with its new digest.
+
 **The size.** About 1.3 million variables, 0.6 million "none" and 0.3 million assertion terms: about 5 MB with ULEB deltas. The certificate is then about 8 MB with the walk's counts. It stays under the 10 MB of ADR 0093 for committing it, and under the 16 MB bound of `Mdoc_Cli.Read_File`.
 
 **Written by a script, untrusted.** `scripts/bindings.py`, beside `census.py`:
