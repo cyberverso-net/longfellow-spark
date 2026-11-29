@@ -806,6 +806,37 @@ package Circuit_Checker is
      ([for I in 0 .. P.Ninput - 1 => Coef_List'[1 => SA.One, others => Zero]])
    with Global => null;
 
+   --  One step of Reads, First_Var and Read_Coefs, from layer J to layer
+   --  J - 1, for the units that follow the walk over the layers (the
+   --  table of forms of the catalogue, ADR 0095). Stated with Same_Shapes
+   --  and Same_Coefs, the relations the walk states of its own arrays.
+   procedure Lemma_Walk_Step
+     (P : PC.Packed_Circuit; K : CC.Certificate; J : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => J <= P.Last_Layer,
+        Post => (if J = P.Last_Layer then
+                   Same_Shapes (Reads (P, K, J), Input_Shapes (P))
+                   and then Same_Coefs (Read_Coefs (P, K, J), Input_Coefs (P))
+                   and then First_Var (P, K, J)
+                            = Integer'Min (P.Ninput, Max_Vars))
+                and then
+                (if J > 0 then
+                   Same_Shapes
+                     (Reads (P, K, J - 1),
+                      Out_Shapes (P, K, J, Reads (P, K, J),
+                                  First_Var (P, K, J)))
+                   and then
+                   Same_Coefs
+                     (Read_Coefs (P, K, J - 1),
+                      Out_Coefs (P, K, J, Reads (P, K, J),
+                                 Read_Coefs (P, K, J)))
+                   and then First_Var (P, K, J - 1)
+                            = Integer'Min
+                                (Max_Vars,
+                                 First_Var (P, K, J)
+                                 + Declared_Before (P, K, J, Reads (P, K, J),
+                                                    Out_Count (P, J))));
+
    --  The slots of layer J from the certificate's counts: each slot's
    --  monomial, and the coefficient it collects from the circuit's
    --  constants and the coefficients CM of the meanings it reads, each
