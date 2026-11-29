@@ -148,7 +148,7 @@ For each claim, in the order of the required set:
 - **A step.** The template's value at a binding point with a variable, minus that variable.
 - **An assertion.** The required polynomial, minus c times the named assertion's product of meanings, with c fixed by one coefficient.
 
-The check then substitutes, while the difference is not zero, its highest declared variable by that variable's form (`Eval_Slots`). It refuses at the limits. The claim holds when the difference is zero.
+The check then substitutes, while the difference is not zero, its highest declared variable by that variable's form (`Eval_Slots`). **One substitution replaces every occurrence of the variable together**: a term with v · v gets the form times the form. It is done in passes, each taking one occurrence out of every term that has one, until none is left; the passes of one variable count as one substitution, the unit of `Max_Substitutions`. It refuses at the limits. The claim holds when the difference is zero.
 
 **Why it is sound.**
 - **`Lemma_Substitute`:** where `Declared_Hold` holds, a polynomial and its substitution have the same value. One lemma, generic over the substitution, proved once.
@@ -166,12 +166,15 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 
 | Constant | What it bounds | Measured, bound | Status when exceeded |
 | --- | --- | --- | --- |
-| `Max_Claim_Terms` | monomials of one claim's difference during the unfolding | 15,300, 15,300 | `Claim_Too_Large` |
+| `Max_Claim_Terms` | monomials with a coefficient not zero of one claim's difference, after each substitution | 15,300, 15,300 | `Claim_Too_Large` |
 | `Max_Claim_Degree` | variables in one monomial | 18, 18 | `Claim_Too_Deep` |
-| `Max_Substitutions` | substitutions for one claim | 20, 20 | `Too_Many_Substitutions` |
+| `Max_Substitutions` | substitutions for one claim, each replacing every occurrence of one variable | 20, 20 | `Too_Many_Substitutions` |
 | `Max_Bindings` | binding points with a variable or none | about 1.9 million, 2^21 | `Too_Many_Bindings` |
 | `Max_Required` | required assertions | 269,092, 2^19 | `Too_Many_Bindings` |
+| `Max_Terms` | terms of one polynomial during a substitution, those that cancel before its end included | 16,320 over the four clauses, 2^15 | `Claim_Too_Large` |
+| `Max_Form_Pool` | slots of the forms of all declared variables | 7,332,567, 2^23 | `Forms_Too_Large` |
 
+- **Every constant whose excess gives a refusal is in this table.** The forms' slots per variable are bounded by the walk's `Max_Slots`, and the declared variables by its `Max_Vars` (ADR 0093), which the catalogue reads and does not repeat.
 - **The per-claim bounds are the measured values** of what is proved, as ADR 0091 asks. A later generator that exceeds them is refused, not accepted silently.
 - **Block 5 changes them** with its own measurement and the maintainer's OK. G7's `check_index` alone reaches 74,088 terms. Block 5 first asks whether that claim can be stated so that it does not multiply out.
 - **The counts are capacities,** the next power of two. The exact count of binding points is the script's and is filled in with the code.
@@ -311,7 +314,8 @@ Both runs read the same files in one invocation, so their digests are the same. 
 - **The certificate grows** by the bindings, about 5 MB, to about 8 MB. It is still committed beside the circuit and pinned by its digest.
 - **The time and memory of the check** are measured in the block. Expected:
   - the 5.6 million substitutions take a few seconds in SPARK;
-  - the worst claim, of 15,300 terms (`lor`, in `vleq`), bounds the working memory to well under the walk's pool.
+  - **one claim's working memory** is two polynomials of `Max_Terms` terms, the claim and the buffer of a pass, about 3 MB each: well under the walk's pool;
+  - **the forms of all declared variables are held together** for the whole check, since a claim reaches the forms of any layer: for the registered hash circuit 2,836,026 variables and 7,332,567 slots, about 176 MB of slots and 11 MB for the start of each form, 187 MB in all, more than the walk's pool (about 100 MB). While the table is built, it is held at its capacity together with the starts and the walk's pool; the pool is freed before the claims are checked.
 - **The values check changes its job.**
   - For the four clauses it leaves the gate when the code merges. The proved check replaces it, and the second computation is the exact check `scripts/bindings.py` makes in Python on every claim.
   - The script is not deleted. For the clauses not yet proved it can be interim evidence in block 5, with row V15 saying which clauses it covers. Block 5's design decides.
