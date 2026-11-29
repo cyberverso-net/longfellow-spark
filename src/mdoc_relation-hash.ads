@@ -43,7 +43,10 @@
 --                 states. Counts_Agree is proved: the shape is the
 --                 count of Mdoc_Inputs and Mdoc_Witness.
 --    The lemmas : Gold. Lemma_Byte_At (a byte laid out as its bits
---                 decodes to itself), Lemma_Count_In_Range and
+--                 decodes to itself), Lemma_Decode_Public (the public
+--                 part of the inputs Mdoc_Inputs.Hash_Inputs builds at
+--                 version 7 decodes to the request: the attribute, the
+--                 date, the tags and av), Lemma_Count_In_Range and
 --                 Lemma_Item_No_Wrap (consequences of the clauses),
 --                 proved for all inputs.
 --
@@ -822,6 +825,44 @@ package Mdoc_Relation.Hash is
                and then Pos <= A'Last - 7
                and then Byte_Layout (A, Pos, V),
      Post   => Byte_At (A, Pos) = V;
+
+   --  The public part of the inputs Mdoc_Inputs.Hash_Inputs builds, at
+   --  version 7 with one attribute: Decode_Public reads back the
+   --  identifier's 32 bytes and the value's 64 as the encoder lays them
+   --  out, the two lengths, the date, the tags and av. The premises are
+   --  the postcondition of Hash_Inputs, so that the statement about X
+   --  is a statement about the request the verifier was given.
+   procedure Lemma_Decode_Public
+     (A   : Mdoc_Inputs.Attribute;
+      Now : Byte_Array;
+      T   : Mdoc_Mac.Tags;
+      Av  : Element;
+      X   : SAH.Element_Array)
+   with
+     Global => null,
+     Pre    =>
+       X'First = 0 and then X'Last = Public_Count - 1
+       and then Mdoc_Inputs.Fits (7, A)
+       and then Now'Length = Mdoc_Inputs.Now_Len
+       and then X (X'Last) = Av
+       and then (for all I in Mdoc_Mac.Tag_Index =>
+                   X (X'Last - 6 + I) = T (I))
+       and then Mdoc_Inputs.Attr_Layout_7 (A, X, X_Id)
+       and then Mdoc_Inputs.Now_Layout (Now, X, X_Now),
+     Post   =>
+       (for all I in 0 .. 31 =>
+          Decode_Public (X).Id (I) = Mdoc_Inputs.Id_Byte (A, I))
+       and then
+       (for all I in 0 .. 63 =>
+          Decode_Public (X).Value (I) = Mdoc_Inputs.Value_Byte (A, I))
+       and then Decode_Public (X).Id_Len = Unsigned_8 (1 + 17 + 1 + A.Id_Len)
+       and then Decode_Public (X).Value_Len
+                = Unsigned_8 (A.Value_Len + 12 + 1)
+       and then (for all I in 0 .. 19 =>
+                   Decode_Public (X).Now (I) = Now (Now'First + I))
+       and then (for all I in Mdoc_Mac.Tag_Index =>
+                   Decode_Public (X).Tags (I) = T (I))
+       and then Decode_Public (X).Av = Av;
 
    --  The count is in 1 to 40 whenever the relation holds: a count
    --  outside gives a signed length of zero, and no index is below it.
