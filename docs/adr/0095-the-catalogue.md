@@ -182,7 +182,7 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 - **The counts are capacities,** the next power of two. The exact count of binding points is the script's and is filled in with the code.
 
 **The certificate's own refusals:**
-- a bound variable that is not declared (`Bad_Binding`);
+- a bound variable that is not a declared variable: an input, or beyond the last declared one (`Bad_Binding`). There is no constraint on its layer, and none is needed. Every substitution is sound by `Declared_Hold`, so a variable bound to the wrong step leaves a nonzero difference and the claim is refused. The unfolding terminates whatever is bound, since a declared variable's form reads only lower variables and the rule substitutes the highest;
 - a named term that is not an assertion (`Not_An_Assertion`);
 - a difference that stays nonzero with no declared variable left to substitute (`Claim_Mismatch`);
 - a section that ends before the last binding point (`Bindings_Short`), or bindings left after it (`Bindings_Left`).
