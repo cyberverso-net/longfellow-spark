@@ -14,6 +14,8 @@ Note of 26 November 2026, block 3 (#170), on the meaning of a wire and the secon
 
 Note of 28 November 2026, block 4 (#171), on the estimate. The figure of two to three weeks for block 4 predates [ADR 0093](0093-the-checker-model.md), and assumed an emitter writing forms and maps for `Local_Check` to check. A prototype of the catalogue, on the hash circuit, found every assertion that the clauses `Bits`, `Chain`, `Zero_Tail` and `Length` of the relation require. It also found that the generator's grouping of the gadgets' arithmetic makes the catalogue's match work through the definitions of the declared variables, not step by step. The estimate is 6.5 to 8 weeks. The block is split in two: #171, the walk on the registered hash circuit, with the certificate of [ADR 0094](0094-the-certificate-without-hints.md) and a values check of the four clauses; and #222, the catalogue and the proof of the four clauses.
 
+Note of 29 November 2026, block 4b (#222), on piece 3. The certificate is no longer emitted by the instrumented generator. [ADR 0095](0095-the-catalogue.md) supersedes piece 3: the gadget instances are bindings written by an untrusted script, `scripts/bindings.py`, from the relation's side, and checked by the catalogue's proved matcher. No port of a gadget other than a fixed position or a role of an earlier required instance was found, by reading. The generator is not instrumented, and no copy of it is built. Piece 4's "the lemma of the gadget type the certificate names" becomes the template of upstream's function that the required set names.
+
 ## Date
 
 2026-11-12
