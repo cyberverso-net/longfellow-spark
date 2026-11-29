@@ -387,7 +387,14 @@ package body Catalogue_Polynomials is
          begin
             Lemma_Sub_Ok (P, U, F, I, P.N);
             Lemma_Sub_Def (P, U, F, I);
-            if Find_V (T.M, U, T.M.D) /= 0 then
+            if T.C = Zero then
+               --  A dropped term: its value is zero.
+               Lemma_Eval_Cong (Sub_M (P, U, F, I).R, Rp, V);
+               Lemma_Same (T.C, Zero);
+               SA.Lemma_Mul_Comm (Zero, Value (T.M, V));
+               RL.Lemma_Mul_Zero (Value (T.M, V));
+               SA.Lemma_Add_Zero (Eval_Poly (P, V, I - 1));
+            elsif Find_V (T.M, U, T.M.D) /= 0 then
                Lemma_Eval_Cong
                  (Sub_M (P, U, F, I).R,
                   Slots_M (Rp, Rem_M (T.M, U), T.C, F, F'Last).R, V);
@@ -405,22 +412,260 @@ package body Catalogue_Polynomials is
       end loop;
    end Lemma_Sub_M;
 
+   -------------------------------------------------------------------
+   --  Congruence: equal monomials and Same_Poly carry the models
+   --  across (the predefined "=" on records with arrays gives the
+   --  provers no substitution of equals)
+   -------------------------------------------------------------------
+
+   procedure Lemma_Pos_Cong (M1, M2 : Monomial; X : Natural; I : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2 and then I <= Max_Degree,
+        Post => Pos (M1, X, I) = Pos (M2, X, I);
+
+   procedure Lemma_Pos_Cong (M1, M2 : Monomial; X : Natural; I : Natural)
+   is
+   begin
+      for J in 1 .. I loop
+         pragma Loop_Invariant (Pos (M1, X, J) = Pos (M2, X, J));
+      end loop;
+   end Lemma_Pos_Cong;
+
+   procedure Lemma_Find_V_Cong
+     (M1, M2 : Monomial; X : Natural; I : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2 and then I <= Max_Degree,
+        Post => Find_V (M1, X, I) = Find_V (M2, X, I);
+
+   procedure Lemma_Find_V_Cong
+     (M1, M2 : Monomial; X : Natural; I : Natural)
+   is
+   begin
+      for J in 1 .. I loop
+         pragma Loop_Invariant (Find_V (M1, X, J) = Find_V (M2, X, J));
+      end loop;
+   end Lemma_Find_V_Cong;
+
+   procedure Lemma_Find_V_Eq (M1, M2 : Monomial; X : Natural) is
+   begin
+      Lemma_Find_V_Cong (M1, M2, X, M1.D);
+   end Lemma_Find_V_Eq;
+
+   procedure Lemma_Ins_Cong (M1, M2 : Monomial; X : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2 and then M1.D < Max_Degree,
+        Post => Ins_M (M1, X) = Ins_M (M2, X);
+
+   procedure Lemma_Ins_Cong (M1, M2 : Monomial; X : Natural) is
+   begin
+      Lemma_Pos_Cong (M1, M2, X, M1.D);
+   end Lemma_Ins_Cong;
+
+   procedure Lemma_Rem_Cong (M1, M2 : Monomial; X : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2 and then Find_V (M1, X, M1.D) /= 0,
+        Post => Find_V (M2, X, M2.D) /= 0
+                and then Rem_M (M1, X) = Rem_M (M2, X);
+
+   procedure Lemma_Rem_Cong (M1, M2 : Monomial; X : Natural) is
+   begin
+      Lemma_Find_V_Cong (M1, M2, X, M1.D);
+   end Lemma_Rem_Cong;
+
+   procedure Lemma_Times_Cong (M1, M2 : Monomial; A, B : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2 and then Times_Fits (M1, A, B),
+        Post => Times_Fits (M2, A, B)
+                and then Times_M (M1, A, B) = Times_M (M2, A, B);
+
+   procedure Lemma_Times_Cong (M1, M2 : Monomial; A, B : Natural) is
+   begin
+      if A = 0 and then B = 0 then
+         null;
+      elsif A = 0 then
+         Lemma_Ins_Cong (M1, M2, B);
+      elsif B = 0 then
+         Lemma_Ins_Cong (M1, M2, A);
+      else
+         Lemma_Ins_Cong (M1, M2, A);
+         Lemma_Ins_Cong (Ins_M (M1, A), Ins_M (M2, A), B);
+      end if;
+   end Lemma_Times_Cong;
+
+   procedure Lemma_Find_Cong2
+     (A, B : Poly; Ma, Mb : Monomial; I : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => I <= Max_Terms and then Ma = Mb
+                and then (for all J in 1 .. I => A.T (J).M = B.T (J).M),
+        Post => Find (A, Ma, I) = Find (B, Mb, I);
+
+   procedure Lemma_Find_Cong2
+     (A, B : Poly; Ma, Mb : Monomial; I : Natural)
+   is
+   begin
+      for J in 1 .. I loop
+         pragma Assert ((A.T (J).M = Ma) = (B.T (J).M = Mb));
+         pragma Loop_Invariant (Find (A, Ma, J) = Find (B, Mb, J));
+      end loop;
+   end Lemma_Find_Cong2;
+
+   procedure Lemma_Add_Cong
+     (A, B : Poly; Ma, Mb : Monomial; C : Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Same_Poly (A, B) and then Ma = Mb,
+        Post => Add_Fits (A, Ma) = Add_Fits (B, Mb)
+                and then (if Add_Fits (A, Ma)
+                          then Same_Poly (Add_M (A, Ma, C),
+                                          Add_M (B, Mb, C)));
+
+   procedure Lemma_Add_Cong
+     (A, B : Poly; Ma, Mb : Monomial; C : Element)
+   is
+   begin
+      Lemma_Find_Cong2 (A, B, Ma, Mb, A.N);
+      pragma Assert
+        (if Add_Fits (A, Ma)
+         then Same_Poly (Add_M (A, Ma, C), Add_M (B, Mb, C)));
+   end Lemma_Add_Cong;
+
+   procedure Lemma_Slots_Cong
+     (Ra, Rb : Poly; Ma, Mb : Monomial; C : Element; F : Slot_Array;
+      S : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Form_Ok (F) and then S <= F'Last
+                and then Same_Poly (Ra, Rb) and then Ma = Mb,
+        Post => Slots_M (Ra, Ma, C, F, S).Ok = Slots_M (Rb, Mb, C, F, S).Ok
+                and then (if Slots_M (Ra, Ma, C, F, S).Ok
+                          then Same_Poly (Slots_M (Ra, Ma, C, F, S).R,
+                                          Slots_M (Rb, Mb, C, F, S).R));
+
+   procedure Lemma_Slots_Cong
+     (Ra, Rb : Poly; Ma, Mb : Monomial; C : Element; F : Slot_Array;
+      S : Natural)
+   is
+   begin
+      Lemma_Slots_Def (Ra, Ma, C, F, 0);
+      Lemma_Slots_Def (Rb, Mb, C, F, 0);
+      Lemma_Same_Sym (Slots_M (Rb, Mb, C, F, 0).R, Rb);
+      Lemma_Same_Trans (Ra, Rb, Slots_M (Rb, Mb, C, F, 0).R);
+      Lemma_Same_Trans
+        (Slots_M (Ra, Ma, C, F, 0).R, Ra, Slots_M (Rb, Mb, C, F, 0).R);
+      for L in 1 .. S loop
+         pragma Loop_Invariant
+           (Slots_M (Ra, Ma, C, F, L - 1).Ok
+            = Slots_M (Rb, Mb, C, F, L - 1).Ok
+            and then (if Slots_M (Ra, Ma, C, F, L - 1).Ok
+                      then Same_Poly (Slots_M (Ra, Ma, C, F, L - 1).R,
+                                      Slots_M (Rb, Mb, C, F, L - 1).R)));
+         Lemma_Slots_Def (Ra, Ma, C, F, L);
+         Lemma_Slots_Def (Rb, Mb, C, F, L);
+         if Slots_M (Ra, Ma, C, F, L - 1).Ok
+           and then Times_Fits (Ma, F (L).A, F (L).B)
+         then
+            declare
+               Pa : constant Poly := Slots_M (Ra, Ma, C, F, L - 1).R;
+               Pb : constant Poly := Slots_M (Rb, Mb, C, F, L - 1).R;
+               Ta : constant Monomial := Times_M (Ma, F (L).A, F (L).B);
+               Tb : constant Monomial := Times_M (Mb, F (L).A, F (L).B);
+               K  : constant Element := C * F (L).C;
+            begin
+               Lemma_Times_Cong (Ma, Mb, F (L).A, F (L).B);
+               Lemma_Add_Cong (Pa, Pb, Ta, Tb, K);
+               if Add_Fits (Pa, Ta) then
+                  Lemma_Same_Trans
+                    (Slots_M (Ra, Ma, C, F, L).R, Add_M (Pa, Ta, K),
+                     Add_M (Pb, Tb, K));
+                  Lemma_Same_Sym (Slots_M (Rb, Mb, C, F, L).R,
+                                  Add_M (Pb, Tb, K));
+                  Lemma_Same_Trans
+                    (Slots_M (Ra, Ma, C, F, L).R, Add_M (Pb, Tb, K),
+                     Slots_M (Rb, Mb, C, F, L).R);
+               end if;
+            end;
+         end if;
+      end loop;
+   end Lemma_Slots_Cong;
+
+   procedure Lemma_Sub_Cong (A, B : Poly; U : Positive; F : Slot_Array) is
+   begin
+      Lemma_Sub_Def (A, U, F, 0);
+      Lemma_Sub_Def (B, U, F, 0);
+      Lemma_Same_Sym (Sub_M (B, U, F, 0).R, Empty);
+      Lemma_Same_Trans
+        (Sub_M (A, U, F, 0).R, Empty, Sub_M (B, U, F, 0).R);
+      for I in 1 .. A.N loop
+         pragma Loop_Invariant
+           (Sub_M (A, U, F, I - 1).Ok = Sub_M (B, U, F, I - 1).Ok
+            and then (if Sub_M (A, U, F, I - 1).Ok
+                      then Same_Poly (Sub_M (A, U, F, I - 1).R,
+                                      Sub_M (B, U, F, I - 1).R)));
+         Lemma_Sub_Def (A, U, F, I);
+         Lemma_Sub_Def (B, U, F, I);
+         if Sub_M (A, U, F, I - 1).Ok then
+            declare
+               Pa : constant Poly := Sub_M (A, U, F, I - 1).R;
+               Pb : constant Poly := Sub_M (B, U, F, I - 1).R;
+               Ta : constant Term := A.T (I);
+               Tb : constant Term := B.T (I);
+            begin
+               Lemma_Find_V_Cong (Ta.M, Tb.M, U, Ta.M.D);
+               if Ta.C = Zero then
+                  Lemma_Same_Trans (Sub_M (A, U, F, I).R, Pa, Pb);
+                  Lemma_Same_Sym (Sub_M (B, U, F, I).R, Pb);
+                  Lemma_Same_Trans
+                    (Sub_M (A, U, F, I).R, Pb, Sub_M (B, U, F, I).R);
+               elsif Find_V (Ta.M, U, Ta.M.D) /= 0 then
+                  Lemma_Rem_Cong (Ta.M, Tb.M, U);
+                  Lemma_Slots_Cong
+                    (Pa, Pb, Rem_M (Ta.M, U), Rem_M (Tb.M, U), Ta.C, F,
+                     F'Last);
+                  if Sub_M (A, U, F, I).Ok then
+                     Lemma_Same_Trans
+                       (Sub_M (A, U, F, I).R,
+                        Slots_M (Pa, Rem_M (Ta.M, U), Ta.C, F, F'Last).R,
+                        Slots_M (Pb, Rem_M (Tb.M, U), Tb.C, F, F'Last).R);
+                     Lemma_Same_Sym
+                       (Sub_M (B, U, F, I).R,
+                        Slots_M (Pb, Rem_M (Tb.M, U), Tb.C, F, F'Last).R);
+                     Lemma_Same_Trans
+                       (Sub_M (A, U, F, I).R,
+                        Slots_M (Pb, Rem_M (Tb.M, U), Tb.C, F, F'Last).R,
+                        Sub_M (B, U, F, I).R);
+                  end if;
+               else
+                  Lemma_Add_Cong (Pa, Pb, Ta.M, Tb.M, Ta.C);
+                  if Sub_M (A, U, F, I).Ok then
+                     Lemma_Same_Trans
+                       (Sub_M (A, U, F, I).R, Add_M (Pa, Ta.M, Ta.C),
+                        Add_M (Pb, Tb.M, Tb.C));
+                     Lemma_Same_Sym
+                       (Sub_M (B, U, F, I).R, Add_M (Pb, Tb.M, Tb.C));
+                     Lemma_Same_Trans
+                       (Sub_M (A, U, F, I).R, Add_M (Pb, Tb.M, Tb.C),
+                        Sub_M (B, U, F, I).R);
+                  end if;
+               end if;
+            end;
+         end if;
+      end loop;
+   end Lemma_Sub_Cong;
+
    procedure Substitute_Once
-     (P   : Poly;
-      U   : Positive;
-      F   : Slot_Array;
-      Res : out Poly;
-      Ok  : out Boolean;
-      Any : out Boolean)
+     (P    : Poly;
+      U    : Positive;
+      F    : Slot_Array;
+      Res  : in out Poly;
+      Ok   : out Boolean;
+      Deep : out Boolean)
    is
       Mp : Monomial;
       Mt : Monomial;
       R0 : Poly with Ghost => Proof_Only;
       Rp : Poly with Ghost => Proof_Only;
    begin
-      Res := Empty;
+      Res.N := 0;
       Ok := True;
-      Any := False;
+      Deep := False;
       Lemma_Sub_Def (P, U, F, 0);
       Lemma_Same_Sym (Sub_M (P, U, F, 0).R, Empty);
       for I in 1 .. P.N loop
@@ -428,13 +673,12 @@ package body Catalogue_Polynomials is
          pragma Loop_Invariant
            (Sub_M (P, U, F, I - 1).Ok
             and then Same_Poly (Res, Sub_M (P, U, F, I - 1).R));
-         pragma Loop_Invariant
-           (Any = (for some K in 1 .. I - 1 =>
-                     Find_V (P.T (K).M, U, P.T (K).M.D) /= 0));
          Rp := Sub_M (P, U, F, I - 1).R;
          Lemma_Sub_Def (P, U, F, I);
-         if Find_V (P.T (I).M, U, P.T (I).M.D) /= 0 then
-            Any := True;
+         if P.T (I).C = Zero then
+            Lemma_Same_Sym (Sub_M (P, U, F, I).R, Rp);
+            Lemma_Same_Trans (Res, Rp, Sub_M (P, U, F, I).R);
+         elsif Find_V (P.T (I).M, U, P.T (I).M.D) /= 0 then
             Mp := Rem_M (P.T (I).M, U);
             Lemma_Slots_Def (Rp, Mp, P.T (I).C, F, 0);
             Lemma_Same_Sym (Slots_M (Rp, Mp, P.T (I).C, F, 0).R, Rp);
@@ -448,6 +692,7 @@ package body Catalogue_Polynomials is
                Lemma_Slots_Def (Rp, Mp, P.T (I).C, F, S);
                if not Times_Fits (Mp, F (S).A, F (S).B) then
                   Ok := False;
+                  Deep := True;
                   Lemma_Slots_Ok (Rp, Mp, P.T (I).C, F, S, F'Last);
                   Lemma_Sub_Ok (P, U, F, I, P.N);
                   return;

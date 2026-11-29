@@ -219,6 +219,12 @@ package Catalogue_Polynomials is
         Post => SA.Same (Value (Times_M (M, A, B), V),
                          Value (M, V) * (V_At (V, A) * V_At (V, B)));
 
+   --  Equal monomials have the same first occurrence of X.
+   procedure Lemma_Find_V_Eq (M1, M2 : Monomial; X : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2,
+        Post => Find_V (M1, X, M1.D) = Find_V (M2, X, M2.D);
+
    --  Equal monomials have equal values.
    procedure Lemma_Value_Cong (M1, M2 : Monomial; V : SA.Element_Array)
    with Ghost => Proof_Only, Global => null,
@@ -449,7 +455,8 @@ package Catalogue_Polynomials is
                           Times_M (Mp, F (S).A, F (S).B), C * F (S).C))));
 
    --  The first I terms of P with one occurrence of U replaced by F in
-   --  each term that has one.
+   --  each term that has one. A term whose coefficient is zero is
+   --  dropped: its value is zero.
    function Sub_M
      (P : Poly; U : Positive; F : Slot_Array; I : Natural)
       return Sub_State
@@ -459,7 +466,7 @@ package Catalogue_Polynomials is
             St : constant Sub_State := Sub_M (P, U, F, I - 1);
             T  : constant Term := P.T (Integer'Min (I, Max_Terms));
           begin
-            (if not St.Ok then St
+            (if not St.Ok or else T.C = Zero then St
              elsif Find_V (T.M, U, T.M.D) /= 0 then
                Slots_M (St.R, Rem_M (T.M, U), T.C, F, F'Last)
              elsif Add_Fits (St.R, T.M) then
@@ -479,6 +486,10 @@ package Catalogue_Polynomials is
           (if I = 0 then
              Sub_M (P, U, F, I).Ok
              and then Same_Poly (Sub_M (P, U, F, I).R, Empty)
+           elsif P.T (I).C = Zero then
+             Sub_M (P, U, F, I).Ok = Sub_M (P, U, F, I - 1).Ok
+             and then Same_Poly (Sub_M (P, U, F, I).R,
+                                 Sub_M (P, U, F, I - 1).R)
            elsif Find_V (P.T (I).M, U, P.T (I).M.D) /= 0 then
              Sub_M (P, U, F, I).Ok
              = (Sub_M (P, U, F, I - 1).Ok
@@ -511,25 +522,33 @@ package Catalogue_Polynomials is
                 and then Sub_M (P, U, F, P.N).Ok,
         Post => SA.Same (Eval (Sub_M (P, U, F, P.N).R, V), Eval (P, V));
 
+   --  Same_Poly carries Sub_M across.
+   procedure Lemma_Sub_Cong (A, B : Poly; U : Positive; F : Slot_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Form_Ok (F) and then Same_Poly (A, B),
+        Post => Sub_M (A, U, F, A.N).Ok = Sub_M (B, U, F, B.N).Ok
+                and then (if Sub_M (A, U, F, A.N).Ok
+                          then Same_Poly (Sub_M (A, U, F, A.N).R,
+                                          Sub_M (B, U, F, B.N).R));
+
    --  One occurrence of U taken out of every term of P that has one and
-   --  replaced by the slots of F. Ok is False when a step does not fit
-   --  (Max_Terms or Max_Degree). Any is True when some term had U.
+   --  a coefficient not zero, and replaced by the slots of F; the terms
+   --  of coefficient zero dropped. Res is a buffer of the caller: only
+   --  its first Res.N terms are written, so a substitution costs its
+   --  terms, not the buffer. Ok is False when a step does not fit
+   --  (Max_Terms or Max_Degree); Deep then says it was the degree.
    procedure Substitute_Once
-     (P   : Poly;
-      U   : Positive;
-      F   : Slot_Array;
-      Res : out Poly;
-      Ok  : out Boolean;
-      Any : out Boolean)
+     (P    : Poly;
+      U    : Positive;
+      F    : Slot_Array;
+      Res  : in out Poly;
+      Ok   : out Boolean;
+      Deep : out Boolean)
    with
      Global => null,
      Pre    => Valid (P) and then Form_Ok (F),
      Post   =>
-       (Runtime    =>
-          Valid (Res)
-          and then (if Ok then
-                      Any = (for some I in 1 .. P.N =>
-                               Find_V (P.T (I).M, U, P.T (I).M.D) /= 0)),
+       (Runtime    => Valid (Res),
         Proof_Only =>
           Ok = Sub_M (P, U, F, P.N).Ok
           and then (if Ok then Same_Poly (Res, Sub_M (P, U, F, P.N).R)));
