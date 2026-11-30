@@ -173,6 +173,20 @@ The check then substitutes, while the difference is not zero, its highest declar
 
 **The order is a fixed rule, not a hint:** the highest declared variable of the difference. It is no search, and soundness does not depend on it, since every substitution is sound. It is the order measured, and it closes every claim of the required set. A hint in the certificate was considered (Alternatives).
 
+**What the check keeps: a witness.** As it goes, `Check` writes the polynomials of the run into ghost state of `Catalogue`, at the level `Proof_Only`, so not compiled:
+- **at each binding point,** the template's expression there and the variable bound, or 0 for none. The value the later steps read is the variable when bound, otherwise the expression;
+- **at each required assertion,** its polynomial, the term named and c.
+
+The values are small, at most 45 terms of degree 3 on the registered circuit, so they are polynomials of a small instance of `Catalogue_Polynomials`. Each claim is copied into the large instance and unfolded there. The witness is a ghost global, as `Transcript.Absorbed` is of `Transcript`, the project's pattern for ghost state.
+
+**`Witness_Valid`, what an acceptance gives.** It is a predicate over the circuit, the certificate, the forms and the witness, with no quantifier over the values V:
+- **`Run_Shape`:** each expression is its template's arithmetic over the values of the earlier points that the layout names. It is organised as the templates are: one part per function of upstream's code, citing the same lines at 0d92f80c, over index functions of the required set (block, round, bit). It is the required set stated as a predicate, not a second program;
+- **`Claims_Close`:** at each bound point, the claim of the variable minus the expression closes under the forms. At each required assertion, P − c A closes, with A the named term's product of meanings;
+- **`Plucker_Ok`:** the four constant terms are not 0 or 1;
+- the bindings agree with the certificate's section, and the forms are those of `Catalogue_Forms.Build` (`Forms_Match`).
+
+**An implication, not an equality.** `Check`'s postcondition says that acceptance gives a valid witness. Soundness needs only that direction. The converse, that a refusal is always justified, would cost a model of the run: a second copy of every template, executed as a ghost function and proved equal to `Check`. It is no part of the evidence, and the registered circuit must be accepted in any case. The walk keeps its equality with `Accepts`, where both directions were cheap.
+
 ### The limits
 
 Constants of the catalogue's contract, with a status each, as in ADR 0093. The values are measured on the registered circuit, with the rule above, over the required set of the four clauses.
@@ -198,36 +212,88 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 - a difference that stays nonzero with no declared variable left to substitute (`Claim_Mismatch`);
 - a section that ends before the last binding point (`Bindings_Short`), or bindings left after it (`Bindings_Left`).
 
-**A fact of the plucker, checked at each run.** The constant term of each of the four plucking polynomials the templates use is neither 0 nor 1: `Check` compares them, four comparisons, and refuses otherwise (`Bad_Plucker`). The fact is a conjunct of `Catalogue_Accepts`, and `Lemma_Assert_Hash` uses it. From the comparison to the logical fact the step is "the comparison says they differ, so they are not `Same`": `Lemma_Not_Same` of `Field_GF2_128.Laws`, the converse of `Lemma_Same`, which rests, as `Lemma_Same` does, on `Same` being the equality of the element type (row T6). `gadgets_kat` and `relation_cases` keep their tests of the same fact.
+**A fact of the plucker, checked at each run.** The constant term of each of the four plucking polynomials the templates use is neither 0 nor 1: `Check` compares them, four comparisons, and refuses otherwise (`Bad_Plucker`). The fact is a conjunct of `Witness_Valid` (`Plucker_Ok`), and `Lemma_Assert_Hash` uses it. From the comparison to the logical fact the step is "the comparison says they differ, so they are not `Same`": `Lemma_Not_Same` of `Field_GF2_128.Laws`, the converse of `Lemma_Same`, which rests, as `Lemma_Same` does, on `Same` being the equality of the element type (row T6). `gadgets_kat` and `relation_cases` keep their tests of the same fact.
 
 ### The theorem
 
 ```ada
---  The catalogue accepts: every claim of the required set holds by
---  unfolding within the limits, and no constant term of the plucker is
---  0 or 1. A conjunction over the claims.
-function Catalogue_Accepts (P : PC.Packed_Circuit; K : CC.Certificate)
-  return Boolean
+--  The run's polynomials, ghost state of Catalogue (not compiled).
+type Point_Rec is record
+   Expr : CS.Poly;     --  the template's expression at the point
+   Var  : Natural;     --  the variable bound, 0 for none
+end record;
+type Point_Array is array (1 .. CC.Max_Bindings) of Point_Rec;
+type Assert_Rec is record
+   P : CS.Poly;        --  the required assertion's polynomial
+   T : Positive;       --  the circuit's assertion term named
+   C : CS.Element;     --  the constant, not zero
+end record;
+type Assert_Array is array (1 .. CC.Max_Required) of Assert_Rec;
+type Witness is record
+   NB, NA  : Natural;
+   Points  : Point_Array;
+   Asserts : Assert_Array;
+end record;
+
+Run : Witness with Ghost => Proof_Only;
+
+--  What an acceptance gives: no quantifier over the values.
+function Witness_Valid
+  (P    : PC.Packed_Circuit; K : CC.Certificate;
+   Pool : CU.Slot_Pool; Start : CU.Start_Array;
+   Wt   : Witness) return Boolean
+is (Forms_Match (P, K, Pool, Start)
+    and then Agrees_With_Section (K, Wt)
+    and then Run_Shape (P, Wt)
+    and then Claims_Close (P, K, Pool, Start, Wt)
+    and then Plucker_Ok)
 with Ghost => Proof_Only;
 
 procedure Check
-  (P  : PC.Packed_Circuit;
-   K  : CC.Certificate;
-   St : out Status)
+  (P     : PC.Packed_Circuit;
+   K     : CC.Certificate;
+   Pool  : CU.Slot_Pool;          --  from Catalogue_Forms.Build
+   Start : CU.Start_Array;
+   St    : out Status)
 with
-  Pre  => PC.Valid (P) and then Accepts (P, K),
-  Post => (Proof_Only => (St = Accepted) = Catalogue_Accepts (P, K));
+  Global => (Output => Run),
+  Pre    => (Proof_Only => PC.Valid (P) and then CK.Accepts (P, K)
+                           and then Forms_Match (P, K, Pool, Start)),
+  Post   => (Proof_Only =>
+               (if St = Accepted
+                then Witness_Valid (P, K, Pool, Start, Run)));
 
---  The registered hash circuit, when both checks accept, implies four
---  clauses of the relation on every evaluation that is OK.
-procedure Lemma_Hash_Circuit
-  (P : PC.Packed_Circuit; K : CC.Certificate;
-   X, W : SAH.Element_Array; Wr : SA.Seg_Array;
-   V : out SA.Element_Array)
+--  A valid witness, at values V where the facts hold, gives each
+--  bound point's equality and each required assertion's zero.
+procedure Lemma_Witness_At
+  (P    : PC.Packed_Circuit; K : CC.Certificate;
+   Pool : CU.Slot_Pool; Start : CU.Start_Array;
+   Wt   : Witness; V : SA.Element_Array)
 with
   Ghost => Proof_Only,
-  Pre   => PC.Valid (P) and then Accepts (P, K)
-           and then Catalogue_Accepts (P, K)
+  Pre   => PC.Valid (P) and then CK.Accepts (P, K)
+           and then Witness_Valid (P, K, Pool, Start, Wt)
+           and then CK.Facts_Hold (P, K, V)
+           and then SA.Same (V_At (V, 0), One),
+  Post  => (for all I in 1 .. Wt.NB =>
+              (if Wt.Points (I).Var /= 0 then
+                 SA.Same (V_At (V, Wt.Points (I).Var),
+                          CS.Eval (Wt.Points (I).Expr, V))))
+           and then
+           (for all I in 1 .. Wt.NA =>
+              SA.Same (CS.Eval (Wt.Asserts (I).P, V), Zero));
+
+--  The registered hash circuit, with a valid witness, implies four
+--  clauses of the relation on every evaluation that is OK.
+procedure Lemma_Hash_Circuit
+  (P    : PC.Packed_Circuit; K : CC.Certificate;
+   Pool : CU.Slot_Pool; Start : CU.Start_Array; Wt : Witness;
+   X, W : SAH.Element_Array; Wr : SA.Seg_Array;
+   V    : out SA.Element_Array)
+with
+  Ghost => Proof_Only,
+  Pre   => PC.Valid (P) and then CK.Accepts (P, K)
+           and then Witness_Valid (P, K, Pool, Start, Wt)
            and then Shape_Ok (X, W) and then X (X_One) = One
            and then Evaluated_Ok (P, X, W, Wr),
   Post  => Bits (X, W)
@@ -239,16 +305,18 @@ with
 - **`Evaluated_Ok`** is the premise of `Lemma_Accepts`, with the circuit's inputs laid out as X followed by W (`Mdoc_Inputs.Hash_Inputs`).
 - **The proof:**
   - `Lemma_Accepts` gives `Facts_Hold` at V, and `Homes_Hold` ties V to the inputs.
-  - The claims give each template's equalities at V.
+  - `Lemma_Forms_Hold` gives the forms at V, and `Lemma_Witness_At`, by `Lemma_Closed` at each claim, each bound point's equality and each required assertion's zero.
+  - `Run_Shape` says which expression each equality is about, so the template lemmas read the roles at V.
   - The lemmas of the next section turn them into block 2's statements and the four clauses.
 - **The other clauses** (`Index_Bound`, `Value_Digest`, `Item`, the MAC and the rest) are block 5's, with the same check and their own templates. The theorem states only what is proved. The verdict of `longfellow_check_circuit` names the four clauses.
 
 **What an evaluator need not trust.** The templates and the required set are means of the proof, not premises of the theorem.
 - The premises of `Lemma_Hash_Circuit` are the circuit, the certificate, the inputs and the evaluation. Its conclusion is the four clauses of `Hash_Relation`, the relation of chapter 10 Section 1.
 - If a template misstates upstream's function, or the required set is too small, one of two things happens. The check refuses the registered circuit, or `Lemma_Hash_Circuit` does not prove. Neither can make a false statement about the circuit.
+- The same holds for `Run_Shape`: it is no premise to trust. If it misstated a gadget, `Lemma_Hash_Circuit` would not prove.
 - Fidelity to upstream's source is a matter of reading, and it bears on whether the check accepts, not on what an acceptance means.
 - What is left to trust for the four clauses, by the rows of the register:
-  - **the run, T9:** the registered files are accepted by the compiled checker;
+  - **the run, T9:** `Check` returned `Accepted` on the registered pair; by its proved postcondition a valid witness exists; by `Lemma_Hash_Circuit` the four clauses hold on every evaluation of that circuit that is OK;
   - **the rows the walk already has:** R4, that upstream's production reader defines the LFC2 format, and T8, that the contracts at `Proof_Only` are not compiled;
   - **the Lean lemmas, L1 to L4:** `Lemma_Hash_Circuit` uses, through block 2, `Lemma_Output_Is_Bit` (G1) and `Lemma_Assert_Eqmod` (G3), proved in Lean and bridged by reading. That is why `Catalogue.Hash` is Gold over Lean lemmas, not plain Gold;
   - **T6:** `Same`, the logical equality of the field wrapper, is the equality of its element type;
@@ -263,7 +331,7 @@ In `Catalogue` and `Catalogue.Hash`. They are Gold, except those that use block 
 **The check:**
 - `Lemma_Substitute`: where `Declared_Hold` holds, a polynomial and its substitution by a declared variable's form have the same value.
 - `Lemma_Normal_Form`: two polynomials whose difference has the empty normal form have the same value at every V.
-- `Lemma_Claims`: `Catalogue_Accepts` gives, at every V where `Facts_Hold`, each step's equality and each required assertion's zero.
+- `Lemma_Witness_At`: a valid witness gives, at every V where `Facts_Hold` and the constant is one, each bound point's equality and each required assertion's zero.
 
 **One per template, linking its equalities to block 2's statements:**
 - `Lemma_Is_Bit`: the template's v − v · v is `Bit_Assertion`, and its zero makes v a bit (`Lemma_Output_Is_Bit`). For `Bits`, `find_len` and G1.
@@ -275,7 +343,7 @@ In `Catalogue` and `Catalogue.Hash`. They are Gold, except those that use block 
 - `Lemma_Logic`: over bits, `land`, `lxor`, `lor`, `lor_exclusive`, `xor3` are their Boolean functions, and `lCh`, `lmajority` are `Ch_Bit` and `Maj_Bit`.
 - `Lemma_Sigma`: `Sigma0`, `Sigma1`, `sigma0`, `sigma1` are the rotations of `Sha256`, as `Xor3` of bits.
 - `Lemma_Transform_Block`: an instance of `assert_transform_block` gives `Lemma_Block`'s premises (the message and state bits as `Bits_Of`, `Witness_Bits`, `Assertions_Hold`). With `Lemma_Block` and `Lemma_Holds_Unique`, the block's output is `Compress_Spec` of its inputs.
-- `Lemma_Assert_Hash`: the selection by `veq` over the 40 blocks makes e the state after block nb, and nb is in 1 to 40. nb's bits are bits by `Bits`, so each `veq` is 1 exactly at b + 1 = nb (`Lemma_Veq`), and the selected value is the h1 element of block nb − 1, or 0 when nb is outside 1 to 40. At 0 the plucker gives its constant terms, none of which is 0 or 1 (the conjunct of `Catalogue_Accepts` above). They would then equal the bits of e, which `Bits` makes bits, a contradiction. So nb is in 1 to 40, and the selected value's bits are those G1 plucked from that element, bits by G1. The 256 assertions that each bit of the selected state is a bit, which `pluck` makes and upstream's circuit has, are not needed and are not in the required set.
+- `Lemma_Assert_Hash`: the selection by `veq` over the 40 blocks makes e the state after block nb, and nb is in 1 to 40. nb's bits are bits by `Bits`, so each `veq` is 1 exactly at b + 1 = nb (`Lemma_Veq`), and the selected value is the h1 element of block nb − 1, or 0 when nb is outside 1 to 40. At 0 the plucker gives its constant terms, none of which is 0 or 1 (the conjunct `Plucker_Ok` of `Witness_Valid`). They would then equal the bits of e, which `Bits` makes bits, a contradiction. So nb is in 1 to 40, and the selected value's bits are those G1 plucked from that element, bits by G1. The 256 assertions that each bit of the selected state is a bit, which `pluck` makes and upstream's circuit has, are not needed and are not in the required set.
 - `Lemma_Assert_Implies`: a · (1 − b) = 0 over bits is a ⇒ b.
 - `Lemma_Zero_Padding`: the 2,560 assertions give that every byte from block nb on is zero.
 - `Lemma_Find_Len`: the length's 64 bits are the bits of block nb's length field.
@@ -307,7 +375,7 @@ The register's row T9 lists two runs of proved code on the registered hash circu
 | Run | What it establishes |
 | --- | --- |
 | The walk | The registered hash circuit is accepted with the certificate's counts. With `Lemma_Accepts`, every fact holds at the values of an evaluation that is OK. |
-| The catalogue | The circuit's facts realise the required set of the four clauses. With `Lemma_Hash_Circuit`, every evaluation that is OK satisfies `Bits`, `Chain`, `Zero_Tail` and `Length`. |
+| The catalogue | `Check` returned `Accepted` on the registered pair; by its proved postcondition a valid witness exists; by `Lemma_Hash_Circuit` the four clauses `Bits`, `Chain`, `Zero_Tail` and `Length` hold on every evaluation of that circuit that is OK. |
 
 Both runs read the same files in one invocation, so their digests are the same. The program prints `walk: accepted` and `catalogue: accepted`, and the line "proved:" names the four clauses.
 
