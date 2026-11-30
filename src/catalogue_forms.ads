@@ -58,6 +58,23 @@ package Catalogue_Forms is
    type Pool_Access is access CU.Slot_Pool;
    type Start_Access is access CU.Start_Array;
 
+   --  The circuit's assertion terms, for the catalogue's required
+   --  assertions to name: each with its number among all the terms of
+   --  the circuit, from 1 in the order of the walk (scripts/bindings.py
+   --  numbers them so), and the two meanings its product reads, of the
+   --  wires H1 and H0 of the layer below. The product of the two is
+   --  zero where the facts hold (Asserts_Hold of the checker).
+   type Meaning is record
+      S : CK.Form_Shape;
+      C : CK.Coef_List;
+   end record;
+   type Assert_Entry is record
+      Term : Positive;
+      A, B : Meaning;      --  the meanings of H1 and H0
+   end record;
+   type Assert_Table is array (Positive range <>) of Assert_Entry;
+   type Assert_Access is access Assert_Table;
+
    -------------------------------------------------------------------
    --  The table as the model's slots
    -------------------------------------------------------------------
@@ -144,14 +161,16 @@ package Catalogue_Forms is
    -------------------------------------------------------------------
 
    --  Builds the table for a circuit the walk accepts. On Built, Pool
-   --  and Start hold the forms of every declared variable; otherwise
-   --  both are null.
+   --  and Start hold the forms of every declared variable, and Asserts
+   --  the circuit's assertion terms in the order of their numbers;
+   --  otherwise all three are null.
    procedure Build
-     (P     : PC.Packed_Circuit;
-      K     : CC.Certificate;
-      Pool  : out Pool_Access;
-      Start : out Start_Access;
-      St    : out Forms_Status)
+     (P       : PC.Packed_Circuit;
+      K       : CC.Certificate;
+      Pool    : out Pool_Access;
+      Start   : out Start_Access;
+      Asserts : out Assert_Access;
+      St      : out Forms_Status)
    with
      Global => null,
      Pre    =>
@@ -166,10 +185,11 @@ package Catalogue_Forms is
      Post   =>
        (Runtime    =>
           (if St = Built then
-             Pool /= null and then Start /= null
+             Pool /= null and then Start /= null and then Asserts /= null
              and then CU.Starts_Ok (Pool.all, Start.all)
              and then P.Ninput <= Natural'Last - Start'Last
-           else Pool = null and then Start = null),
+             and then Asserts'First = 1
+           else Pool = null and then Start = null and then Asserts = null),
         Proof_Only =>
           (if St = Built then
              (for all J in 0 .. P.Last_Layer =>

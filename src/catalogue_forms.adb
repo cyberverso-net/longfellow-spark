@@ -27,6 +27,88 @@ package body Catalogue_Forms is
      (CU.Slot_Pool, Pool_Access);
    procedure Free is new Ada.Unchecked_Deallocation
      (CU.Start_Array, Start_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Assert_Table, Assert_Access);
+
+   -------------------------------------------------------------------
+   --  The assertion terms
+   -------------------------------------------------------------------
+
+   --  The assertion terms of layer J: those whose constant is zero.
+   procedure Count_Layer
+     (P : PC.Packed_Circuit; J : Natural; N : in out Natural)
+   with
+     Global => null,
+     Pre    =>
+       (Runtime    => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
+                      and then J <= P.Last_Layer,
+        Proof_Only => PC.Valid (P))
+   is
+      L   : constant Natural := CK.Len (P, J);
+      Cur : PC.Cursor := PC.Start (P, J);
+      Tm  : SA.Term;
+   begin
+      PC.Lemma_Walked_Start (P, J);
+      for I in 1 .. L loop
+         pragma Loop_Invariant (Proof_Only => PC.Walked (P, J, I - 1, Cur));
+         PC.Lemma_Walked_Step (P, J, I, Cur);
+         Tm := PC.Term_Of (P, Cur);
+         Cur := PC.Step (P, Cur);
+         if SA.F."=" (Tm.K, SA.Zero) and then N < Natural'Last then
+            N := N + 1;
+         end if;
+      end loop;
+   end Count_Layer;
+
+   --  Records the assertion terms of layer J, whose terms are numbered
+   --  from T0 + 1, with the meanings M and CM of the layer it reads.
+   --  Ok is False when the table is full or a number does not fit.
+   procedure Collect_Layer
+     (P     : PC.Packed_Circuit;
+      J     : Natural;
+      M     : CK.Shape_Array;
+      CM    : CK.Coef_Array;
+      T0    : Natural;
+      Table : in out Assert_Table;
+      NA    : in out Natural;
+      Ok    : out Boolean)
+   with
+     Global => null,
+     Pre    =>
+       (Runtime    => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
+                      and then J <= P.Last_Layer
+                      and then Table'First = 1 and then NA <= Table'Last,
+        Proof_Only => PC.Valid (P)),
+     Post   => NA <= Table'Last
+   is
+      L   : constant Natural := CK.Len (P, J);
+      Cur : PC.Cursor := PC.Start (P, J);
+      Tm  : SA.Term;
+   begin
+      Ok := True;
+      PC.Lemma_Walked_Start (P, J);
+      for I in 1 .. L loop
+         pragma Loop_Invariant (Proof_Only => PC.Walked (P, J, I - 1, Cur));
+         pragma Loop_Invariant (NA <= Table'Last and then Ok);
+         PC.Lemma_Walked_Step (P, J, I, Cur);
+         Tm := PC.Term_Of (P, Cur);
+         Cur := PC.Step (P, Cur);
+         if SA.F."=" (Tm.K, SA.Zero) then
+            if NA = Table'Last or else T0 > Natural'Last - I
+              or else Tm.H1 not in M'Range or else Tm.H0 not in M'Range
+              or else Tm.H1 not in CM'Range or else Tm.H0 not in CM'Range
+            then
+               Ok := False;
+               return;
+            end if;
+            NA := NA + 1;
+            Table (NA) :=
+              (Term => T0 + I,
+               A    => (S => M (Tm.H1), C => CM (Tm.H1)),
+               B    => (S => M (Tm.H0), C => CM (Tm.H0)));
+         end if;
+      end loop;
+   end Collect_Layer;
 
    -------------------------------------------------------------------
    --  What the walk's acceptance gives a layer, and one step of the
@@ -702,12 +784,16 @@ package body Catalogue_Forms is
    end Copy_Layer;
 
    procedure Build
-     (P     : PC.Packed_Circuit;
-      K     : CC.Certificate;
-      Pool  : out Pool_Access;
-      Start : out Start_Access;
-      St    : out Forms_Status)
+     (P       : PC.Packed_Circuit;
+      K       : CC.Certificate;
+      Pool    : out Pool_Access;
+      Start   : out Start_Access;
+      Asserts : out Assert_Access;
+      St      : out Forms_Status)
    is
+      NA   : Natural := 0;
+      T0   : Natural := 0;
+      Done : Boolean;
       M    : Shape_Ptr;
       CM   : Coef_Ptr;
       Mono : Mono_Ptr;
@@ -720,6 +806,20 @@ package body Catalogue_Forms is
       Ok   : Boolean;
    begin
       Start := null;
+      Asserts := null;
+      PC.Lemma_Valid (P);
+      for J in 0 .. P.Last_Layer loop
+         Count_Layer (P, J, NA);
+      end loop;
+      if NA = Natural'Last then
+         Pool := null;
+         St := Forms_Too_Large;
+         return;
+      end if;
+      Asserts := new Assert_Table'
+        (1 .. NA => (Term => 1,
+                     A | B => (S => CK.No_Shape, C => CK.No_Coefs)));
+      NA := 0;
       Pool := new CU.Slot_Pool'
         (1 .. Max_Form_Pool => (A => 0, B => 0, C => SA.Zero));
       St0 := new CU.Start_Array'(0 .. CK.Max_Vars => 0);
@@ -760,6 +860,9 @@ package body Catalogue_Forms is
                                  <= CU.Max_Form_Slots));
          pragma Loop_Invariant (St = Built);
          pragma Loop_Invariant
+           (Asserts /= null and then Asserts'First = 1
+            and then NA <= Asserts'Last);
+         pragma Loop_Invariant
            (Proof_Only =>
               CK.Same_Shapes (M.all, CK.Reads (P, K, J))
               and then CK.Same_Coefs (CM.all, CK.Read_Coefs (P, K, J))
@@ -768,6 +871,19 @@ package body Catalogue_Forms is
                           Layer_Match (P, K, J2, Pool.all, St0.all,
                                        Kc, Next)));
          Lemma_Accepted_Layer (P, K, J);
+         Collect_Layer (P, J, M.all, CM.all, T0, Asserts.all, NA, Done);
+         if not Done or else T0 > Natural'Last - CK.Len (P, J) then
+            Free (M);
+            Free (CM);
+            Free (Mono);
+            Free (C);
+            Free (St0);
+            Free (Pool);
+            Free (Asserts);
+            St := Forms_Too_Large;
+            return;
+         end if;
+         T0 := T0 + CK.Len (P, J);
          CK.Layer_Coefficients
            (P, K, J, M.all, CM.all, Mono.all, C.all, Fits);
          declare
@@ -786,6 +902,7 @@ package body Catalogue_Forms is
                Free (C);
                Free (St0);
                Free (Pool);
+               Free (Asserts);
                Start := null;
                St := Forms_Too_Large;
                return;
@@ -806,6 +923,7 @@ package body Catalogue_Forms is
                Free (C);
                Free (St0);
                Free (Pool);
+               Free (Asserts);
                St := Forms_Too_Large;
                return;
             end if;
