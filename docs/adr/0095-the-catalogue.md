@@ -89,6 +89,8 @@ An evaluator reads one template beside one function of upstream's source and one
 
 Nothing in the required set comes from the certificate. For the four clauses it has 269,092 assertions, the set of row V15.
 
+- **Each packed element is plucked once.** Upstream's `unpack` plucks an element each time a word is unpacked, and `Polynomial::eval` computes the powers of the element for each of the four polynomials (`polynomial.h` 54 to 67). The required set plucks each element of the 40 traces once, in the order of the traces, with its powers computed once for the four bits; the later unpacks read its bits as roles of that instance. The values are the same, and the generator shares them too.
+
 ### The binding points
 
 The check runs each template as upstream's code writes it, over polynomials in the circuit's variables. A value is a polynomial in normal form: a sorted list of monomials with nonzero coefficients.
@@ -96,6 +98,8 @@ The check runs each template as upstream's code writes it, over polynomials in t
 **A binding point is a place where the template's value may be replaced by a variable.** There are two kinds:
 - after each product the template writes;
 - before each operand of a product, when the operand is not a short linear form (at most `Max_Form` variables, each of degree 1).
+
+**The plucker's powers that the circuit does not hold are never bound.** `Polynomial::eval` computes the powers x^2 to x^15 of the element it plucks (`polynomial.h` 36 to 51). The registered circuit holds a variable for x^2 and x^4, and for no other power. In the plucker's template only x, x^2 and x^4 are binding points. The other powers are no points, neither after their product nor as an operand. A point that is none and no point both carry the expression, so the claims are those measured with them as points. Measured: 1,709,376 points fewer, the same in all 58,944 calls of `powers_of_x`; no power is bound in one call and none in another.
 
 The points follow from the template and the polynomials, which the check computes. They are not read from the certificate.
 
@@ -122,7 +126,14 @@ The constant c with which a required assertion is c times the circuit's is compu
 
 **The version.** The section is carried by version 3 of the certificate's format (`src/circuit_certificates.ads`); version 2 had the walk's counts alone. The reader refuses version 2 with a status of its own (`Old_Version`), so a certificate without bindings is never taken for one with an empty section. The pinned certificate of the registered hash circuit is regenerated in version 3, with its new digest.
 
-**The size.** About 1.3 million variables, 0.6 million "none" and 0.3 million assertion terms: about 5 MB with ULEB deltas. The certificate is then about 8 MB with the walk's counts. It stays under the 10 MB of ADR 0093 for committing it, and under the 16 MB bound of `Mdoc_Cli.Read_File`.
+**The size.** Measured on the registered hash circuit:
+- 3,999,894 binding points: 3,316,804 bound and 683,090 none;
+- 269,092 assertion terms;
+- the section, 8,649,597 bytes; the certificate, 12,016,644 bytes (12.0 MB) with the walk's 3,367,047.
+
+The estimate of the record before the measurement was about 8 MB. The bound entries cost most: the delta from the previous bound variable takes three bytes or more for more than half of them.
+
+The certificate is over the 10 MB that ADR 0093 estimated for committing it. It is committed beside the circuit all the same, pinned by its digest (ADR 0093, Status); git stores it compressed, at 3.46 MB. The bound that matters to the tool is the 16 MB of `Mdoc_Cli.Read_File`. The margin, about 4 MB, is what the clauses of block 5 may add to the section.
 
 **Written by a script, untrusted.** `scripts/bindings.py`, beside `census.py`:
 - runs the templates over the circuit;
@@ -148,7 +159,7 @@ The bindings decide nothing about soundness: a wrong one makes the check refuse.
 
 For each claim, in the order of the required set:
 - **A step.** The template's value at a binding point with a variable, minus that variable.
-- **An assertion.** The required polynomial, minus c times the named assertion's product of meanings, with c fixed by one coefficient.
+- **An assertion.** The required polynomial P, minus c times A, the named assertion's product of meanings. Soundness does not depend on c: for any c, P − c A unfolding to zero and A being zero give P zero, so a wrong c can only make the check refuse. The rule fixes c so that the registered circuit is accepted: P and A are unfolded together by the rule below, the highest declared variable of either first, until A's highest monomial (its variables compared from the highest down) is a monomial of P. c is the ratio of the two coefficients. No such monomial within the limits is a refusal (`Claim_Mismatch`).
 
 The check then substitutes, while the difference is not zero, its highest declared variable by that variable's form (`Eval_Slots`). **One substitution replaces every occurrence of the variable together**: a term with v · v gets the form times the form. It is done in passes, each taking one occurrence out of every term that has one, until none is left; the passes of one variable count as one substitution, the unit of `Max_Substitutions`. It refuses at the limits. The claim holds when the difference is zero.
 
@@ -171,7 +182,7 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 | `Max_Claim_Terms` | monomials with a coefficient not zero of one claim's difference, after each substitution | 15,300, 15,300 | `Claim_Too_Large` |
 | `Max_Claim_Degree` | variables in one monomial | 18, 18 | `Claim_Too_Deep` |
 | `Max_Substitutions` | substitutions for one claim, each replacing every occurrence of one variable | 20, 20 | `Too_Many_Substitutions` |
-| `Max_Bindings` | binding points with a variable or none | about 1.9 million, 2^21 | `Too_Many_Bindings` |
+| `Max_Bindings` | binding points with a variable or none | 3,999,894, 2^22 | `Too_Many_Bindings` |
 | `Max_Required` | required assertions | 269,092, 2^19 | `Too_Many_Bindings` |
 | `Max_Terms` | terms of one polynomial during a substitution, those that cancel before its end included | 16,320 over the four clauses, 2^15 | `Claim_Too_Large` |
 | `Max_Form_Pool` | slots of the forms of all declared variables | 7,332,567, 2^23 | `Forms_Too_Large` |
@@ -179,7 +190,7 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 - **Every constant whose excess gives a refusal is in this table.** The forms' slots per variable are bounded by the walk's `Max_Slots`, and the declared variables by its `Max_Vars` (ADR 0093), which the catalogue reads and does not repeat.
 - **The per-claim bounds are the measured values** of what is proved, as ADR 0091 asks. A later generator that exceeds them is refused, not accepted silently.
 - **Block 5 changes them** with its own measurement and the maintainer's OK. G7's `check_index` alone reaches 74,088 terms. Block 5 first asks whether that claim can be stated so that it does not multiply out.
-- **The counts are capacities,** the next power of two. The exact count of binding points is the script's and is filled in with the code.
+- **The counts are capacities,** the next power of two above the measured count.
 
 **The certificate's own refusals:**
 - a bound variable that is not a declared variable: an input, or beyond the last declared one (`Bad_Binding`). There is no constraint on its layer, and none is needed. Every substitution is sound by `Declared_Hold`, so a variable bound to the wrong step leaves a nonzero difference and the claim is refused. The unfolding terminates whatever is bound, since a declared variable's form reads only lower variables and the rule substitutes the highest;
@@ -187,11 +198,14 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 - a difference that stays nonzero with no declared variable left to substitute (`Claim_Mismatch`);
 - a section that ends before the last binding point (`Bindings_Short`), or bindings left after it (`Bindings_Left`).
 
+**A fact of the plucker, checked at each run.** The constant term of each of the four plucking polynomials the templates use is neither 0 nor 1: `Check` compares them, four comparisons, and refuses otherwise (`Bad_Plucker`). The fact is a conjunct of `Catalogue_Accepts`, and `Lemma_Assert_Hash` uses it. From the comparison to the logical fact the step is "the comparison says they differ, so they are not `Same`": `Lemma_Not_Same` of `Field_GF2_128.Laws`, the converse of `Lemma_Same`, which rests, as `Lemma_Same` does, on `Same` being the equality of the element type (row T6). `gadgets_kat` and `relation_cases` keep their tests of the same fact.
+
 ### The theorem
 
 ```ada
 --  The catalogue accepts: every claim of the required set holds by
---  unfolding within the limits. A conjunction over the claims.
+--  unfolding within the limits, and no constant term of the plucker is
+--  0 or 1. A conjunction over the claims.
 function Catalogue_Accepts (P : PC.Packed_Circuit; K : CC.Certificate)
   return Boolean
 with Ghost => Proof_Only;
@@ -238,6 +252,7 @@ with
   - **the rows the walk already has:** R4, that upstream's production reader defines the LFC2 format, and T8, that the contracts at `Proof_Only` are not compiled;
   - **the Lean lemmas, L1 to L4:** `Lemma_Hash_Circuit` uses, through block 2, `Lemma_Output_Is_Bit` (G1) and `Lemma_Assert_Eqmod` (G3), proved in Lean and bridged by reading. That is why `Catalogue.Hash` is Gold over Lean lemmas, not plain Gold;
   - **T6:** `Same`, the logical equality of the field wrapper, is the equality of its element type;
+  - **not the fact of the plucker's constant terms:** `Check` verifies it at each run (`Bad_Plucker`), so it is a conjunct of what the run of T9 establishes, not a row left to trust;
   - **the rows every proof and every run of this project rests on:** T1 (the compiler), T2 and T3 (GNATprove and its solvers), T7 (the release build relies on the proof).
 - **The theorem is about an evaluation that is OK.** That a proof the verifier accepts comes with such an evaluation is upstream's soundness, row S1, outside this theorem.
 
@@ -260,7 +275,7 @@ In `Catalogue` and `Catalogue.Hash`. They are Gold, except those that use block 
 - `Lemma_Logic`: over bits, `land`, `lxor`, `lor`, `lor_exclusive`, `xor3` are their Boolean functions, and `lCh`, `lmajority` are `Ch_Bit` and `Maj_Bit`.
 - `Lemma_Sigma`: `Sigma0`, `Sigma1`, `sigma0`, `sigma1` are the rotations of `Sha256`, as `Xor3` of bits.
 - `Lemma_Transform_Block`: an instance of `assert_transform_block` gives `Lemma_Block`'s premises (the message and state bits as `Bits_Of`, `Witness_Bits`, `Assertions_Hold`). With `Lemma_Block` and `Lemma_Holds_Unique`, the block's output is `Compress_Spec` of its inputs.
-- `Lemma_Assert_Hash`: the selection by `veq` over the 40 blocks makes e the state after block nb.
+- `Lemma_Assert_Hash`: the selection by `veq` over the 40 blocks makes e the state after block nb, and nb is in 1 to 40. nb's bits are bits by `Bits`, so each `veq` is 1 exactly at b + 1 = nb (`Lemma_Veq`), and the selected value is the h1 element of block nb − 1, or 0 when nb is outside 1 to 40. At 0 the plucker gives its constant terms, none of which is 0 or 1 (the conjunct of `Catalogue_Accepts` above). They would then equal the bits of e, which `Bits` makes bits, a contradiction. So nb is in 1 to 40, and the selected value's bits are those G1 plucked from that element, bits by G1. The 256 assertions that each bit of the selected state is a bit, which `pluck` makes and upstream's circuit has, are not needed and are not in the required set.
 - `Lemma_Assert_Implies`: a · (1 − b) = 0 over bits is a ⇒ b.
 - `Lemma_Zero_Padding`: the 2,560 assertions give that every byte from block nb on is zero.
 - `Lemma_Find_Len`: the length's 64 bits are the bits of block nb's length field.
@@ -309,6 +324,11 @@ Both runs read the same files in one invocation, so their digests are the same. 
 - **A variable for every step:** the certificate binding each product to a declared variable or to a meaning built for it. The circuit has no variable for 626,952 products, and a meaning built for one would be a second copy of the gate that reads it. Rejected for "none", the expression carried.
 - **The values check as the evidence** (row V15): a tested polynomial identity at two points, 2^-77. For the four clauses it is replaced by the proof. The script stays (Consequences).
 - **One bit assertion per element for G1,** since the four are proportional. A weaker hypothesis on the circuit, and further from upstream's source. Rejected for the four.
+- **The certificate's size: four ways to bring it under the 10 MB of ADR 0093,** measured on the registered circuit (12,016,644 bytes with the plucker's rule above; 13,726,020 without it). Each was rejected for committing the file as it is:
+  - **A run-length coding of the section:** a run of none and a run of consecutive variables, each as a value and a length. It is larger: 15,665,954 bytes. Consecutive variables almost never follow each other, and of 3,251,654 runs of bound points 3,186,584 have length one.
+  - **A coding of each variable from the walk:** an offset from the variable the circuit gives the operands' product. Not measured. Rejected because the reader would depend on the walk.
+  - **The certificate committed compressed,** decompressed by a standard tool before the checker, with the digest on the uncompressed bytes: 3,453,853 bytes with gzip. It is sound, since no decompressor is linked into the proved program. It saves nothing, since git stores the raw file compressed at 3,461,038 bytes. It also costs more at each regeneration, since the raw file's unchanged walk part is stored as a delta and a compressed file is not, and it adds a step for every reader.
+  - **The certificate produced in the gate by `scripts/bindings.py`,** about 25 minutes at each gate, and a script in the path of the evidence that is otherwise only checked.
 
 ## Consequences
 

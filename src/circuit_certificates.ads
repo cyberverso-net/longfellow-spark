@@ -74,7 +74,7 @@ package Circuit_Certificates is
 
    --  The catalogue's capacities for the bindings (ADR 0095, the limits),
    --  and the largest variable or term a binding may name.
-   Max_Bindings : constant := 2 ** 21;
+   Max_Bindings : constant := 2 ** 22;
    Max_Required : constant := 2 ** 19;
    Max_Ref      : constant := 2 ** 26;
 

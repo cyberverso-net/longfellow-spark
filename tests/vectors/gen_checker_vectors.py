@@ -292,7 +292,7 @@ def main():
     reader("truncated_bindings",
            walk_part + cv.uleb(len(binds)) + section_bytes(binds, [])[1:4],
            "truncated")
-    reader("too_many_bindings", walk_part + cv.uleb(2 ** 21 + 1),
+    reader("too_many_bindings", walk_part + cv.uleb(2 ** 22 + 1),
            "too_many_bindings")
     reader("too_many_required",
            walk_part + cv.uleb(0) + cv.uleb(2 ** 19 + 1),

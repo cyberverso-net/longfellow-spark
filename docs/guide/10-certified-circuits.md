@@ -693,7 +693,11 @@ The search itself is exercised by `c1`: the third pair of w2, x1 again, finds th
 
 **census.py's own test,** `scripts/census-test.py`, in the step `lint`: small circuits whose facts are written out by hand, byte for byte, and the certificate census.py writes for them, each named after the rule of ADR 0093 it checks (the order of the slots, zero coefficients kept, the kind from the monomials only, the limit `Max_Form`).
 
-**The registered hash circuit and its certificate.** The certificate `tests/vectors/certificates/8d079211…_hash.lfck` (3,367,047 bytes) is the one `scripts/census.py` writes: the slot count of each of the circuit's 3,366,957 wires. The step `vectors` writes it again and requires the committed file to be the same, with the SHA-256 pinned beside it (`…_hash.lfck.sha256`). No generator of upstream's is needed to make it, and nothing in it is trusted: the walk checks every count (ADR 0094).
+**The registered hash circuit and its certificate.** The certificate `tests/vectors/certificates/8d079211…_hash.lfck` (12,016,644 bytes) has two parts:
+- **the walk's counts** (3,367,047 bytes), the ones `scripts/census.py` writes: the slot count of each of the circuit's 3,366,957 wires;
+- **the section of bindings** (8,649,597 bytes), the one `scripts/bindings.py` writes: 3,999,894 binding points and 269,092 assertion terms for the catalogue (ADR 0095).
+
+The step `vectors` writes the counts again and requires the committed file to begin with them, and to have the SHA-256 pinned beside it (`…_hash.lfck.sha256`). `make bindings` runs `bindings.py` again, about 20 minutes, and requires the same file byte for byte. No generator of upstream's is needed to make it, and nothing in it is trusted: the walk checks every count (ADR 0094), and a wrong binding can only make the catalogue's check refuse.
 
 The step `cli` runs the checker on it in the release build, as anyone can:
 

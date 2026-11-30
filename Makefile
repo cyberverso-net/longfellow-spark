@@ -3,7 +3,7 @@
 #  definition of done for every commit and every pull request (ADR
 #  0041, ADR 0044).
 
-.PHONY: check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition partitions-check test cli vectors values lint lean lean-source mdoc-cases
+.PHONY: check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases
 
 check:
 	scripts/check.sh all
@@ -50,6 +50,11 @@ vectors:
 #  (#171), in make check.
 values:
 	scripts/check.sh values
+
+#  The catalogue's bindings regenerated and compared with the pinned
+#  certificate (ADR 0095), on demand and at a release; about 20 minutes.
+bindings:
+	scripts/check.sh bindings
 
 #  The proof of age from every test document of upstream, alone (the
 #  cli step of make check runs it too on the proving machine, not on
