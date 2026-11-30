@@ -400,14 +400,20 @@ flowchart TB
   D10_5["D10.5 the coefficients of a layer and the meanings of its wires<br/>Circuit_Checker.Layer_Coefficients, Circuit_Checker.Next_Layer"]
   D10_6["D10.6 a product of two linear forms checked against a wire's terms<br/>Local_Check.Check_Product, Local_Check.Lemma_Product"]
   D10_7["D10.7 the command-line program: two files, the verdict, the digests<br/>Longfellow_Check_Circuit"]
+  D10_8["D10.8 polynomials in normal form, and one substitution of a variable by its form<br/>Catalogue_Polynomials.Substitute_Once"]
+  D10_9["D10.9 a claim unfolded to zero within the limits, and its value zero where the forms hold<br/>Catalogue_Unfolding.Unfold, Catalogue_Unfolding.Lemma_Closed"]
+  D10_10["D10.10 the forms of the declared variables, from the walk's slots<br/>Catalogue_Forms.Build, Catalogue_Forms.Lemma_Forms_Hold"]
   D10_7 --> D10_2
   D10_1 --> D10_2
   D10_2 --> D10_3
   D10_3 --> D10_4
   D10_4 --> D10_5
+  D10_8 --> D10_9
+  D10_10 --> D10_9
+  D10_4 --> D10_10
 ```
 
-*D10. The circuit checker. The program (D10.7) reads two files and calls the driver (D10.2), which reads the certificate (D10.1) and the circuit, and walks (D10.3); the walk accepts exactly when the model `Accepts` holds, and the theorem (D10.4) gives the facts under `Accepts`, with the coefficients D10.5 computes. D10.6 stands apart: the walk does not need it, and a gadget lemma that asks for a factoring of a wire's polynomial can.*
+*D10. The circuit checker. The program (D10.7) reads two files and calls the driver (D10.2), which reads the certificate (D10.1) and the circuit, and walks (D10.3); the walk accepts exactly when the model `Accepts` holds, and the theorem (D10.4) gives the facts under `Accepts`, with the coefficients D10.5 computes. D10.6 stands apart: the walk does not need it, and a gadget lemma that asks for a factoring of a wire's polynomial can. D10.8 to D10.10 are the first pieces of the catalogue (#222, ADR 0095): the forms of the declared variables, built from the walk and holding where its facts hold, and the unfolding of a claim by them; the catalogue's check, which uses them, comes with its block.*
 
 Where it is in the code:
 
@@ -420,6 +426,9 @@ Where it is in the code:
 | D10.5 | [`Circuit_Checker`](../../src/circuit_checker.ads) | `Layer_Coefficients`, `Next_Layer` | Gold against the model; partition `checker` | `checker_kat`, `checker_census`, `scripts/census.py` | ADR 0093 | none |
 | D10.6 | [`Local_Check`](../../src/local_check.ads) | `Check_Product`, `Lemma_Product` | Gold; partition `local-check` | `checker_kat` | ADR 0091 | none |
 | D10.7 | [`Longfellow_Check_Circuit`](../../cli/src/longfellow_check_circuit.adb) | the main program | outside the proofs (register row C2) | the `cli` step on the registered hash circuit and two mutations | ADR 0094 | none |
+| D10.8 | [`Catalogue_Polynomials`](../../src/catalogue_polynomials.ads) | `Substitute_Once` | Gold against `Sub_M`; partition `catalogue` | none yet: with the check | ADR 0095 | none |
+| D10.9 | [`Catalogue_Unfolding`](../../src/catalogue_unfolding.ads) | `Unfold`, `Closes`, `Lemma_Closed` | Gold against `Unfold_M`; partition `catalogue` | none yet: with the check | ADR 0095 | none |
+| D10.10 | [`Catalogue_Forms`](../../src/catalogue_forms.ads) | `Build`, `Lemma_Forms_Hold` | Gold; partition `catalogue` | none yet: with the check | ADR 0095 | none |
 
 ### 3.1 What the checker computes
 
