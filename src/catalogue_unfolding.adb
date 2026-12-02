@@ -10,7 +10,7 @@ package body Catalogue_Unfolding is
    begin
       H := 0;
       for I in 1 .. P.N loop
-         pragma Loop_Invariant (H = Highest_M (P, I - 1));
+         pragma Loop_Invariant (Proof_Only => H = Highest_M (P, I - 1));
          if P.T (I).C /= Zero and then Top (P.T (I).M) > H then
             H := Top (P.T (I).M);
          end if;
@@ -21,7 +21,7 @@ package body Catalogue_Unfolding is
    begin
       N := 0;
       for I in 1 .. P.N loop
-         pragma Loop_Invariant (N = Count_M (P, I - 1));
+         pragma Loop_Invariant (Proof_Only => N = Count_M (P, I - 1));
          if P.T (I).C /= Zero then
             N := N + 1;
          end if;
@@ -182,12 +182,13 @@ package body Catalogue_Unfolding is
       for J in 1 .. Max_Degree loop
          pragma Loop_Invariant (Valid (P) and then Ok);
          pragma Loop_Invariant
-           (Sub_All_M (P0, U, F, Max_Degree).Ok
-            = Sub_All_M (P, U, F, Max_Degree - J + 1).Ok
-            and then
-            (if Sub_All_M (P0, U, F, Max_Degree).Ok then
-               Same_Poly (Sub_All_M (P0, U, F, Max_Degree).R,
-                          Sub_All_M (P, U, F, Max_Degree - J + 1).R)));
+           (Proof_Only =>
+              Sub_All_M (P0, U, F, Max_Degree).Ok
+              = Sub_All_M (P, U, F, Max_Degree - J + 1).Ok
+              and then
+              (if Sub_All_M (P0, U, F, Max_Degree).Ok then
+                 Same_Poly (Sub_All_M (P0, U, F, Max_Degree).R,
+                            Sub_All_M (P, U, F, Max_Degree - J + 1).R)));
          Lemma_Sub_All_Def (P, U, F, Max_Degree - J + 1);
          if not Has_U (P, U) then
             Lemma_Cond_Trans
@@ -389,9 +390,10 @@ package body Catalogue_Unfolding is
       for K in 1 .. Max_Substitutions loop
          pragma Loop_Invariant (Valid (P));
          pragma Loop_Invariant
-           (Unfold_M (P0, Pool, Start, First, K - 1).Live
-            and then
-            Same_Poly (P, Unfold_M (P0, Pool, Start, First, K - 1).R));
+           (Proof_Only =>
+              Unfold_M (P0, Pool, Start, First, K - 1).Live
+              and then
+              Same_Poly (P, Unfold_M (P0, Pool, Start, First, K - 1).R));
          Lemma_Unfold_Def (P0, Pool, Start, First, K);
          Lemma_Read_Cong (P, Unfold_M (P0, Pool, Start, First, K - 1).R);
          if All_Zero (P) then

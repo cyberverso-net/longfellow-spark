@@ -397,9 +397,11 @@ package Catalogue_Polynomials is
    --  The keys of P's terms, in a buffer of the caller.
    type Key_Array is array (Term_Index) of Interfaces.Unsigned_64;
 
+   --  Not ghost: Add_Term's precondition, at the default level, names
+   --  it, and the test build checks that precondition.
    function Keys_Ok (P : Poly; Ks : Key_Array) return Boolean is
      (for all J in 1 .. P.N => Interfaces."=" (Ks (J), Key (P.T (J).M)))
-   with Ghost => Proof_Only, Global => null;
+   with Global => null;
 
    --  Adds C * M to P: to the term of monomial M if P has one, as a new
    --  last term otherwise. Ok is False, and P unchanged, when P is full

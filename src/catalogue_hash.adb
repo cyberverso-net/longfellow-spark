@@ -1018,12 +1018,10 @@ package body Catalogue_Hash is
    begin
       --  The plucker's constant terms are not 0 or 1 (ADR 0095, a fact
       --  of the plucker checked at each run).
-      for KB in 0 .. 3 loop
-         if Coef (KB, 0) = Zero or else Coef (KB, 0) = One then
-            St := Bad_Plucker;
-            return;
-         end if;
-      end loop;
+      if not Plucker_Ok (Coef) then
+         St := Bad_Plucker;
+         return;
+      end if;
       CF.Build (P, K, Pool, Start, Asserts, FSt);
       if FSt /= CF.Built then
          St := Forms_Too_Large;
@@ -1038,7 +1036,7 @@ package body Catalogue_Hash is
          Run (Cx, K, E);
          if E.St /= CE.Running then
             St := Of_Engine (E.St);
-         elsif E.NB /= K.NB or else E.NA /= K.NA then
+         elsif not CE.Section_Read (E, K) then
             St := Bindings_Left;
          else
             St := Accepted;

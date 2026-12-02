@@ -96,6 +96,12 @@ package Catalogue_Engine is
      (Buffers_Ok (E) and then E.NB <= K.NB and then E.NA <= K.NA)
    with Global => null;
 
+   --  Every binding and every term of the section has been read: what a
+   --  run that is not refused must end with (Bindings_Left otherwise).
+   function Section_Read (E : Engine; K : CC.Certificate) return Boolean is
+     (E.NB = K.NB and then E.NA = K.NA)
+   with Global => null;
+
    procedure Start_Run (E : out Engine)
    with Global => null,
         Post   => Buffers_Ok (E)

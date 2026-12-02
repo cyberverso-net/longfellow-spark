@@ -268,10 +268,10 @@ package body Catalogue_Polynomials is
       Km : constant Interfaces.Unsigned_64 := Key (M);
    begin
       for J in 1 .. P.N loop
-         pragma Loop_Invariant (P = P0);
-         pragma Loop_Invariant (Find (P0, M, J - 1) = 0);
+         pragma Loop_Invariant (Proof_Only => P = P0);
+         pragma Loop_Invariant (Proof_Only => Find (P0, M, J - 1) = 0);
          if Ks (J) = Km and then P.T (J).M = M then
-            pragma Assert (Find (P0, M, P0.N) = J);
+            pragma Assert (Proof_Only => Find (P0, M, P0.N) = J);
             P.T (J) := (M => M, C => P.T (J).C + C);
             Ok := True;
             return;
@@ -283,7 +283,7 @@ package body Catalogue_Polynomials is
          Lemma_Key_Cong (P.T (J).M, M);
          pragma Assert (Proof_Only => P.T (J).M /= M);
       end loop;
-      pragma Assert (Find (P0, M, P0.N) = 0);
+      pragma Assert (Proof_Only => Find (P0, M, P0.N) = 0);
       if P.N = Max_Terms then
          Ok := False;
          return;
@@ -709,8 +709,9 @@ package body Catalogue_Polynomials is
          pragma Loop_Invariant (Valid (Res) and then Ok);
          pragma Loop_Invariant (Proof_Only => Keys_Ok (Res, Ks));
          pragma Loop_Invariant
-           (Sub_M (P, U, F, I - 1).Ok
-            and then Same_Poly (Res, Sub_M (P, U, F, I - 1).R));
+           (Proof_Only =>
+              Sub_M (P, U, F, I - 1).Ok
+              and then Same_Poly (Res, Sub_M (P, U, F, I - 1).R));
          Rp := Sub_M (P, U, F, I - 1).R;
          Lemma_Sub_Def (P, U, F, I);
          if P.T (I).C = Zero then
@@ -725,9 +726,10 @@ package body Catalogue_Polynomials is
                pragma Loop_Invariant (Valid (Res) and then Valid (Mp));
                pragma Loop_Invariant (Proof_Only => Keys_Ok (Res, Ks));
                pragma Loop_Invariant
-                 (Slots_M (Rp, Mp, P.T (I).C, F, S - 1).Ok
-                  and then
-                  Same_Poly (Res, Slots_M (Rp, Mp, P.T (I).C, F, S - 1).R));
+                 (Proof_Only =>
+                    Slots_M (Rp, Mp, P.T (I).C, F, S - 1).Ok
+                    and then
+                    Same_Poly (Res, Slots_M (Rp, Mp, P.T (I).C, F, S - 1).R));
                Lemma_Slots_Def (Rp, Mp, P.T (I).C, F, S);
                if not Times_Fits (Mp, F (S).A, F (S).B) then
                   Ok := False;

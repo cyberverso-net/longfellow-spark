@@ -28,6 +28,8 @@ with Bytes;
 with Circuit_Certificates;
 with Circuit_Check_GF2_128;
 with Circuit_Checker_GF2_128;
+with Gadgets.Bits;
+with GF2_128;
 with Catalogue_Engine_GF2_128;
 with Packed_Circuits_GF2_128;
 with Sumcheck_Algebra_GF2_128;
@@ -71,6 +73,15 @@ package Catalogue_Hash is
    Trace_Size   : constant := 1_472;    --  one block's packed elements
    Prefix_Length : constant := 18;
    Input_Count  : constant := Public_Count + 84_166;
+
+   --  The fact of the plucker that Check compares at each run: the
+   --  constant term of each of the four plucking polynomials is neither
+   --  0 nor 1 (ADR 0095). Check refuses with Bad_Plucker otherwise.
+   function Plucker_Ok (C : Gadgets.Bits.Coefficients) return Boolean is
+     (for all KB in Gadgets.Bits.Pluck_Index =>
+        not GF2_128."=" (C (KB, 0), GF2_128.Zero)
+        and then not GF2_128."=" (C (KB, 0), GF2_128.One))
+   with Global => null;
 
    --  The required set, run on the engine.
    procedure Run
