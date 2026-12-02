@@ -5,8 +5,12 @@
 --  provers do not establish it.
 --
 --  Documentation: docs/guide/03-sumcheck.md, Section 3.1. Proof status:
---  the lemmas are proved, at the level Proof_Only (register row T8);
---  they rest on Same being the equality of the element type (row T6).
+--  the lemmas are proved. Their bodies are in SPARK, null, and GNATprove
+--  proves each postcondition from its precondition (partition
+--  primitives). The proof uses only the annotation Logical_Equal of Same,
+--  by which the provers read Same as the equality of the element type;
+--  that Same's body, outside SPARK, computes that equality is row T6.
+--  They are at the level Proof_Only (row T8).
 
 pragma SPARK_Mode (On);
 

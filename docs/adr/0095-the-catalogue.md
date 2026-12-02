@@ -212,7 +212,7 @@ Constants of the catalogue's contract, with a status each, as in ADR 0093. The v
 - a difference that stays nonzero with no declared variable left to substitute (`Claim_Mismatch`);
 - a section that ends before the last binding point (`Bindings_Short`), or bindings left after it (`Bindings_Left`).
 
-**A fact of the plucker, checked at each run.** The constant term of each of the four plucking polynomials the templates use is neither 0 nor 1: `Check` compares them, four comparisons, and refuses otherwise (`Bad_Plucker`). The fact is a conjunct of `Witness_Valid` (`Plucker_Ok`), and `Lemma_Assert_Hash` uses it. From the comparison to the logical fact the step is "the comparison says they differ, so they are not `Same`": `Lemma_Not_Same` of `Field_GF2_128.Laws`, the converse of `Lemma_Same`, which rests, as `Lemma_Same` does, on `Same` being the equality of the element type (row T6). `gadgets_kat` and `relation_cases` keep their tests of the same fact.
+**A fact of the plucker, checked at each run.** The constant term of each of the four plucking polynomials the templates use is neither 0 nor 1: `Check` compares them, four comparisons, and refuses otherwise (`Bad_Plucker`). The fact is a conjunct of `Witness_Valid` (`Plucker_Ok`), and `Lemma_Assert_Hash` uses it. From the comparison to the logical fact the step is "the comparison says they differ, so they are not `Same`": `Lemma_Not_Same` of `Field_GF2_128.Laws`, the converse of `Lemma_Same`. Like `Lemma_Same`, its body is in SPARK and GNATprove proves it from the annotation by which the provers read `Same` as the equality of the element type; that `Same`'s body computes that equality is row T6. `gadgets_kat` and `relation_cases` keep their tests of the same fact.
 
 ### The theorem
 
@@ -402,10 +402,15 @@ Both runs read the same files in one invocation, so their digests are the same. 
 
 - **ADR 0091's piece 3 is superseded.** Its Status line gets a note: the instances are bindings written by `scripts/bindings.py` from the relation's side, untrusted; the generator is not instrumented.
 - **The certificate grows** by the bindings, about 5 MB, to about 8 MB. It is still committed beside the circuit and pinned by its digest.
-- **The time and memory of the check** are measured in the block. Expected:
-  - the 5.6 million substitutions take a few seconds in SPARK;
-  - **one claim's working memory** is two polynomials of `Max_Terms` terms, the claim and the buffer of a pass, about 3 MB each: well under the walk's pool;
-  - **the forms of all declared variables are held together** for the whole check, since a claim reaches the forms of any layer: for the registered hash circuit 2,836,026 variables and 7,332,567 slots, about 176 MB of slots and 11 MB for the start of each form, 187 MB in all, more than the walk's pool (about 100 MB). While the table is built, it is held at its capacity together with the starts and the walk's pool; the pool is freed before the claims are checked.
+- **The time and memory of the check**, measured on the proving machine on 2 December 2026, release build, three runs, the median:
+  - `longfellow_check_circuit` on the registered pair takes 52.5 seconds and 565 MB at peak, against 3.1 seconds and 125 MB for the walk alone. The 5.6 million substitutions take about 39 seconds of it, most of them in the claims of the plucker.
+  - **The peak is reached while the table of forms is built.** The walk's own pool is freed when the walk returns. What is held then, from the sizes of the types and the counts of the registered circuit:
+    - the table of forms at its capacity, 2^23 slots of 24 bytes: 201 MB;
+    - the start of each form, sized to the walk's bound of 2^22 variables: 17 MB;
+    - the table of the 284,453 assertions with their meanings, 184 bytes each: 52 MB;
+    - the build's own pass over the layers, as the walk's: the products and coefficients of one layer at the walk's bound of 2^22 slots, 101 MB, and the shapes and coefficients of two consecutive layers, up to 1,600,469 wires at 85 bytes, 136 MB;
+    - the two files, the packed circuit and the certificate with its bindings, about 60 MB.
+  - **Against the estimate.** The estimate from the types was about 320 MB: the used slots and starts (187 MB), the walk's pool and the claims' buffers. The rest is the slack of the capacities over the used counts (about 30 MB), the assertion table, which the estimate left out, and the build's pass over the layers, which holds the coefficients of each wire as well as its shape. The claims' buffers, four polynomials of 3.1 MB, are allocated after the build's pass is freed and do not add to the peak.
 - **The values check changes its job.**
   - For the four clauses it leaves the gate when the code merges. The proved check replaces it, and the second computation is the exact check `scripts/bindings.py` makes in Python on every claim.
   - The script is not deleted. For the clauses not yet proved it can be interim evidence in block 5, with row V15 saying which clauses it covers. Block 5's design decides.
