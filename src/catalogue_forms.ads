@@ -64,12 +64,13 @@ package Catalogue_Forms is
    --  numbers them so), and the two meanings its product reads, of the
    --  wires H1 and H0 of the layer below. The product of the two is
    --  zero where the facts hold (Asserts_Hold of the checker).
+   --  With defaults, so that the table is allocated in place.
    type Meaning is record
-      S : CK.Form_Shape;
-      C : CK.Coef_List;
+      S : CK.Form_Shape := CK.No_Shape;
+      C : CK.Coef_List := CK.No_Coefs;
    end record;
    type Assert_Entry is record
-      Term : Positive;
+      Term : Positive := 1;
       A, B : Meaning;      --  the meanings of H1 and H0
    end record;
    type Assert_Table is array (Positive range <>) of Assert_Entry;
@@ -189,6 +190,7 @@ package Catalogue_Forms is
              and then CU.Starts_Ok (Pool.all, Start.all)
              and then P.Ninput <= Natural'Last - Start'Last
              and then Asserts'First = 1
+             and then Asserts'Last in 0 .. Natural'Last - 1
            else Pool = null and then Start = null and then Asserts = null),
         Proof_Only =>
           (if St = Built then

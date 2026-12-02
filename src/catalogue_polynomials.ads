@@ -21,6 +21,12 @@
 --  list, so a polynomial built by Add_Term has distinct monomials and
 --  the check's "zero" is the exact one.
 --
+--  The search compares a 64-bit key of each monomial (Key) before the
+--  monomial itself. The key is a function of the monomial, so equal
+--  monomials have equal keys: the term found is the one the model Find
+--  names. Two different monomials with the same key (a collision) cost
+--  one comparison of monomials more, and cannot give a wrong answer.
+--
 --  The operations on monomials are expression functions, so that the
 --  code computes the model's monomial itself. The operations on
 --  polynomials are procedures, in place; each is stated against a ghost
@@ -45,6 +51,7 @@
 
 pragma SPARK_Mode (On);
 
+with Interfaces;
 with Proof_Levels;
 with Sumcheck_Algebra;
 
@@ -359,21 +366,60 @@ package Catalogue_Polynomials is
                 and then (if Add_Fits (A, M)
                           then Same_Poly (Add_M (A, M, C), Add_M (B, M, C)));
 
+   --  The key of a monomial, compared before the monomial (see the
+   --  header): a function of its degree and variables. Key_M is its
+   --  model, the first I variables folded in after the degree.
+   Key_Prime : constant Interfaces.Unsigned_64 := 16#0000_0100_0000_01B3#;
+
+   function Key_M (M : Monomial; I : Natural) return Interfaces.Unsigned_64
+   is (if I = 0 then Interfaces.Unsigned_64 (M.D)
+       else Interfaces."*"
+              (Interfaces."xor"
+                 (Key_M (M, I - 1),
+                  Interfaces.Unsigned_64 (M.V (Integer'Min (I, Max_Degree)))),
+               Key_Prime))
+   with Ghost => Proof_Only, Global => null,
+        Pre  => I <= Max_Degree,
+        Subprogram_Variant => (Decreases => I);
+
+   function Key (M : Monomial) return Interfaces.Unsigned_64
+   with Global => null,
+        Post   => (Proof_Only => Interfaces."=" (Key'Result,
+                                                  Key_M (M, Max_Degree)));
+
+   --  Equal monomials have equal keys.
+   procedure Lemma_Key_Cong (A, B : Monomial)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if A = B then
+                   Interfaces."=" (Key_M (A, Max_Degree),
+                                   Key_M (B, Max_Degree)));
+
+   --  The keys of P's terms, in a buffer of the caller.
+   type Key_Array is array (Term_Index) of Interfaces.Unsigned_64;
+
+   function Keys_Ok (P : Poly; Ks : Key_Array) return Boolean is
+     (for all J in 1 .. P.N => Interfaces."=" (Ks (J), Key (P.T (J).M)))
+   with Ghost => Proof_Only, Global => null;
+
    --  Adds C * M to P: to the term of monomial M if P has one, as a new
    --  last term otherwise. Ok is False, and P unchanged, when P is full
-   --  and has no term of monomial M.
+   --  and has no term of monomial M. Ks holds the keys of P's terms.
    procedure Add_Term
      (P  : in out Poly;
+      Ks : in out Key_Array;
       M  : Monomial;
       C  : Element;
       Ok : out Boolean)
    with
      Global => null,
-     Pre    => Valid (P) and then Valid (M),
+     Pre    => Valid (P) and then Valid (M) and then Keys_Ok (P, Ks),
      Post   =>
-       (Runtime    => Valid (P),
-        Proof_Only =>
-          Ok = Add_Fits (P'Old, M)
+       (Proof_Only =>
+          --  At this level and not Runtime: checking it would visit
+          --  every term at each addition.
+          Valid (P)
+          and then Keys_Ok (P, Ks)
+          and then Ok = Add_Fits (P'Old, M)
           and then (if Ok then Same_Poly (P, Add_M (P'Old, M, C))));
 
    -------------------------------------------------------------------
@@ -381,9 +427,11 @@ package Catalogue_Polynomials is
    -------------------------------------------------------------------
 
    --  One slot of a form: C * v_A * v_B, variable 0 standing for one.
+   --  The defaults let a pool of slots be allocated in place, without an
+   --  aggregate the compiler builds on the stack first.
    type Slot is record
-      A, B : Natural;
-      C    : Element;
+      A, B : Natural := 0;
+      C    : Element := Zero;
    end record;
    type Slot_Array is array (Natural range <>) of Slot;
 
@@ -536,21 +584,23 @@ package Catalogue_Polynomials is
    --  of coefficient zero dropped. Res is a buffer of the caller: only
    --  its first Res.N terms are written, so a substitution costs its
    --  terms, not the buffer. Ok is False when a step does not fit
-   --  (Max_Terms or Max_Degree); Deep then says it was the degree.
+   --  (Max_Terms or Max_Degree); Deep then says it was the degree. Ks is
+   --  a buffer of the caller for the keys of Res's terms.
    procedure Substitute_Once
      (P    : Poly;
       U    : Positive;
       F    : Slot_Array;
       Res  : in out Poly;
+      Ks   : in out Key_Array;
       Ok   : out Boolean;
       Deep : out Boolean)
    with
      Global => null,
      Pre    => Valid (P) and then Form_Ok (F),
      Post   =>
-       (Runtime    => Valid (Res),
-        Proof_Only =>
-          Ok = Sub_M (P, U, F, P.N).Ok
+       (Proof_Only =>
+          Valid (Res)
+          and then Ok = Sub_M (P, U, F, P.N).Ok
           and then (if Ok then Same_Poly (Res, Sub_M (P, U, F, P.N).R)));
 
 end Catalogue_Polynomials;

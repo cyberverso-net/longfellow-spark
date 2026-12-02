@@ -40,9 +40,9 @@ package body Catalogue_Forms is
    with
      Global => null,
      Pre    =>
-       (Runtime    => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
-                      and then J <= P.Last_Layer,
-        Proof_Only => PC.Valid (P))
+       (Runtime    => J <= P.Last_Layer,
+        Proof_Only => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
+                      and then PC.Valid (P))
    is
       L   : constant Natural := CK.Len (P, J);
       Cur : PC.Cursor := PC.Start (P, J);
@@ -75,10 +75,10 @@ package body Catalogue_Forms is
    with
      Global => null,
      Pre    =>
-       (Runtime    => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
-                      and then J <= P.Last_Layer
+       (Runtime    => J <= P.Last_Layer
                       and then Table'First = 1 and then NA <= Table'Last,
-        Proof_Only => PC.Valid (P)),
+        Proof_Only => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
+                      and then PC.Valid (P)),
      Post   => NA <= Table'Last
    is
       L   : constant Natural := CK.Len (P, J);
@@ -458,8 +458,10 @@ package body Catalogue_Forms is
                and then Cnt <= Mono'Last and then Base <= Mono'Last - Cnt
                and then Cnt <= C'Last and then Base <= C'Last - Cnt,
      Post   =>
-       (Runtime    => Pool'First = 1 and then Pool'Last = Pool'Old'Last,
+       (Runtime    => Pool'First = 1,
         Proof_Only =>
+          Pool'Last = Pool'Old'Last
+          and then
           (for all I in 1 .. Next =>
              Pool (I).A = Pool'Old (I).A
              and then Pool (I).B = Pool'Old (I).B
@@ -606,10 +608,11 @@ package body Catalogue_Forms is
      Post   =>
        (Runtime    =>
           Pool'First = 1 and then St0'First = 0
-          and then St0'Last = St0'Old'Last
-          and then St0 (Kc + 1) = Next + Cnt
-          and then (for all I in 0 .. Kc => St0 (I) = St0'Old (I)),
+          and then St0 (Kc + 1) = Next + Cnt,
         Proof_Only =>
+          St0'Last = St0'Old'Last
+          and then (for all I in 0 .. Kc => St0 (I) = St0'Old (I))
+          and then
           (for all J2 in J + 1 .. P.Last_Layer =>
              Layer_Match (P, K, J2, Pool, St0, Kc + 1, Next + Cnt))
           and then
@@ -670,13 +673,14 @@ package body Catalogue_Forms is
           and then Lin'First = 0 and then Lin'Last = CK.Out_Count (P, J) - 1
           and then Kc <= CK.Max_Vars
           and then Next <= Max_Form_Pool and then St0 (Kc) = Next
-          and then St0 (0) = 0
-          and then (for all I in 0 .. Kc => St0 (I) <= Next)
+          and then St0 (0) = 0,
+        Proof_Only =>
+          --  Quantified over the table: proved, not run.
+          (for all I in 0 .. Kc => St0 (I) <= Next)
           and then (for all I in 0 .. Kc - 1 =>
                       St0 (I) <= St0 (I + 1)
-                      and then St0 (I + 1) - St0 (I) <= CU.Max_Form_Slots),
-        Proof_Only =>
-          CK.Accepts (P, K)
+                      and then St0 (I + 1) - St0 (I) <= CU.Max_Form_Slots)
+          and then CK.Accepts (P, K)
           and then (for all J2 in J .. P.Last_Layer =>
                       CK.Out_Count (P, J2) <= SA.Max_Wires)
           and then CK.Span (P, K, J).Wires = CK.Out_Count (P, J)
@@ -706,18 +710,20 @@ package body Catalogue_Forms is
      Post   =>
        (Runtime    =>
           Pool'First = 1 and then St0'First = 0
-          and then St0'Last = St0'Old'Last
           and then
           (if Ok then
              Kc <= CK.Max_Vars
              and then Next <= Max_Form_Pool and then St0 (Kc) = Next
-             and then St0 (0) = 0
-             and then (for all I in 0 .. Kc => St0 (I) <= Next)
+             and then St0 (0) = 0),
+        Proof_Only =>
+          (if Ok then
+             (for all I in 0 .. Kc => St0 (I) <= Next)
              and then (for all I in 0 .. Kc - 1 =>
                          St0 (I) <= St0 (I + 1)
                          and then St0 (I + 1) - St0 (I)
-                                  <= CU.Max_Form_Slots)),
-        Proof_Only =>
+                                  <= CU.Max_Form_Slots))
+          and then St0'Last = St0'Old'Last
+          and then
           (if Ok then
              Kc = Decl_Index (P, K, J, CK.Out_Count (P, J))
              and then
@@ -816,13 +822,10 @@ package body Catalogue_Forms is
          St := Forms_Too_Large;
          return;
       end if;
-      Asserts := new Assert_Table'
-        (1 .. NA => (Term => 1,
-                     A | B => (S => CK.No_Shape, C => CK.No_Coefs)));
+      Asserts := new Assert_Table (1 .. NA);
       NA := 0;
-      Pool := new CU.Slot_Pool'
-        (1 .. Max_Form_Pool => (A => 0, B => 0, C => SA.Zero));
-      St0 := new CU.Start_Array'(0 .. CK.Max_Vars => 0);
+      Pool := new CU.Slot_Pool (1 .. Max_Form_Pool);
+      St0 := new CU.Start_Array (0 .. CK.Max_Vars);
       Mono := new CK.Mono_Array'
         (1 .. CK.Max_Layer_Slots => (A => 0, B => 0));
       C := new CK.Coef_Pool'(1 .. CK.Max_Layer_Slots => SA.Zero);
@@ -861,6 +864,7 @@ package body Catalogue_Forms is
          pragma Loop_Invariant (St = Built);
          pragma Loop_Invariant
            (Asserts /= null and then Asserts'First = 1
+            and then Asserts'Last in 0 .. Natural'Last - 1
             and then NA <= Asserts'Last);
          pragma Loop_Invariant
            (Proof_Only =>
@@ -928,6 +932,12 @@ package body Catalogue_Forms is
                return;
             end if;
             CK.Lemma_Walk_Step (P, K, J);
+            pragma Assert
+              (Proof_Only =>
+                 (if J > 0 then
+                    CK.Same_Shapes (NM.all, CK.Reads (P, K, J - 1))
+                    and then CK.Same_Coefs (NC.all,
+                                            CK.Read_Coefs (P, K, J - 1))));
             Free (M);
             Free (CM);
             Free (Lin);
@@ -945,7 +955,7 @@ package body Catalogue_Forms is
            (for all J2 in 0 .. P.Last_Layer =>
               Layer_Match (P, K, J2, Pool.all, St0.all, Kc, Next)));
       begin
-         Start := new CU.Start_Array'(0 .. Kc => 0);
+         Start := new CU.Start_Array (0 .. Kc);
          for I in 0 .. Kc loop
             Start (I) := St0 (I);
             pragma Loop_Invariant

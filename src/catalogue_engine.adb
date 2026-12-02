@@ -9,6 +9,8 @@ package body Catalogue_Engine is
    use type CP.Monomial;
 
    procedure Free is new Ada.Unchecked_Deallocation (CP.Poly, Poly_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (CP.Key_Array, Keys_Access);
 
    Empty_Terms : constant CP.Term_Array :=
      [others => (M => CP.Unit, C => CP.Zero)];
@@ -23,7 +25,8 @@ package body Catalogue_Engine is
             Claim => new CP.Poly'(N => 0, T => Empty_Terms),
             Work  => new CP.Poly'(N => 0, T => Empty_Terms),
             PA    => new CP.Poly'(N => 0, T => Empty_Terms),
-            AA    => new CP.Poly'(N => 0, T => Empty_Terms));
+            AA    => new CP.Poly'(N => 0, T => Empty_Terms),
+            Keys  => new CP.Key_Array'(others => 0));
    end Start_Run;
 
    -------------
@@ -36,6 +39,7 @@ package body Catalogue_Engine is
       Free (E.Work);
       Free (E.PA);
       Free (E.AA);
+      Free (E.Keys);
    end End_Run;
 
    --  The status of a claim the unfolding refuses.
@@ -70,8 +74,8 @@ package body Catalogue_Engine is
          return;
       end if;
       CV.To_Poly (D, E.Claim.all);
-      CU.Unfold (E.Claim.all, E.Work.all, Cx.Pool.all, Cx.Start.all,
-                 Cx.First, U);
+      CU.Unfold (E.Claim.all, E.Work.all, E.Keys.all, Cx.Pool.all,
+                 Cx.Start.all, Cx.First, U);
       if U /= CU.Closed then
          E.St := Refusal (U);
       end if;
@@ -385,14 +389,14 @@ package body Catalogue_Engine is
             return;
          end if;
          CU.Substitute_All
-           (E.PA.all, E.Work.all, U,
+           (E.PA.all, E.Work.all, E.Keys.all, U,
             CU.Form_Of (Cx.Pool.all, Cx.Start.all, Cx.First, U), Ok, Deep);
          if not Ok then
             E.St := Overflow (Deep);
             return;
          end if;
          CU.Substitute_All
-           (E.AA.all, E.Work.all, U,
+           (E.AA.all, E.Work.all, E.Keys.all, U,
             CU.Form_Of (Cx.Pool.all, Cx.Start.all, Cx.First, U), Ok, Deep);
          if not Ok then
             E.St := Overflow (Deep);

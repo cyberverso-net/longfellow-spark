@@ -405,6 +405,7 @@ flowchart TB
   D10_10["D10.10 the forms of the declared variables, from the walk's slots<br/>Catalogue_Forms.Build, Catalogue_Forms.Lemma_Forms_Hold"]
   D10_11["D10.11 the values of the templates: small polynomials and their arithmetic<br/>Catalogue_Values.Mul, Catalogue_Values.Add"]
   D10_12["D10.12 the engine: the binding points and the required assertions, each claim unfolded<br/>Catalogue_Engine.Point, Catalogue_Engine.Times, Catalogue_Engine.Assert0"]
+  D10_13["D10.13 the templates, the required set of the four clauses, and the check of the hash circuit<br/>Catalogue_Hash.Run, Catalogue_Hash.Check, Catalogue_Hash.Check_Files"]
   D10_7 --> D10_2
   D10_1 --> D10_2
   D10_2 --> D10_3
@@ -415,6 +416,8 @@ flowchart TB
   D10_4 --> D10_10
   D10_11 --> D10_12
   D10_9 --> D10_12
+  D10_12 --> D10_13
+  D10_7 --> D10_13
 ```
 
 *D10. The circuit checker. The program (D10.7) reads two files and calls the driver (D10.2), which reads the certificate (D10.1) and the circuit, and walks (D10.3); the walk accepts exactly when the model `Accepts` holds, and the theorem (D10.4) gives the facts under `Accepts`, with the coefficients D10.5 computes. D10.6 stands apart: the walk does not need it, and a gadget lemma that asks for a factoring of a wire's polynomial can. D10.8 to D10.10 are the first pieces of the catalogue (#222, ADR 0095): the forms of the declared variables, built from the walk and holding where its facts hold, and the unfolding of a claim by them; the catalogue's check, which uses them, comes with its block.*
@@ -435,6 +438,7 @@ Where it is in the code:
 | D10.10 | [`Catalogue_Forms`](../../src/catalogue_forms.ads) | `Build`, `Lemma_Forms_Hold` | Gold; partition `catalogue` | none yet: with the check | ADR 0095 | none |
 | D10.11 | [`Catalogue_Values`](../../src/catalogue_values.ads) | `Add`, `Scale`, `Mul`, `Is_Short` | Silver; partition `catalogue` | none yet: with the check | ADR 0095 | none |
 | D10.12 | [`Catalogue_Engine`](../../src/catalogue_engine.ads) | `Point`, `Times`, `Assert0` | Silver; partition `catalogue` | none yet: with the check | ADR 0095 | none |
+| D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads) | `Run`, `Check`, `Check_Files` | Silver; partition `catalogue` | the `cli` step on the registered hash circuit | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
 
 ### 3.1 What the checker computes
 

@@ -109,14 +109,17 @@ The model is appended to in exactly two places, `Absorb` and `Absorb_Byte` in th
 
 SPARKlib declares its lemma vocabulary (`Equal_Prefix`, `Logical_Eq`, the postconditions of `Add` and `Get`) at an assertion level `SPARKlib_Full` that depends on the level `Static` and therefore can never be enabled at run time; ghost code that refers to it must sit at that level too. `Bytes.Append`, `Add_Zeros`, the frame functions, `Absorbed`, `Generator_Live` and every contract that mentions them are declared `Ghost => SPARKlib_Full` or written as `Post => (SPARKlib_Full => ...)`. Such a postcondition is proof-only: GNATprove proves it for all inputs, and no build profile compiles it, not even the test build. A level aggregate may contain only level associations, so a postcondition cannot mix an executable part with the model; `Nat` and `Choose` keep plain, executable postconditions and never mention `Absorbed`, which their `Global` leaves unchanged.
 
-The `Runtime` level, the other predefined one, is checked *always*, even without `-gnata`, in the release build too. The project uses it in 53 contract parts under `src/` (`grep -rEo 'Runtime[[:space:]]*=>' src | wc -l`), where a check is worth keeping in every build. Unit by unit:
+The `Runtime` level, the other predefined one, is checked *always*, even without `-gnata`, in the release build too. The project uses it in 70 contract parts under `src/` (`grep -rEo 'Runtime[[:space:]]*=>' src | wc -l`), where a check is worth keeping in every build. The step `lint` checks this number and the list below against the sources (`scripts/check-runtime-count.py`). Unit by unit:
 
 - the counts, indices and bounds of the sumcheck kernels and of the packed circuits: `Sumcheck_HQuad` 3, `Packed_HQuad` 8, `Packed_Eval` 3, `Packed_Circuits` 4, `Sumcheck_Prover` 6, `Sumcheck_Verifier` 3;
 - the circuit's structure, header, identifier and status in `Circuit_Reader`, 7;
 - the configurations, shapes and buffer lengths of `Zk_Prover` 3 and `Zk_Verifier` 5;
 - the Merkle root of `Ligero_Prover`, 1, and the bytes of the proof already written in `Proof_Writer`, 3;
 - the lengths of the request in `Mdoc_Prover` 3 and `Mdoc_Verifier` 2;
-- in `P256_Field.From_Bytes` and `Q256_Field.From_Bytes`, 1 each, whether the bytes decoded are canonical, a borrow chain without branches.
+- the bounds of the certificate's reader and of the walk, and the circuit's structure the walk reads once: `Circuit_Certificates` 1, `Circuit_Checker` 5;
+- the bounds of the catalogue's tables, and the circuit's structure read once per run: `Catalogue_Forms` 9, `Catalogue_Hash` 1;
+- the trace of one block checked against its netlist in `Sha256.Trace.Netlist.Interpret`, 1;
+- whether the bytes decoded are canonical, a borrow chain without branches, in `P256_Field.From_Bytes` 1 and `Q256_Field.From_Bytes` 1.
 
 Each is on a public datum, with three exceptions, all in `P256_Field.From_Bytes`. Every call of the two procedures under `src/` and `cli/src/`, directly or through the field signature of chapter 3, decodes one of these:
 

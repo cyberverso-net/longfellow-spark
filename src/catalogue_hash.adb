@@ -1,0 +1,1119 @@
+pragma SPARK_Mode (On);
+
+with Ada.Unchecked_Deallocation;
+with Interfaces;     use Interfaces;
+with GF2_128;
+with Gadgets.Bits;
+with Gadgets.Words;
+with Sha256;
+with Catalogue_Polynomials_GF2_128;
+with Catalogue_Values_GF2_128;
+with Catalogue_Forms_GF2_128;
+with Catalogue_Unfolding_GF2_128;
+with Circuit_Reader_GF2_128;
+with Circuit_Status;
+
+package body Catalogue_Hash is
+
+   package CP renames Catalogue_Polynomials_GF2_128;
+   package CV renames Catalogue_Values_GF2_128;
+   package CF renames Catalogue_Forms_GF2_128;
+
+   use type GF2_128.Element;
+   use type CE.Status;
+   use type CF.Pool_Access;
+   use type CF.Start_Access;
+   use type CF.Assert_Access;
+   use type CF.Forms_Status;
+
+   subtype Value is CV.Value;
+   subtype Element is GF2_128.Element;
+
+   One  : constant Element := CP.One;
+   Zero : constant Element := CP.Zero;
+
+   type Bit_Vector is array (Natural range <>) of Value;
+   subtype Word is Bit_Vector (0 .. 31);
+   subtype Byte_Bits is Bit_Vector (0 .. 7);
+   type Word_Array is array (Natural range <>) of Word;
+   type Words_Ptr is access Word_Array;
+
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Word_Array, Words_Ptr);
+
+   function All_Valid (A : Bit_Vector) return Boolean is
+     (for all I in A'Range => CV.Valid (A (I)));
+
+   function All_Valid (A : Word_Array) return Boolean is
+     (for all I in A'Range => All_Valid (A (I)));
+
+   --  The square and the fourth power of each element of the traces,
+   --  after their binding points: one term each, since the element is a
+   --  variable. The four bits of an element are computed again from
+   --  them, with no binding point (ADR 0095, one pluck per element).
+   Elements : constant := Max_Blocks * Trace_Size;
+   type Power_Pair is record
+      X2, X4 : CP.Term;
+   end record;
+   type Power_Table is array (0 .. Elements - 1) of Power_Pair;
+   type Power_Ptr is access Power_Table;
+
+   procedure Free is new Ada.Unchecked_Deallocation (Power_Table, Power_Ptr);
+
+   ---------
+   -- Run --
+   ---------
+
+   procedure Run
+     (Cx : CE.Context;
+      K  : CC.Certificate;
+      E  : in out CE.Engine)
+   is
+      Coef : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
+
+      --  The run's state, and the context, which a nested subprogram
+      --  does not see from Run's precondition.
+      function Ok return Boolean is
+        (CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx));
+
+      function Bit (B : Boolean) return Value is
+        (CV.Const (if B then One else Zero))
+      with Post => CV.Valid (Bit'Result);
+
+      function Var (I : Natural) return Value is (CV.Var (I))
+      with Post => CV.Valid (Var'Result);
+
+      --  The engine's operations.
+
+      procedure Add (X, Y : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (X) and then CV.Valid (Y),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         CE.Add (E, X, Y, R);
+      end Add;
+
+      procedure Scale (C : Element; X : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (X),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         CE.Scale (E, C, X, R);
+      end Scale;
+
+      --  X - Y; in characteristic two, X + Y.
+      procedure Sub (X, Y : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (X) and then CV.Valid (Y),
+           Post => Ok and then CV.Valid (R)
+      is
+         T : Value;
+      begin
+         Scale (SA.Neg (One), Y, T);
+         Add (X, T, R);
+      end Sub;
+
+      procedure Times
+        (X, Y : Value; R : out Value;
+         Pts  : CE.Point_Flags := CE.All_Points)
+      with Pre  => Ok and then CV.Valid (X) and then CV.Valid (Y),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         CE.Times (E, Cx, K, X, Y, R, Pts);
+      end Times;
+
+      procedure Assert0 (X : Value)
+      with Pre  => Ok and then CV.Valid (X),
+           Post => Ok
+      is
+      begin
+         CE.Assert0 (E, Cx, K, X);
+      end Assert0;
+
+      ----------------------------------------------------------------
+      --  Logic, lib/circuits/logic/logic.h
+      ----------------------------------------------------------------
+
+      --  lnot, 236 to 242: 1 - x.
+      procedure Lnot (X : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (X),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         Sub (Bit (True), X, R);
+      end Lnot;
+
+      --  land, 244 to 247: a b.
+      procedure Land (A, B : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (A) and then CV.Valid (B),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         Times (A, B, R);
+      end Land;
+
+      --  lxor, 258 to 263, in characteristic two (lxor_aux, 1083): a + b.
+      procedure Lxor (A, B : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (A) and then CV.Valid (B),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         Add (A, B, R);
+      end Lxor;
+
+      --  lor, 265 to 269: not (not a and not b).
+      procedure Lor (A, B : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (A) and then CV.Valid (B),
+           Post => Ok and then CV.Valid (R)
+      is
+         NA, NB, T : Value;
+      begin
+         Lnot (A, NA);
+         Lnot (B, NB);
+         Land (NA, NB, T);
+         Lnot (T, R);
+      end Lor;
+
+      --  lor_exclusive, 278: a + b, for terms that are not both one.
+      procedure Lor_Exclusive (A, B : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (A) and then CV.Valid (B),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         Add (A, B, R);
+      end Lor_Exclusive;
+
+      --  lCh, 286 to 290: x y + (1 - x) z.
+      procedure LCh (X, Y, Z : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (X) and then CV.Valid (Y)
+                   and then CV.Valid (Z),
+           Post => Ok and then CV.Valid (R)
+      is
+         XY, NX, T : Value;
+      begin
+         Land (X, Y, XY);
+         Lnot (X, NX);
+         Land (NX, Z, T);
+         Lor_Exclusive (XY, T, R);
+      end LCh;
+
+      --  lMaj, 293 to 299: x y + (x + y) z.
+      procedure LMaj (X, Y, Z : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (X) and then CV.Valid (Y)
+                   and then CV.Valid (Z),
+           Post => Ok and then CV.Valid (R)
+      is
+         P, G, T : Value;
+      begin
+         Lxor (X, Y, P);
+         Land (X, Y, G);
+         Land (P, Z, T);
+         Lor_Exclusive (G, T, R);
+      end LMaj;
+
+      --  vbit, 778 to 784: the low N bits of V as constants.
+      procedure Vbit (V : Unsigned_64; A : out Bit_Vector)
+      with Post => All_Valid (A)
+      is
+      begin
+         A := [others => CV.Zero_Value];
+         for I in A'Range loop
+            A (I) := Bit ((if I - A'First < 64
+                           then (Shift_Right (V, I - A'First) and 1) = 1
+                           else False));
+            pragma Loop_Invariant
+              (for all J in A'First .. I => CV.Valid (A (J)));
+         end loop;
+      end Vbit;
+
+      --  eq_reduce, 1226 to 1237: the bits of A and B equal from I0 to
+      --  I1 - 1, by halves.
+      procedure Eq_Reduce
+        (I0, I1 : Natural; A, B : Bit_Vector; R : out Value)
+      with Pre  => Ok and then All_Valid (A) and then All_Valid (B)
+                   and then A'Last < Natural'Last
+                   and then B'Last < Natural'Last
+                   and then I0 >= A'First and then I0 >= B'First
+                   and then I1 <= A'Last + 1 and then I1 <= B'Last + 1,
+           Post => Ok and then CV.Valid (R),
+           Subprogram_Variant => (Decreases => I1 - I0)
+      is
+         X, L, H : Value;
+         Im      : Natural;
+      begin
+         if I1 <= I0 then
+            R := Bit (True);
+         elsif I1 = I0 + 1 then
+            Lxor (A (I0), B (I0), X);
+            Lnot (X, R);
+         else
+            Im := I0 + (I1 - I0) / 2;
+            Eq_Reduce (I0, Im, A, B, L);
+            Eq_Reduce (Im, I1, A, B, H);
+            Land (L, H, R);
+         end if;
+      end Eq_Reduce;
+
+      --  lt_reduce, 1182 to 1197: Eq and Lt of A and B from I0 to I1 - 1.
+      procedure Lt_Reduce
+        (I0, I1 : Natural; A, B : Bit_Vector; Eq, Lt : out Value)
+      with Pre  => Ok and then All_Valid (A) and then All_Valid (B)
+                   and then I0 < I1
+                   and then A'Last < Natural'Last
+                   and then B'Last < Natural'Last
+                   and then I0 >= A'First and then I0 >= B'First
+                   and then I1 <= A'Last + 1 and then I1 <= B'Last + 1,
+           Post => Ok and then CV.Valid (Eq) and then CV.Valid (Lt),
+           Subprogram_Variant => (Decreases => I1 - I0)
+      is
+         Eq0, Lt0, Eq1, Lt1, T, AXB, NA : Value;
+         Im : Natural;
+      begin
+         if I1 - I0 > 1 then
+            Im := I0 + (I1 - I0) / 2;
+            Lt_Reduce (I0, Im, A, B, Eq0, Lt0);
+            Lt_Reduce (Im, I1, A, B, Eq1, Lt1);
+            Land (Eq1, Eq0, Eq);
+            Land (Eq1, Lt0, T);
+            Lor_Exclusive (Lt1, T, Lt);
+         else
+            Lxor (A (I0), B (I0), AXB);
+            Lnot (A (I0), NA);
+            Lnot (AXB, Eq);
+            Land (NA, B (I0), Lt);
+         end if;
+      end Lt_Reduce;
+
+      --  veq, 925 to 932: the bits of A equal the constant V.
+      procedure Veq (A : Bit_Vector; V : Unsigned_64; R : out Value)
+      with Pre  => Ok and then All_Valid (A) and then A'First = 0
+                   and then A'Last in 0 .. 63,
+           Post => Ok and then CV.Valid (R)
+      is
+         B : Bit_Vector (0 .. A'Last);
+      begin
+         Vbit (V, B);
+         Eq_Reduce (0, A'Last + 1, A, B, R);
+      end Veq;
+
+      --  vlt, 934 to 937: A below B.
+      procedure Vlt (A, B : Bit_Vector; R : out Value)
+      with Pre  => Ok and then All_Valid (A) and then All_Valid (B)
+                   and then A'First = 0 and then B'First = 0
+                   and then A'Last = B'Last and then A'Last < 64,
+           Post => Ok and then CV.Valid (R)
+      is
+         Eq : Value;
+      begin
+         if A'Length = 0 then
+            R := Bit (False);
+         else
+            Lt_Reduce (0, A'Length, A, B, Eq, R);
+         end if;
+      end Vlt;
+
+      --  vleq, 952 to 956: A at most the constant V, as not (V < A).
+      procedure Vleq (A : Bit_Vector; V : Unsigned_64; R : out Value)
+      with Pre  => Ok and then All_Valid (A) and then A'First = 0
+                   and then A'Last < 64,
+           Post => Ok and then CV.Valid (R)
+      is
+         B : Bit_Vector (0 .. A'Last);
+         T : Value;
+      begin
+         Vbit (V, B);
+         Vlt (B, A, T);
+         Lnot (T, R);
+      end Vleq;
+
+      --  assert1, 192 to 195.
+      procedure Assert1 (X : Value)
+      with Pre => Ok and then CV.Valid (X), Post => Ok
+      is
+         T : Value;
+      begin
+         Lnot (X, T);
+         Assert0 (T);
+      end Assert1;
+
+      --  assert_eq, 201 to 203.
+      procedure Assert_Eq (A, B : Value)
+      with Pre  => Ok and then CV.Valid (A) and then CV.Valid (B),
+           Post => Ok
+      is
+         T : Value;
+      begin
+         Lxor (A, B, T);
+         Assert0 (T);
+      end Assert_Eq;
+
+      --  assert_implies, 204 to 206, with limplies, 272 to 275.
+      procedure Assert_Implies (A, B : Value)
+      with Pre  => Ok and then CV.Valid (A) and then CV.Valid (B),
+           Post => Ok
+      is
+         NA, T : Value;
+      begin
+         Lnot (A, NA);
+         Lor (NA, B, T);
+         Assert1 (T);
+      end Assert_Implies;
+
+      --  assert_is_bit, 218 to 221: v - v v = 0.
+      procedure Assert_Is_Bit (V : Value)
+      with Pre => Ok and then CV.Valid (V), Post => Ok
+      is
+         VV, T : Value;
+      begin
+         Times (V, V, VV);
+         Sub (V, VV, T);
+         Assert0 (T);
+      end Assert_Is_Bit;
+
+      ----------------------------------------------------------------
+      --  BitAdder, lib/circuits/logic/bit_adder.h 93 to 140
+      ----------------------------------------------------------------
+
+      --  The constants x^(2^i), 97 to 103, and x^(2^32).
+      function A2I (I : Gadgets.Bit_Count) return Element is
+        (Gadgets.Words.Alpha_2 (I));
+
+      --  as_field_element, 107 to 113: the product over i of
+      --  mux (v_i, x^(2^i), 1) = v_i x^(2^i) + (1 - v_i), by halves.
+      procedure As_Field_Element_Range
+        (I0, I1 : Natural; V : Word; R : out Value)
+      with Pre  => Ok and then All_Valid (V) and then I1 <= 32,
+           Post => Ok and then CV.Valid (R),
+           Subprogram_Variant => (Decreases => I1 - I0)
+      is
+         Cif, Ciff, L, H : Value;
+         Im : Natural;
+      begin
+         if I1 <= I0 then
+            R := Bit (True);
+         elsif I1 = I0 + 1 then
+            Scale (A2I (I0), V (I0), Cif);
+            Sub (Bit (True), V (I0), Ciff);
+            Add (Cif, Ciff, R);
+         else
+            Im := I0 + (I1 - I0) / 2;
+            As_Field_Element_Range (I0, Im, V, L);
+            As_Field_Element_Range (Im, I1, V, H);
+            Times (L, H, R);
+         end if;
+      end As_Field_Element_Range;
+
+      procedure As_Field_Element (V : Word; R : out Value)
+      with Pre  => Ok and then All_Valid (V),
+           Post => Ok and then CV.Valid (R)
+      is
+      begin
+         As_Field_Element_Range (0, 32, V, R);
+      end As_Field_Element;
+
+      --  add (vector), 121 to 124: the product of the words' elements,
+      --  by halves.
+      procedure Add_List_Range
+        (I0, I1 : Natural; L : Word_Array; R : out Value)
+      with Pre  => Ok and then All_Valid (L)
+                   and then L'Last < Natural'Last
+                   and then I0 >= L'First and then I1 <= L'Last + 1,
+           Post => Ok and then CV.Valid (R),
+           Subprogram_Variant => (Decreases => I1 - I0)
+      is
+         A, B : Value;
+         Im   : Natural;
+      begin
+         if I1 <= I0 then
+            R := Bit (True);
+         elsif I1 = I0 + 1 then
+            As_Field_Element (L (I0), R);
+         else
+            Im := I0 + (I1 - I0) / 2;
+            Add_List_Range (I0, Im, L, A);
+            Add_List_Range (Im, I1, L, B);
+            Times (A, B, R);
+         end if;
+      end Add_List_Range;
+
+      --  The factors b - p_i aa of assert_eqmod, by halves.
+      procedure Eqmod_Range
+        (I0, I1 : Natural; B, AA : Value; R : out Value)
+      with Pre  => Ok and then CV.Valid (B) and then CV.Valid (AA)
+                   and then I1 <= 7,
+           Post => Ok and then CV.Valid (R),
+           Subprogram_Variant => (Decreases => I1 - I0)
+      is
+         T, L, H : Value;
+         Im      : Natural;
+         Pi      : Element := One;
+      begin
+         if I1 <= I0 then
+            R := Bit (True);
+         elsif I1 = I0 + 1 then
+            --  p_i = (x^(2^32))^i, 129 to 131.
+            for J in 1 .. I0 loop
+               Pi := GF2_128.Mul (A2I (32), Pi);
+            end loop;
+            Scale (Pi, AA, T);
+            Sub (B, T, R);
+         else
+            Im := I0 + (I1 - I0) / 2;
+            Eqmod_Range (I0, Im, B, AA, L);
+            Eqmod_Range (Im, I1, B, AA, H);
+            Times (L, H, R);
+         end if;
+      end Eqmod_Range;
+
+      --  assert_eqmod, 127 to 140: the word A equals the element B
+      --  modulo 2^32, with N terms.
+      procedure Assert_Eqmod (A : Word; B : Value; N : Natural)
+      with Pre  => Ok and then All_Valid (A) and then CV.Valid (B)
+                   and then N <= 7,
+           Post => Ok
+      is
+         AA, Prod : Value;
+      begin
+         As_Field_Element (A, AA);
+         Eqmod_Range (0, N, B, AA, Prod);
+         Assert0 (Prod);
+      end Assert_Eqmod;
+
+      ----------------------------------------------------------------
+      --  BitPlucker, lib/circuits/logic/bit_plucker.h 104 to 170, and
+      --  Polynomial::eval, lib/algebra/polynomial.h 36 to 67
+      ----------------------------------------------------------------
+
+      type Power_Values is array (0 .. 15) of Value;
+
+      --  powers_of_x, polynomial.h 36 to 51: x^k = x^(k - k/2) x^(k/2).
+      --  Only x, x^2 and x^4 are binding points (ADR 0095); with
+      --  Points False, none is: the bits are computed again.
+      procedure Powers_Of_X
+        (X : Value; Xi : out Power_Values; Points : Boolean)
+      with Pre  => Ok and then CV.Valid (X),
+           Post => Ok and then (for all I in Xi'Range => CV.Valid (Xi (I)))
+      is
+         function Bound (P : Natural) return Boolean is
+           (Points and then (P = 1 or else P = 2 or else P = 4));
+         T : Value;
+      begin
+         Xi := [others => CV.Zero_Value];
+         Xi (0) := Bit (True);
+         Xi (1) := X;
+         for J in 2 .. 15 loop
+            pragma Loop_Invariant
+              (Ok and then (for all I in Xi'Range => CV.Valid (Xi (I))));
+            Times (Xi (J - J / 2), Xi (J / 2), T,
+                   [Bound (J - J / 2), Bound (J / 2), Bound (J)]);
+            Xi (J) := T;
+         end loop;
+      end Powers_Of_X;
+
+      type Four_Bits is array (0 .. 3) of Value;
+
+      --  The four bits, P.eval (plucker_[k], e) for k < 4, 140 to 151,
+      --  from the powers: the sum of the coefficients times them.
+      procedure Bits_Of_Powers (Xi : Power_Values; Out_Bits : out Four_Bits)
+      with Pre  => Ok and then (for all I in Xi'Range => CV.Valid (Xi (I))),
+           Post => Ok and then
+                   (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
+      is
+         R, T, S : Value;
+      begin
+         Out_Bits := [others => CV.Zero_Value];
+         for KB in 0 .. 3 loop
+            pragma Loop_Invariant
+              (Ok and then
+               (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))));
+            R := Bit (False);
+            for I in 0 .. 15 loop
+               pragma Loop_Invariant (Ok and then CV.Valid (R));
+               Scale (Coef (KB, I), Xi (I), T);
+               Add (R, T, S);
+               R := S;
+            end loop;
+            Out_Bits (KB) := R;
+         end loop;
+      end Bits_Of_Powers;
+
+      --  The bits of an element, with its powers' binding points.
+      procedure Plucker_Bits (X : Value; Out_Bits : out Four_Bits)
+      with Pre  => Ok and then CV.Valid (X),
+           Post => Ok and then
+                   (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
+      is
+         Xi : Power_Values;
+      begin
+         Powers_Of_X (X, Xi, True);
+         Bits_Of_Powers (Xi, Out_Bits);
+      end Plucker_Bits;
+
+      ----------------------------------------------------------------
+      --  The state of the run
+      ----------------------------------------------------------------
+
+      NX   : constant := Public_Count;
+      Pows : Power_Ptr := new Power_Table'
+        (others => (X2 | X4 => (M => CP.Unit, C => Zero)));
+
+      function Term_Value (T : CP.Term) return Value is
+        (if T.C = Zero or else not CP.Valid (T.M) then CV.Zero_Value
+         else (N => 1, T => [1 => T, others => (M => CP.Unit, C => Zero)]))
+      with Post => CV.Valid (Term_Value'Result);
+
+      --  The bits of the trace element El (an index into the traces),
+      --  computed again from its stored powers.
+      procedure Element_Bits (El : Natural; Out_Bits : out Four_Bits)
+      with Pre  => Ok and then El < Elements and then Pows /= null,
+           Post => Ok and then Pows /= null and then
+                   (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
+      is
+         Xi : Power_Values := [others => CV.Zero_Value];
+         T  : Value;
+      begin
+         Xi (0) := Bit (True);
+         Xi (1) := Var (NX + W_Blocks + El);
+         Xi (2) := Term_Value (Pows (El).X2);
+         Xi (4) := Term_Value (Pows (El).X4);
+         for J in 3 .. 15 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null
+               and then (for all I in Xi'Range => CV.Valid (Xi (I))));
+            if J /= 4 then
+               Times (Xi (J - J / 2), Xi (J / 2), T, [False, False, False]);
+               Xi (J) := T;
+            end if;
+         end loop;
+         Bits_Of_Powers (Xi, Out_Bits);
+      end Element_Bits;
+
+      --  BitPlucker::unpack, 157 to 170: bit 4 i + j of the word is bit
+      --  j of element i, the 8 elements from El.
+      procedure Word_Of (El : Natural; W : out Word)
+      with Pre  => Ok and then El <= Elements - 8 and then Pows /= null,
+           Post => Ok and then Pows /= null and then All_Valid (W)
+      is
+         B : Four_Bits;
+      begin
+         W := [others => CV.Zero_Value];
+         for I in 0 .. 7 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then All_Valid (W));
+            Element_Bits (El + I, B);
+            for J in 0 .. 3 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then All_Valid (W)
+                  and then (for all I2 in B'Range => CV.Valid (B (I2))));
+               W (4 * I + J) := B (J);
+            end loop;
+         end loop;
+      end Word_Of;
+
+      --  The byte of the preimage at P, mdoc_hash.h 287 to 297: the
+      --  prefix's constants, then the message's bits.
+      procedure Byte_At (P : Natural; B : out Byte_Bits)
+      with Pre  => Ok and then P < 64 * Max_Blocks,
+           Post => Ok and then All_Valid (B)
+      is
+         Prefix : constant array (0 .. Prefix_Length - 1) of Unsigned_64 :=
+           [16#84#, 16#6A#, 16#53#, 16#69#, 16#67#, 16#6E#, 16#61#,
+            16#74#, 16#75#, 16#72#, 16#65#, 16#31#,
+            16#43#, 16#A1#, 16#01#, 16#26#, 16#40#, 16#59#];
+      begin
+         B := [others => CV.Zero_Value];
+         if P < Prefix_Length then
+            Vbit (Prefix (P), B);
+         else
+            for T in 0 .. 7 loop
+               B (T) := Var (NX + W_Message + 8 * (P - Prefix_Length) + T);
+               pragma Loop_Invariant
+                 (for all J in 0 .. T => CV.Valid (B (J)));
+            end loop;
+         end if;
+      end Byte_At;
+
+      --  The element index of word K's first element in part Off of the
+      --  trace of block Bk (BlockWitness::input, flatsha256_circuit.h 69
+      --  to 87): outw at 8 k, oute at 384 + 16 k, outa at 392 + 16 k,
+      --  h1 at 1408 + 8 k.
+      function Trace_El (Bk, Off : Natural) return Natural is
+        (Trace_Size * Bk + Off)
+      with Pre => Bk < Max_Blocks and then Off <= Trace_Size - 8;
+
+      ----------------------------------------------------------------
+      --  FlatSHA256Circuit, lib/circuits/sha/flatsha256_circuit.h
+      ----------------------------------------------------------------
+
+      --  vxor3 of three rotations or shifts of X, 306 to 328: bit i is
+      --  the xor of X at i + R1, i + R2 and i + R3 (mod 32), a shift
+      --  (Shr) giving the constant 0 past bit 31.
+      procedure Xor3_Rot
+        (X : Word; R1, R2, R3 : Natural; Shr : Boolean; W : out Word)
+      with Pre  => Ok and then All_Valid (X)
+                   and then R1 < 32 and then R2 < 32 and then R3 < 32,
+           Post => Ok and then All_Valid (W)
+      is
+         A, B, C, T : Value;
+      begin
+         W := [others => CV.Zero_Value];
+         for I in 0 .. 31 loop
+            pragma Loop_Invariant (Ok and then All_Valid (W));
+            A := X ((I + R1) mod 32);
+            B := X ((I + R2) mod 32);
+            if Shr then
+               C := (if I + R3 < 32 then X (I + R3) else Bit (False));
+            else
+               C := X ((I + R3) mod 32);
+            end if;
+            Lxor (A, B, T);
+            Lxor (T, C, W (I));
+         end loop;
+      end Xor3_Rot;
+
+      --  The block's state and words, on the heap.
+      type Block_Words is record
+         W     : Word_Array (0 .. 63);   --  the schedule
+         S     : Word_Array (0 .. 7);    --  a .. h
+         H0    : Word_Array (0 .. 7);
+         Terms : Word_Array (0 .. 4);
+         T0, T1, T2 : Word;
+      end record;
+      type Block_Ptr is access Block_Words;
+
+      procedure Free is new Ada.Unchecked_Deallocation
+        (Block_Words, Block_Ptr);
+
+      function Block_Ok (Bl : Block_Ptr) return Boolean is
+        (Bl /= null
+         and then All_Valid (Bl.W) and then All_Valid (Bl.S)
+         and then All_Valid (Bl.H0) and then All_Valid (Bl.Terms)
+         and then All_Valid (Bl.T0) and then All_Valid (Bl.T1)
+         and then All_Valid (Bl.T2));
+
+      --  assert_transform_block, 91 to 150, for block Bk: the message
+      --  words already in Bl.W (0 .. 15), the initial state in Bl.H0.
+      procedure Transform (Bk : Natural; Bl : Block_Ptr)
+      with Pre  => Ok and then Bk < Max_Blocks and then Block_Ok (Bl)
+                   and then Pows /= null,
+           Post => Ok and then Block_Ok (Bl) and then Pows /= null
+      is
+         V1, V2, Ed, T1v, T2v, Sig0, Vmaj, Sum : Value;
+         Kt : Unsigned_64;
+      begin
+         --  The schedule, 101 to 107.
+         for I in 16 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then Block_Ok (Bl) and then Pows /= null);
+            Xor3_Rot (Bl.W (I - 2), 17, 19, 10, True, Bl.Terms (0));
+            Bl.Terms (1) := Bl.W (I - 7);
+            Xor3_Rot (Bl.W (I - 15), 7, 18, 3, True, Bl.Terms (2));
+            Bl.Terms (3) := Bl.W (I - 16);
+            Word_Of (Trace_El (Bk, 8 * (I - 16)), Bl.W (I));
+            Add_List_Range (0, 4, Bl.Terms, Sum);
+            Assert_Eqmod (Bl.W (I), Sum, 4);
+         end loop;
+         --  The rounds, 109 to 138.
+         Bl.S := Bl.H0;
+         for T in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then Block_Ok (Bl) and then Pows /= null);
+            --  t1 = h + Sigma1 (e) + Ch (e, f, g) + K_t + w_t.
+            Bl.Terms (0) := Bl.S (7);
+            Xor3_Rot (Bl.S (4), 6, 11, 25, False, Bl.Terms (1));
+            for I in 0 .. 31 loop
+               pragma Loop_Invariant
+                 (Ok and then Block_Ok (Bl) and then Pows /= null);
+               LCh (Bl.S (4) (I), Bl.S (5) (I), Bl.S (6) (I),
+                    Bl.Terms (2) (I));
+            end loop;
+            Kt := Unsigned_64 (Sha256.Round_Constant (T));
+            Vbit (Kt, Bl.Terms (3));
+            Bl.Terms (4) := Bl.W (T);
+            Add_List_Range (0, 5, Bl.Terms, T1v);
+            --  t2 = Sigma0 (a) + Maj (a, b, c).
+            Xor3_Rot (Bl.S (0), 2, 13, 22, False, Bl.T0);
+            As_Field_Element (Bl.T0, Sig0);
+            for I in 0 .. 31 loop
+               pragma Loop_Invariant
+                 (Ok and then Block_Ok (Bl) and then Pows /= null
+                  and then CV.Valid (T1v) and then CV.Valid (Sig0));
+               LMaj (Bl.S (0) (I), Bl.S (1) (I), Bl.S (2) (I), Bl.T1 (I));
+            end loop;
+            As_Field_Element (Bl.T1, Vmaj);
+            Times (Sig0, Vmaj, T2v);
+            --  h, g, f := g, f, e; e := oute_t, asserted d + t1.
+            Bl.S (7) := Bl.S (6);
+            Bl.S (6) := Bl.S (5);
+            Bl.S (5) := Bl.S (4);
+            Word_Of (Trace_El (Bk, 384 + 16 * T), Bl.S (4));
+            As_Field_Element (Bl.S (3), Ed);
+            Times (T1v, Ed, V1);
+            Assert_Eqmod (Bl.S (4), V1, 6);
+            --  d, c, b := c, b, a; a := outa_t, asserted t1 + t2.
+            Bl.S (3) := Bl.S (2);
+            Bl.S (2) := Bl.S (1);
+            Bl.S (1) := Bl.S (0);
+            Word_Of (Trace_El (Bk, 392 + 16 * T), Bl.S (0));
+            Times (T1v, T2v, V2);
+            Assert_Eqmod (Bl.S (0), V2, 7);
+         end loop;
+         --  The final state, 142 to 149: h1_i = h0_i + the state's word i.
+         for I in 0 .. 7 loop
+            pragma Loop_Invariant
+              (Ok and then Block_Ok (Bl) and then Pows /= null);
+            As_Field_Element (Bl.H0 (I), V1);
+            As_Field_Element (Bl.S (I), V2);
+            Times (V1, V2, Sum);
+            Word_Of (Trace_El (Bk, 1408 + 8 * I), Bl.T2);
+            Assert_Eqmod (Bl.T2, Sum, 2);
+         end loop;
+      end Transform;
+
+      Bl : Block_Ptr;
+      B4 : Four_Bits;
+      Nb : Bit_Vector (0 .. 7) := [others => CV.Zero_Value];
+      BB : Byte_Bits;
+   begin
+      --  Bits (X, W): each bit input asserted a bit (Logic::input,
+      --  logic.h 976 to 980).
+      for I in X_Id .. X_Tags - 1 loop
+         pragma Loop_Invariant (Ok and then Pows /= null);
+         Assert_Is_Bit (Var (I));
+      end loop;
+      for I in W_E .. W_Blocks - 1 loop
+         pragma Loop_Invariant (Ok and then Pows /= null);
+         Assert_Is_Bit (Var (NX + I));
+      end loop;
+      for I in W_Valid_From .. W_Item_Blocks - 1 loop
+         pragma Loop_Invariant (Ok and then Pows /= null);
+         Assert_Is_Bit (Var (NX + I));
+      end loop;
+      for I in W_Digest_Index .. W_Pads - 1 loop
+         pragma Loop_Invariant (Ok and then Pows /= null);
+         Assert_Is_Bit (Var (NX + I));
+      end loop;
+
+      --  G1: every element of the 40 traces plucked once, each bit
+      --  asserted a bit (pluck, bit_plucker.h 140 to 151); its square
+      --  and fourth power kept for the later unpacks.
+      for El in 0 .. Elements - 1 loop
+         pragma Loop_Invariant (Ok and then Pows /= null);
+         declare
+            Xi : Power_Values;
+         begin
+            Powers_Of_X (Var (NX + W_Blocks + El), Xi, True);
+            Pows (El) := (X2 => (if Xi (2).N = 1 then Xi (2).T (1)
+                                 else (M => CP.Unit, C => Zero)),
+                          X4 => (if Xi (4).N = 1 then Xi (4).T (1)
+                                 else (M => CP.Unit, C => Zero)));
+            Bits_Of_Powers (Xi, B4);
+            for J in 0 .. 3 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null
+                  and then (for all I in B4'Range => CV.Valid (B4 (I))));
+               Assert_Is_Bit (B4 (J));
+            end loop;
+         end;
+      end loop;
+
+      --  Chain: assert_message, flatsha256_circuit.h 192 to 221, the
+      --  words big-endian, then the transform of each block.
+      Bl := new Block_Words'
+        (W | S | H0 => [others => [others => CV.Zero_Value]],
+         Terms => [others => [others => CV.Zero_Value]],
+         T0 | T1 | T2 => [others => CV.Zero_Value]);
+      for Bk in 0 .. Max_Blocks - 1 loop
+         pragma Loop_Invariant
+           (Ok and then Pows /= null and then Block_Ok (Bl));
+         for I in 0 .. 15 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl));
+            for Q in 0 .. 3 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then Block_Ok (Bl));
+               Byte_At (64 * Bk + 4 * I + 3 - Q, BB);
+               for T in 0 .. 7 loop
+                  pragma Loop_Invariant
+                    (Ok and then Pows /= null and then Block_Ok (Bl)
+                     and then All_Valid (BB));
+                  Bl.W (I) (8 * Q + T) := BB (T);
+               end loop;
+            end loop;
+         end loop;
+         for I in 0 .. 7 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl));
+            if Bk = 0 then
+               Vbit (Unsigned_64
+                       (Sha256.Initial_State (Sha256.Word_Index (I))),
+                     Bl.H0 (I));
+            else
+               Word_Of (Trace_El (Bk - 1, 1408 + 8 * I), Bl.H0 (I));
+            end if;
+         end loop;
+         Transform (Bk, Bl);
+      end loop;
+
+      --  Chain: assert_hash, flatsha256_circuit.h 236 to 262. The bits of
+      --  the selected state are those of pluck, without the assertions
+      --  that each is a bit (ADR 0095).
+      for T in 0 .. 7 loop
+         Nb (T) := Var (NX + W_Count + T);
+         pragma Loop_Invariant (for all J in 0 .. T => CV.Valid (Nb (J)));
+      end loop;
+      declare
+         Sel : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
+         Bt, M, S : Value;
+         Hj : Word;
+      begin
+         for Bk in 0 .. Max_Blocks - 1 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (Sel) and then All_Valid (Nb));
+            Veq (Nb, Unsigned_64 (Bk + 1), Bt);
+            for I in 0 .. 7 loop
+               for Q in 0 .. 7 loop
+                  pragma Loop_Invariant
+                    (Ok and then Pows /= null and then Block_Ok (Bl)
+                     and then All_Valid (Sel) and then All_Valid (Nb)
+                     and then CV.Valid (Bt));
+                  Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * I)
+                                  + Q),
+                         M);
+                  if Bk = 0 then
+                     Sel (8 * I + Q) := M;
+                  else
+                     Add (Sel (8 * I + Q), M, S);
+                     Sel (8 * I + Q) := S;
+                  end if;
+               end loop;
+            end loop;
+         end loop;
+         for J in 0 .. 7 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (Sel) and then All_Valid (Nb));
+            Hj := [others => CV.Zero_Value];
+            for Q in 0 .. 7 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then Block_Ok (Bl)
+                  and then All_Valid (Sel) and then All_Valid (Nb)
+                  and then All_Valid (Hj));
+               Plucker_Bits (Sel (8 * J + Q), B4);
+               for R in 0 .. 3 loop
+                  pragma Loop_Invariant
+                    (Ok and then Pows /= null and then Block_Ok (Bl)
+                     and then All_Valid (Sel) and then All_Valid (Nb)
+                     and then All_Valid (Hj)
+                     and then (for all I in B4'Range => CV.Valid (B4 (I))));
+                  Hj (4 * Q + R) := B4 (R);
+               end loop;
+            end loop;
+            for Q in 0 .. 31 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then Block_Ok (Bl)
+                  and then All_Valid (Sel) and then All_Valid (Nb)
+                  and then All_Valid (Hj));
+               Assert_Eq (Hj (Q), Var (NX + W_E + (7 - J) * 32 + Q));
+            end loop;
+         end loop;
+      end;
+
+      --  Zero_Tail: assert_zero_padding, flatsha256_circuit.h 267 to 278.
+      declare
+         Want, Zr : Value;
+      begin
+         for I in 0 .. Max_Blocks - 1 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (Nb));
+            Vleq (Nb, Unsigned_64 (I), Want);
+            for J in 0 .. 63 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then Block_Ok (Bl)
+                  and then All_Valid (Nb) and then CV.Valid (Want));
+               Byte_At (64 * I + J, BB);
+               Veq (BB, 0, Zr);
+               Assert_Implies (Want, Zr);
+            end loop;
+         end loop;
+      end;
+
+      --  Length: find_len, flatsha256_circuit.h 282 to 296, then the
+      --  checks of extract_vind, mdoc_hash.h 299 to 312.
+      declare
+         Ln : Bit_Vector (0 .. 63) := [others => Bit (False)];
+         Isblk, T, S : Value;
+      begin
+         for I in 0 .. Max_Blocks - 1 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (Nb) and then All_Valid (Ln));
+            Veq (Nb, Unsigned_64 (I + 1), Isblk);
+            for J in 0 .. 63 loop
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then Block_Ok (Bl)
+                  and then All_Valid (Nb) and then All_Valid (Ln)
+                  and then CV.Valid (Isblk));
+               Byte_At (64 * I + 63 - J / 8, BB);
+               Land (Isblk, BB (J mod 8), T);
+               Lor_Exclusive (Ln (J), T, S);
+               Ln (J) := S;
+            end loop;
+         end loop;
+         for J in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (Ln));
+            Assert_Is_Bit (Ln (J));
+         end loop;
+         for J in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (Ln));
+            if J < 3 or else J >= 15 then
+               Assert0 (Ln (J));
+            end if;
+         end loop;
+      end;
+
+      Free (Bl);
+      Free (Pows);
+   end Run;
+
+   -----------
+   -- Check --
+   -----------
+
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Catalogue_Unfolding_GF2_128.Slot_Pool, CF.Pool_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Catalogue_Unfolding_GF2_128.Start_Array, CF.Start_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (CF.Assert_Table, CF.Assert_Access);
+
+   function Of_Engine (S : CE.Status) return Status is
+     (case S is
+         when CE.Running                => Accepted,
+         when CE.Claim_Too_Large        => Claim_Too_Large,
+         when CE.Claim_Too_Deep         => Claim_Too_Deep,
+         when CE.Too_Many_Substitutions => Too_Many_Substitutions,
+         when CE.Claim_Mismatch         => Claim_Mismatch,
+         when CE.Bad_Binding            => Bad_Binding,
+         when CE.Not_An_Assertion       => Not_An_Assertion,
+         when CE.Bindings_Short         => Bindings_Short);
+
+   procedure Check
+     (P  : PC.Packed_Circuit;
+      K  : CC.Certificate;
+      St : out Status)
+   is
+      Coef    : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
+      Pool    : CF.Pool_Access;
+      Start   : CF.Start_Access;
+      Asserts : CF.Assert_Access;
+      FSt     : CF.Forms_Status;
+      E       : CE.Engine;
+   begin
+      --  The plucker's constant terms are not 0 or 1 (ADR 0095, a fact
+      --  of the plucker checked at each run).
+      for KB in 0 .. 3 loop
+         if Coef (KB, 0) = Zero or else Coef (KB, 0) = One then
+            St := Bad_Plucker;
+            return;
+         end if;
+      end loop;
+      CF.Build (P, K, Pool, Start, Asserts, FSt);
+      if FSt /= CF.Built then
+         St := Forms_Too_Large;
+         return;
+      end if;
+      declare
+         Cx : CE.Context :=
+           (Pool => Pool, Start => Start, Asserts => Asserts,
+            First => P.Ninput);
+      begin
+         CE.Start_Run (E);
+         Run (Cx, K, E);
+         if E.St /= CE.Running then
+            St := Of_Engine (E.St);
+         elsif E.NB /= K.NB or else E.NA /= K.NA then
+            St := Bindings_Left;
+         else
+            St := Accepted;
+         end if;
+         CE.End_Run (E);
+         Free (Cx.Pool);
+         Free (Cx.Start);
+         Free (Cx.Asserts);
+      end;
+   end Check;
+
+   -----------------
+   -- Check_Files --
+   -----------------
+
+   procedure Check_Files
+     (Circuit_File     : Bytes.Byte_Array;
+      Certificate_File : Bytes.Byte_Array;
+      R                : out File_Result)
+   is
+      package CR renames Circuit_Reader_GF2_128;
+      package Chk renames Circuit_Check_GF2_128;
+      use type Circuit_Status.Status;
+      use type CC.Status;
+      use type CK.Status;
+      use type Bytes.Bytes_32;
+
+      No_Pin : constant Bytes.Bytes_32 := [others => 0];
+      P      : CR.Packed_Access;
+      H      : CR.Header;
+      CSt    : Circuit_Status.Status;
+      K      : CC.Cert_Access;
+      KSt    : CC.Status;
+      WSt    : CK.Status;
+   begin
+      R := (Walk          => (Outcome     => Chk.Circuit_Refused,
+                              Circuit     => Circuit_Status.Bad_Magic,
+                              Certificate => CC.Bad_Magic,
+                              Walk        => CK.Cert_Mismatch,
+                              Id          => [others => 0]),
+            Catalogue_Run => False,
+            Catalogue     => Bindings_Short);
+      CR.Read_Packed (Circuit_File, False, No_Pin, P, H, CSt);
+      R.Walk.Circuit := CSt;
+      if CSt /= Circuit_Status.Ok then
+         return;
+      end if;
+      R.Walk.Id := H.Id;
+      CC.Read (Certificate_File, K, KSt);
+      R.Walk.Certificate := KSt;
+      if KSt /= CC.Ok then
+         R.Walk.Outcome := Chk.Certificate_Refused;
+         CR.Free_Packed (P);
+         return;
+      end if;
+      if K.Circuit_Id /= H.Id then
+         R.Walk.Outcome := Chk.Wrong_Circuit;
+         CC.Free (K);
+         CR.Free_Packed (P);
+         return;
+      end if;
+      PC.Lemma_Valid (P.all);
+      CK.Walk (P.all, K.all, WSt);
+      R.Walk.Walk := WSt;
+      if WSt /= CK.Accepted then
+         R.Walk.Outcome := Chk.Walk_Refused;
+      else
+         R.Walk.Outcome := Chk.Accepted;
+         if K.NL = P.Last_Layer + 1 and then P.Ninput in 1 .. 2 ** 22 then
+            Check (P.all, K.all, R.Catalogue);
+            R.Catalogue_Run := True;
+         end if;
+      end if;
+      CC.Free (K);
+      CR.Free_Packed (P);
+   end Check_Files;
+
+end Catalogue_Hash;

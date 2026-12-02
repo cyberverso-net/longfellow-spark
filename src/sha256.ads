@@ -80,6 +80,12 @@ package Sha256 is
    function Digest (Ctx : Context) return Bytes_32 with
      Global => null;
 
+   --  The round constant K_T of FIPS 180-4 Section 4.2.2, for the
+   --  catalogue's template of the compression (Catalogue_Hash).
+   function Round_Constant (T : Natural) return Unsigned_32 with
+     Global => null,
+     Pre    => T < 64;
+
 private
 
    --  FIPS 180-4 Section 4.2.2: the first 32 bits of the fractional
@@ -107,6 +113,9 @@ private
       16#391C0CB3#, 16#4ED8AA4A#, 16#5B9CCA4F#, 16#682E6FF3#,
       16#748F82EE#, 16#78A5636F#, 16#84C87814#, 16#8CC70208#,
       16#90BEFFFA#, 16#A4506CEB#, 16#BEF9A3F7#, 16#C67178F2#];
+
+   function Round_Constant (T : Natural) return Unsigned_32 is
+     (K (Round_Index (T)));
 
    function Ch (X, Y, Z : Unsigned_32) return Unsigned_32 is
      ((X and Y) xor ((not X) and Z));

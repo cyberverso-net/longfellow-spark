@@ -589,6 +589,11 @@ do_lint() {
    python3 -I scripts/check-links.py
    #  Every unit a diagram or a code map of the guide names exists, and
    #  every unit is placed in a map.
+   #  The count of contract parts at the level Runtime that chapter 4
+   #  states and lists equals the sources', which every build runs.
+   header "lint: the parts at the level Runtime (check-runtime-count.py)"
+   python3 -I scripts/check-runtime-count-test.py
+   python3 -I scripts/check-runtime-count.py
    header "lint: the code maps of the guide (check-map.py)"
    python3 -I scripts/check-map-test.py
    python3 -I scripts/check-map.py

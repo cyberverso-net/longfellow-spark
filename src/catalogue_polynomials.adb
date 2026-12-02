@@ -230,23 +230,58 @@ package body Catalogue_Polynomials is
          then Same_Poly (Add_M (A, M, C), Add_M (B, M, C)));
    end Lemma_Add_M_Cong;
 
+   ---------
+   -- Key --
+   ---------
+
+   function Key (M : Monomial) return Interfaces.Unsigned_64 is
+      use Interfaces;
+      H : Unsigned_64 := Unsigned_64 (M.D);
+   begin
+      for I in Var_Index loop
+         H := (H xor Unsigned_64 (M.V (I))) * Key_Prime;
+         pragma Loop_Invariant (Proof_Only => H = Key_M (M, I));
+      end loop;
+      return H;
+   end Key;
+
+   procedure Lemma_Key_Cong (A, B : Monomial) is
+      use type Interfaces.Unsigned_64;
+   begin
+      if A = B then
+         for I in 1 .. Max_Degree loop
+            pragma Assert (A.V (I) = B.V (I));
+            pragma Loop_Invariant (Key_M (A, I) = Key_M (B, I));
+         end loop;
+      end if;
+   end Lemma_Key_Cong;
+
    procedure Add_Term
      (P  : in out Poly;
+      Ks : in out Key_Array;
       M  : Monomial;
       C  : Element;
       Ok : out Boolean)
    is
+      use type Interfaces.Unsigned_64;
       P0 : constant Poly := P with Ghost => Proof_Only;
+      Km : constant Interfaces.Unsigned_64 := Key (M);
    begin
       for J in 1 .. P.N loop
          pragma Loop_Invariant (P = P0);
          pragma Loop_Invariant (Find (P0, M, J - 1) = 0);
-         if P.T (J).M = M then
+         if Ks (J) = Km and then P.T (J).M = M then
             pragma Assert (Find (P0, M, P0.N) = J);
             P.T (J) := (M => M, C => P.T (J).C + C);
             Ok := True;
             return;
          end if;
+         --  Ks (J) is the key of term J's monomial: a term of M would
+         --  have the key Km, so a different key means a different
+         --  monomial.
+         pragma Assert (Proof_Only => Ks (J) = Key (P.T (J).M));
+         Lemma_Key_Cong (P.T (J).M, M);
+         pragma Assert (Proof_Only => P.T (J).M /= M);
       end loop;
       pragma Assert (Find (P0, M, P0.N) = 0);
       if P.N = Max_Terms then
@@ -255,6 +290,7 @@ package body Catalogue_Polynomials is
       end if;
       P.N := P.N + 1;
       P.T (P.N) := (M => M, C => C);
+      Ks (P.N) := Km;
       Ok := True;
    end Add_Term;
 
@@ -655,6 +691,7 @@ package body Catalogue_Polynomials is
       U    : Positive;
       F    : Slot_Array;
       Res  : in out Poly;
+      Ks   : in out Key_Array;
       Ok   : out Boolean;
       Deep : out Boolean)
    is
@@ -670,6 +707,7 @@ package body Catalogue_Polynomials is
       Lemma_Same_Sym (Sub_M (P, U, F, 0).R, Empty);
       for I in 1 .. P.N loop
          pragma Loop_Invariant (Valid (Res) and then Ok);
+         pragma Loop_Invariant (Proof_Only => Keys_Ok (Res, Ks));
          pragma Loop_Invariant
            (Sub_M (P, U, F, I - 1).Ok
             and then Same_Poly (Res, Sub_M (P, U, F, I - 1).R));
@@ -685,6 +723,7 @@ package body Catalogue_Polynomials is
             Lemma_Same_Trans (Res, Rp, Slots_M (Rp, Mp, P.T (I).C, F, 0).R);
             for S in 1 .. F'Last loop
                pragma Loop_Invariant (Valid (Res) and then Valid (Mp));
+               pragma Loop_Invariant (Proof_Only => Keys_Ok (Res, Ks));
                pragma Loop_Invariant
                  (Slots_M (Rp, Mp, P.T (I).C, F, S - 1).Ok
                   and then
@@ -702,7 +741,7 @@ package body Catalogue_Polynomials is
                Lemma_Add_M_Cong
                  (Res, Slots_M (Rp, Mp, P.T (I).C, F, S - 1).R,
                   Mt, P.T (I).C * F (S).C);
-               Add_Term (Res, Mt, P.T (I).C * F (S).C, Ok);
+               Add_Term (Res, Ks, Mt, P.T (I).C * F (S).C, Ok);
                if not Ok then
                   Lemma_Slots_Ok (Rp, Mp, P.T (I).C, F, S, F'Last);
                   Lemma_Sub_Ok (P, U, F, I, P.N);
@@ -730,7 +769,7 @@ package body Catalogue_Polynomials is
          else
             R0 := Res;
             Lemma_Add_M_Cong (Res, Rp, P.T (I).M, P.T (I).C);
-            Add_Term (Res, P.T (I).M, P.T (I).C, Ok);
+            Add_Term (Res, Ks, P.T (I).M, P.T (I).C, Ok);
             if not Ok then
                Lemma_Sub_Ok (P, U, F, I, P.N);
                return;

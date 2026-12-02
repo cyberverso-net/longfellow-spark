@@ -1,28 +1,31 @@
 --  longfellow_check_circuit: run the circuit checker's walk on a circuit
---  file and its certificate (ADR 0093, ADR 0094), and print the verdict
---  with the circuit's identifier and the digests of both files. Outside
+--  file and its certificate (ADR 0093, ADR 0094), then the catalogue's
+--  check (ADR 0095), and print both verdicts with the circuit's
+--  identifier and the digests of both files. Outside
 --  the proof perimeter (SPARK_Mode is Off: file input and output);
 --  everything it calls is the SPARK library.
 --
 --    longfellow_check_circuit --field gf2_128 --circuit FILE
 --                             --certificate FILE
 --
---  Reads both files, runs Circuit_Check_GF2_128.Check (the circuit
+--  Reads both files, runs Catalogue_Hash.Check_Files (the circuit
 --  through the verifier's reader in its packed form, the certificate
 --  through Circuit_Certificates.Read, the identifiers compared, the
---  walk), and prints:
+--  walk, and when the walk accepts the catalogue's check of the four
+--  clauses Bits, Chain, Zero_Tail and Length), and prints:
 --    - the circuit's identifier, as its header gives it;
 --    - the SHA-256 of the circuit file and of the certificate file;
 --    - where the check stopped, with the status of that step;
---    - what the verdict rests on: the walk is proved (its postcondition
---      is Circuit_Checker.Accepts, and Lemma_Accepts gives the facts),
---      and the catalogue's check, which compares the facts with the
---      relation's gadgets, is not run yet (#222).
+--    - the catalogue's verdict, with its status;
+--    - what the verdicts rest on: the walk is proved (its postcondition
+--      is Circuit_Checker.Accepts, and Lemma_Accepts gives the facts);
+--      the catalogue's check is free of run-time errors, and the
+--      theorem it serves is not proved yet (#222).
 --  Only the field of the hash circuit, GF(2^128), has a proved instance
 --  of the checker yet; the signature circuit's comes with its block.
 --
---  Exit status: 0 when the walk accepts, 1 when a step refuses, 2 on a
---  usage or file error.
+--  Exit status: 0 when both checks accept, 1 when a step refuses, 2 on
+--  a usage or file error.
 --  Documentation: docs/guide/10-certified-circuits.md, Section 4.
 
 pragma SPARK_Mode (Off);
@@ -35,6 +38,7 @@ with Interfaces; use Interfaces;
 with Bytes;      use Bytes;
 with Sha256;
 with Circuit_Check_GF2_128;
+with Catalogue_Hash;
 with Mdoc_Cli;
 
 procedure Longfellow_Check_Circuit is
@@ -123,9 +127,12 @@ begin
       C : constant Mdoc_Cli.Byte_Array_Access := Read_File (Circuit.all);
       K : constant Mdoc_Cli.Byte_Array_Access :=
         Read_File (Certificate.all);
+      F : Catalogue_Hash.File_Result;
       R : Chk.Result;
+      use type Catalogue_Hash.Status;
    begin
-      Chk.Check (C.all, K.all, R);
+      Catalogue_Hash.Check_Files (C.all, K.all, F);
+      R := F.Walk;
       TIO.Put_Line ("circuit identifier:  " & Hex (R.Id));
       TIO.Put_Line ("circuit file SHA-256: " & Hex (Digest (C.all)));
       TIO.Put_Line ("certificate SHA-256:  " & Hex (Digest (K.all)));
@@ -142,15 +149,24 @@ begin
          when Chk.Walk_Refused =>
             TIO.Put_Line ("walk refused: " & Lower (R.Walk'Image));
       end case;
+      if F.Catalogue_Run then
+         TIO.Put_Line
+           ("catalogue: " & Lower (F.Catalogue'Image));
+      elsif R.Outcome = Chk.Accepted then
+         TIO.Put_Line ("catalogue: not run, the certificate's layers or"
+                       & " the inputs do not fit");
+      end if;
       TIO.Put_Line
         ("proved: the walk accepts exactly when Circuit_Checker.Accepts"
          & " holds, and then every fact holds at a satisfying evaluation"
          & " (Lemma_Accepts)");
       TIO.Put_Line
-        ("not run: the catalogue's check of the facts against the"
-         & " relation's gadgets (#222)");
+        ("not proved yet: that the catalogue's acceptance gives the four"
+         & " clauses Bits, Chain, Zero_Tail and Length (#222)");
       CL.Set_Exit_Status
-        (if R.Outcome = Chk.Accepted then CL.Success else 1);
+        (if R.Outcome = Chk.Accepted and then F.Catalogue_Run
+            and then F.Catalogue = Catalogue_Hash.Accepted
+         then CL.Success else 1);
    end;
 exception
    when E : Usage_Error | Mdoc_Cli.Usage_Error =>

@@ -55,6 +55,7 @@ package Catalogue_Engine is
       Bindings_Short);         --  the section ends before the run
 
    type Poly_Access is access CP.Poly;
+   type Keys_Access is access CP.Key_Array;
 
    --  What the run reads: the forms and the assertion terms that
    --  Catalogue_Forms.Build gives, and the first declared variable.
@@ -74,7 +75,8 @@ package Catalogue_Engine is
    with Global => null;
 
    --  The state of a run: the bindings and terms read so far, the
-   --  status, and four claim buffers of the large instance.
+   --  status, four claim buffers of the large instance, and the keys of
+   --  the terms of the claim being built.
    type Engine is record
       NB, NA : Natural;
       St     : Status;
@@ -82,11 +84,12 @@ package Catalogue_Engine is
       Work   : Poly_Access;
       PA     : Poly_Access;
       AA     : Poly_Access;
+      Keys   : Keys_Access;
    end record;
 
    function Buffers_Ok (E : Engine) return Boolean is
      (E.Claim /= null and then E.Work /= null
-      and then E.PA /= null and then E.AA /= null)
+      and then E.PA /= null and then E.AA /= null and then E.Keys /= null)
    with Global => null;
 
    function Engine_Ok (E : Engine; K : CC.Certificate) return Boolean is
@@ -95,15 +98,15 @@ package Catalogue_Engine is
 
    procedure Start_Run (E : out Engine)
    with Global => null,
-        Post   => E.Claim /= null and then E.Work /= null
-                  and then E.PA /= null and then E.AA /= null
+        Post   => Buffers_Ok (E)
                   and then E.NB = 0 and then E.NA = 0
                   and then E.St = Running;
 
    procedure End_Run (E : in out Engine)
    with Global => null,
         Post   => E.Claim = null and then E.Work = null
-                  and then E.PA = null and then E.AA = null;
+                  and then E.PA = null and then E.AA = null
+                  and then E.Keys = null;
 
    --  The value of a binding point: the next binding of the section.
    procedure Point

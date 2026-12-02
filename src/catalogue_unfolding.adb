@@ -46,8 +46,7 @@ package body Catalogue_Unfolding is
    procedure Copy (Src : Poly; Dst : in out Poly)
    with Global => null,
         Pre    => Valid (Src),
-        Post   => (Runtime    => Valid (Dst),
-                   Proof_Only => Same_Poly (Dst, Src));
+        Post   => (Proof_Only => Valid (Dst) and then Same_Poly (Dst, Src));
 
    procedure Copy (Src : Poly; Dst : in out Poly) is
    begin
@@ -169,6 +168,7 @@ package body Catalogue_Unfolding is
    procedure Substitute_All
      (P    : in out Poly;
       Res  : in out Poly;
+      Ks   : in out Key_Array;
       U    : Positive;
       F    : Slot_Array;
       Ok   : out Boolean;
@@ -202,7 +202,7 @@ package body Catalogue_Unfolding is
          declare
             Pb : constant Poly := P with Ghost => Proof_Only;
          begin
-            Substitute_Once (P, U, F, Res, Ok, Deep);
+            Substitute_Once (P, U, F, Res, Ks, Ok, Deep);
             if not Ok then
                return;
             end if;
@@ -366,6 +366,7 @@ package body Catalogue_Unfolding is
    procedure Unfold
      (P     : in out Poly;
       Res   : in out Poly;
+      Ks    : in out Key_Array;
       Pool  : Slot_Pool;
       Start : Start_Array;
       First : Positive;
@@ -411,7 +412,7 @@ package body Catalogue_Unfolding is
             Pb : constant Poly := P with Ghost => Proof_Only;
          begin
             Lemma_Sub_All_Cong (Pb, S, H, F, Max_Degree);
-            Substitute_All (P, Res, H, F, Ok, Deep);
+            Substitute_All (P, Res, Ks, H, F, Ok, Deep);
             if not Ok then
                St := (if Deep then Too_Deep else Too_Large);
                Lemma_Dead (P0, Pool, Start, First, K);

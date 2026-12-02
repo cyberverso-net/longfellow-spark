@@ -64,7 +64,8 @@ package Catalogue_Unfolding is
    -------------------------------------------------------------------
 
    type Slot_Pool is array (Positive range <>) of Slot;
-   type Start_Array is array (Natural range <>) of Natural;
+   type Start_Array is array (Natural range <>) of Natural
+   with Default_Component_Value => 0;
 
    --  Start (K) .. Start (K + 1) - 1 are the slots of declared variable
    --  First + K, as offsets into Pool from 0.
@@ -224,11 +225,12 @@ package Catalogue_Unfolding is
         Post => SA.Same (Eval (Sub_All_M (R, U, F, J).R, V), Eval (R, V)),
         Subprogram_Variant => (Decreases => J);
 
-   --  P becomes Sub_All_M of P with Max_Degree passes; Res is a work
-   --  buffer. Deep as in Substitute_Once.
+   --  P becomes Sub_All_M of P with Max_Degree passes; Res and Ks are
+   --  work buffers. Deep as in Substitute_Once.
    procedure Substitute_All
      (P    : in out Poly;
       Res  : in out Poly;
+      Ks   : in out Key_Array;
       U    : Positive;
       F    : Slot_Array;
       Ok   : out Boolean;
@@ -237,9 +239,9 @@ package Catalogue_Unfolding is
      Global => null,
      Pre    => Valid (P) and then Form_Ok (F),
      Post   =>
-       (Runtime    => Valid (P),
-        Proof_Only =>
-          Ok = Sub_All_M (P'Old, U, F, Max_Degree).Ok
+       (Proof_Only =>
+          Valid (P)
+          and then Ok = Sub_All_M (P'Old, U, F, Max_Degree).Ok
           and then (if Ok then
                       Same_Poly (P, Sub_All_M (P'Old, U, F, Max_Degree).R)));
 
@@ -343,11 +345,12 @@ package Catalogue_Unfolding is
                 and then Closes (P0, Pool, Start, First),
         Post => SA.Same (Eval (P0, V), Zero);
 
-   --  Unfolds the claim P; Res is a work buffer of the caller. On
-   --  return P holds the last state of the claim.
+   --  Unfolds the claim P; Res and Ks are work buffers of the caller.
+   --  On return P holds the last state of the claim.
    procedure Unfold
      (P     : in out Poly;
       Res   : in out Poly;
+      Ks    : in out Key_Array;
       Pool  : Slot_Pool;
       Start : Start_Array;
       First : Positive;
