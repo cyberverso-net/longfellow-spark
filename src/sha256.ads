@@ -24,7 +24,10 @@
 --              round functions and constants, declared in the private
 --              part below for both (ADR 0086).
 --
---  Interface. A Context accumulates bytes (Update); Digest is a
+--  Interface. Round_Constant reads one of the 64 round constants of
+--  the private table, for the catalogue's template of the compression
+--  (Catalogue_Hash, ADR 0095); it was added with the catalogue and
+--  changes no contract. A Context accumulates bytes (Update); Digest is a
 --  function, so it returns the hash of everything absorbed so far and
 --  leaves the context as it was, and the accumulator survives, as
 --  get_hash does in the reference (docs/specs/rust/src/transcript.rs
@@ -81,7 +84,11 @@ package Sha256 is
      Global => null;
 
    --  The round constant K_T of FIPS 180-4 Section 4.2.2, for the
-   --  catalogue's template of the compression (Catalogue_Hash).
+   --  catalogue's template of the compression (Catalogue_Hash). The
+   --  catalogue reads only the constants, so the private part stays
+   --  private: a child would see the context and the round functions,
+   --  and Catalogue_Hash belongs to the catalogue's units, not to the
+   --  hash's.
    function Round_Constant (T : Natural) return Unsigned_32 with
      Global => null,
      Pre    => T < 64;
