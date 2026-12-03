@@ -108,6 +108,17 @@ package body Sumcheck_Algebra is
       F.Lemma_Sub_Def (A, B);
    end Lemma_Sub_Def;
 
+   procedure Lemma_Ops_Def (A, B : Element) is
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body", "+");
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body", "*");
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body", Neg);
+   begin
+      null;
+   end Lemma_Ops_Def;
+
    ----------------------------------------------------------------------
    --  The round evaluations on the operations of the field (ADR 0070).
    ----------------------------------------------------------------------

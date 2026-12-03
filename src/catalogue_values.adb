@@ -319,6 +319,23 @@ package body Catalogue_Values is
       RL.Lemma_Zero_Add (CP."*" (One, CP.Value (M, V)));
    end Lemma_Var;
 
+   procedure Lemma_Const_Value (A : Value; V : SA.Element_Array) is
+      P : constant Poly := To_P (A) with Ghost => Proof_Only;
+   begin
+      if A.N >= 2 then
+         pragma Assert (A.T (1).M = Unit and then A.T (2).M = Unit);
+         pragma Assert (False);
+      elsif A.N = 1 then
+         pragma Assert (A.T (1).M = Unit);
+         pragma Assert (P.T (1) = A.T (1));
+         pragma Assert (CP.Value (Unit, V) = One);
+         pragma Assert
+           (EvalV (A, V) = CP."+" (Zero, CP."*" (A.T (1).C, One)));
+         SA.Lemma_Mul_One (A.T (1).C);
+         RL.Lemma_Zero_Add (CP."*" (A.T (1).C, One));
+      end if;
+   end Lemma_Const_Value;
+
    procedure Lemma_Point_Claim
      (X : Value; B : Positive; Ng, D : Value; V : SA.Element_Array)
    is

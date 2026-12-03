@@ -41,6 +41,7 @@ package Catalogue_Engine is
 
    package CC renames Circuit_Certificates;
    subtype Value is CV.Value;
+   use type CV.Value;
    use type CF.Pool_Access;
    use type CF.Start_Access;
    use type CF.Assert_Access;
@@ -309,6 +310,135 @@ package Catalogue_Engine is
    with Ghost => Proof_Only, Global => null,
         Pre => Context_Ok (Cx);
 
+   -------------------------------------------------------------------
+   --  The records of the instances (ADR 0095, Run_Shape): what one
+   --  product or one required assertion did, self-contained, so that a
+   --  template keeps it at its instance's place in the layout. Whether
+   --  a point is made is decided at run time from the bindings before
+   --  it, so the record says it, with the point itself.
+   -------------------------------------------------------------------
+
+   No_Point : constant Point_Rec :=
+     (Expr => CV.Zero_Value, Var => 0,
+      Ng   => CV.Zero_Value, D => CV.Zero_Value);
+
+   --  A place where a point may be made. When made, Pt is the point
+   --  over Before, closing, and After is its variable, or Before when
+   --  the binding is none; otherwise After is Before carried.
+   type Place_Rec is record
+      Made          : Boolean;
+      Pt            : Point_Rec;
+      Before, After : Value;
+   end record;
+
+   function Place_Ok (Pl : Place_Rec; Cx : Context) return Boolean is
+     (if not Pl.Made then CV.Same_Value (Pl.After, Pl.Before)
+      else CV.Same_Value (Pl.Pt.Expr, Pl.Before)
+           and then Point_Closes (Pl.Pt, Cx)
+           and then CV.Same_Value
+                      (Pl.After, (if Pl.Pt.Var = 0 then Pl.Before
+                                  else CV.Var (Pl.Pt.Var))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  A product X * Y as Times ran it: a scaling when an operand is a
+   --  constant, otherwise the product of the operands after their
+   --  places, then the place after it.
+   type Times_Kind is (By_X, By_Y, Product);
+
+   type Times_Rec is record
+      Kind       : Times_Kind;
+      X, Y, R    : Value;
+      PX, PY, PR : Place_Rec;
+   end record;
+
+   function Times_Ok (Tr : Times_Rec; Cx : Context) return Boolean is
+     (CV.Model_Fits
+      and then
+      (case Tr.Kind is
+         when By_X =>
+            CV.Valid (Tr.X) and then CV.Is_Const (Tr.X)
+            and then CV.Is_Scaled (Tr.R, CV.Const_Of (Tr.X), Tr.Y),
+         when By_Y =>
+            CV.Valid (Tr.Y) and then CV.Is_Const (Tr.Y)
+            and then CV.Is_Scaled (Tr.R, CV.Const_Of (Tr.Y), Tr.X),
+         when Product =>
+            CV.Same_Value (Tr.PX.Before, Tr.X) and then Place_Ok (Tr.PX, Cx)
+            and then CV.Same_Value (Tr.PY.Before, Tr.Y)
+            and then Place_Ok (Tr.PY, Cx)
+            and then CV.Is_Product (Tr.PR.Before, Tr.PX.After, Tr.PY.After)
+            and then Place_Ok (Tr.PR, Cx)
+            and then CV.Same_Value (Tr.R, Tr.PR.After)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  At values V where the forms hold, a product's value is the
+   --  product of its operands' values.
+   procedure Lemma_Times_At
+     (Tr : Times_Rec; Cx : Context; V : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Context_Ok (Cx) and then Times_Ok (Tr, Cx)
+                and then CU.Forms_Hold (Cx.Pool.all, Cx.Start.all,
+                                        Cx.First, V)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One),
+        Post => CV.Model_Fits
+                and then
+                CK.SA.Same (CV.EvalV (Tr.R, V),
+                            CP."*" (CV.EvalV (Tr.X, V),
+                                    CV.EvalV (Tr.Y, V)));
+
+   --  A required assertion X as Assert0 ran it: a value that is zero
+   --  reads no term (Zero); otherwise Ar is the assertion, closing.
+   type Assert_Done is record
+      Zero : Boolean;
+      Ar   : Assert_Rec;
+   end record;
+
+   function Done_Ok (Ad : Assert_Done; X : Value; Cx : Context)
+     return Boolean
+   is (if Ad.Zero then X.N = 0
+       else CV.Same_Value (Ad.Ar.X, X) and then Assert_Closes (Ad.Ar, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  At values V where the forms hold and each entry of the assertion
+   --  table has the product zero, a required assertion's value is zero.
+   procedure Lemma_Done_At
+     (Ad : Assert_Done; X : Value; Cx : Context; V : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Context_Ok (Cx) and then Done_Ok (Ad, X, Cx)
+                and then CV.Model_Fits
+                and then CU.Forms_Hold (Cx.Pool.all, Cx.Start.all,
+                                        Cx.First, V)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One)
+                and then
+                (for all I in Cx.Asserts'Range =>
+                   CK.SA.Same
+                     (CK.SA."*" (CF.Meaning_At (Cx.Asserts (I).A, V),
+                                 CF.Meaning_At (Cx.Asserts (I).B, V)),
+                      CP.Zero)),
+        Post => CK.SA.Same (CV.EvalV (X, V), CP.Zero);
+
+   --  The record of the last product, and of the last required
+   --  assertion, that the templates copy to their instances' places.
+   No_Times : constant Times_Rec :=
+     (Kind => By_X, X | Y | R => CV.Zero_Value,
+      PX | PY | PR => (Made => False, Pt => No_Point,
+                       Before | After => CV.Zero_Value))
+   with Ghost => Proof_Only;
+
+   No_Done : constant Assert_Done :=
+     (Zero => True,
+      Ar   => (X  => CV.Zero_Value, I => 0, C => CP.Zero,
+               MA => CV.Zero_Value, MB => CV.Zero_Value,
+               A  => CV.Zero_Value, CA => CV.Zero_Value,
+               D  => CV.Zero_Value))
+   with Ghost => Proof_Only;
+
+   Last_Times : Times_Rec := No_Times with Ghost => Proof_Only;
+
+   Last_Assert : Assert_Done := No_Done with Ghost => Proof_Only;
+
    procedure Start_Run (E : out Engine)
    with Global => (Output => Run),
         Post   =>
@@ -339,7 +469,14 @@ package Catalogue_Engine is
      Post   =>
        (Proof_Only =>
           Engine_Ok (E, K) and then CV.Valid (X)
-          and then Run_Ok (Run, E, Cx, K));
+          and then Run_Ok (Run, E, Cx, K)
+          and then (E.St = E.St'Old or else E.St /= Running)
+          and then
+          (if E.St = Running then
+             Run.NB in 1 .. CC.Max_Bindings
+             and then
+             Place_Ok ((Made => True, Pt => Run.Points (Run.NB),
+                        Before => X'Old, After => X), Cx)));
 
    --  R := X + Y.
    procedure Add
@@ -349,9 +486,14 @@ package Catalogue_Engine is
    with
      Global => null,
      Pre    => Buffers_Ok (E) and then CV.Valid (X) and then CV.Valid (Y),
-     Post   => CV.Valid (R) and then Buffers_Ok (E)
-               and then E.NB = E.NB'Old and then E.NA = E.NA'Old
-               and then (E.St = E.St'Old or else E.St /= Running);
+     Post   =>
+       (Proof_Only =>
+          CV.Valid (R) and then Buffers_Ok (E)
+          and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+          and then (E.St = E.St'Old or else E.St /= Running)
+          and then
+          (if E.St = Running then
+             CV.Model_Fits and then CV.Is_Sum (R, X, Y)));
 
    --  R := C * X, a scaling.
    procedure Scale
@@ -362,9 +504,14 @@ package Catalogue_Engine is
    with
      Global => null,
      Pre    => Buffers_Ok (E) and then CV.Valid (X),
-     Post   => CV.Valid (R) and then Buffers_Ok (E)
-               and then E.NB = E.NB'Old and then E.NA = E.NA'Old
-               and then (E.St = E.St'Old or else E.St /= Running);
+     Post   =>
+       (Proof_Only =>
+          CV.Valid (R) and then Buffers_Ok (E)
+          and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+          and then (E.St = E.St'Old or else E.St /= Running)
+          and then
+          (if E.St = Running then
+             CV.Model_Fits and then CV.Is_Scaled (R, C, X)));
 
    --  R := X * Y as the template writes it: a scaling when one side is a
    --  constant; otherwise a point before each operand that is not short
@@ -382,7 +529,7 @@ package Catalogue_Engine is
       R      : out Value;
       Points : Point_Flags := All_Points)
    with
-     Global => (In_Out => Run),
+     Global => (In_Out => (Run, Last_Times)),
      Pre    =>
        (Proof_Only =>
           Engine_Ok (E, K) and then Context_Ok (Cx)
@@ -391,7 +538,14 @@ package Catalogue_Engine is
      Post   =>
        (Proof_Only =>
           Engine_Ok (E, K) and then CV.Valid (R)
-          and then Run_Ok (Run, E, Cx, K));
+          and then Run_Ok (Run, E, Cx, K)
+          and then (E.St = E.St'Old or else E.St /= Running)
+          and then
+          (if E.St = Running then
+             Times_Ok (Last_Times, Cx)
+             and then CV.Same_Value (Last_Times.X, X)
+             and then CV.Same_Value (Last_Times.Y, Y)
+             and then CV.Same_Value (Last_Times.R, R)));
 
    --  A required assertion: X is zero. A value that is zero needs no
    --  term; otherwise the next term of the section names the circuit's
@@ -402,13 +556,16 @@ package Catalogue_Engine is
       K  : CC.Certificate;
       X  : Value)
    with
-     Global => (In_Out => Run),
+     Global => (In_Out => (Run, Last_Assert)),
      Pre    =>
        (Proof_Only =>
           Engine_Ok (E, K) and then Context_Ok (Cx)
           and then CV.Valid (X) and then Run_Ok (Run, E, Cx, K)),
      Post   =>
        (Proof_Only =>
-          Engine_Ok (E, K) and then Run_Ok (Run, E, Cx, K));
+          Engine_Ok (E, K) and then Run_Ok (Run, E, Cx, K)
+          and then (E.St = E.St'Old or else E.St /= Running)
+          and then
+          (if E.St = Running then Done_Ok (Last_Assert, X, Cx)));
 
 end Catalogue_Engine;

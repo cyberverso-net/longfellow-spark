@@ -4,6 +4,7 @@ with Ada.Unchecked_Deallocation;
 with Interfaces;     use Interfaces;
 with GF2_128;
 with Gadgets.Bits;
+with Field_GF2_128;
 with Gadgets.Words;
 with Sha256;
 with Catalogue_Polynomials_GF2_128;
@@ -79,6 +80,29 @@ package body Catalogue_Hash is
       function Wit return Boolean is (CE.Run_Ok (CE.Run, E, Cx, K))
       with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
 
+      --  A refusal is kept: a status other than Running stays.
+      function Kept (S0 : CE.Status) return Boolean is
+        (E.St = S0 or else E.St /= CE.Running)
+      with Ghost => Proof_Only;
+
+      --  The records of the last subtraction and of the last
+      --  assert_is_bit, which the run copies to their places.
+      Last_Ng  : Value := CV.Zero_Value with Ghost => Proof_Only;
+      Bit_Done : Is_Bit_Rec := No_Bit with Ghost => Proof_Only;
+
+      --  The bit inputs below N are recorded.
+      function Bits_Upto (N : Natural) return Boolean is
+        (for all J in Bit_Var =>
+           (if J < N and then Is_Bit_Input (J) then
+              CV.Same_Value (Shape.Bits (J).V, CV.Var (J))
+              and then Is_Bit_Ok (Shape.Bits (J), Cx)))
+      with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
+
+      --  Every bit input recorded, while the run is not refused.
+      function Bits_Kept return Boolean is
+        (if E.St = CE.Running then Bits_Upto (Last_Bit_Var + 1))
+      with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
+
       function Bit (B : Boolean) return Value is
         (CV.Const (if B then One else Zero))
       with Post => CV.Valid (Bit'Result);
@@ -94,7 +118,10 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X) and then CV.Valid (Y)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old) and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    CV.Model_Fits and then CV.Is_Sum (R, X, Y)))
       is
       begin
          CE.Add (E, X, Y, R);
@@ -106,7 +133,10 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old) and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    CV.Model_Fits and then CV.Is_Scaled (R, C, X)))
       is
       begin
          CE.Scale (E, C, X, R);
@@ -119,11 +149,17 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X) and then CV.Valid (Y)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old) and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    CV.Model_Fits
+                    and then CV.Is_Scaled (Last_Ng, SA.Neg (One), Y)
+                    and then CV.Is_Sum (R, X, Last_Ng)))
       is
          T : Value;
       begin
          Scale (SA.Neg (One), Y, T);
+         Last_Ng := T;
          Add (X, T, R);
       end Sub;
 
@@ -135,7 +171,13 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X) and then CV.Valid (Y)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old) and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    CE.Times_Ok (CE.Last_Times, Cx)
+                    and then CV.Same_Value (CE.Last_Times.X, X)
+                    and then CV.Same_Value (CE.Last_Times.Y, Y)
+                    and then CV.Same_Value (CE.Last_Times.R, R)))
       is
       begin
          CE.Times (E, Cx, K, X, Y, R, Pts);
@@ -147,7 +189,10 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit)
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    CE.Done_Ok (CE.Last_Assert, X, Cx)))
       is
       begin
          CE.Assert0 (E, Cx, K, X);
@@ -164,7 +209,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
       begin
          Sub (Bit (True), X, R);
@@ -177,7 +223,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
       begin
          Times (A, B, R);
@@ -190,7 +237,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
       begin
          Add (A, B, R);
@@ -203,7 +251,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
          NA, NB, T : Value;
       begin
@@ -220,7 +269,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
       begin
          Add (A, B, R);
@@ -234,7 +284,8 @@ package body Catalogue_Hash is
                  and then CV.Valid (Z)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
          XY, NX, T : Value;
       begin
@@ -252,7 +303,8 @@ package body Catalogue_Hash is
                  and then CV.Valid (Z)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
          P, G, T : Value;
       begin
@@ -290,7 +342,8 @@ package body Catalogue_Hash is
                  and then I1 <= A'Last + 1 and then I1 <= B'Last + 1),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R)),
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R)),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
          X, L, H : Value;
@@ -322,7 +375,7 @@ package body Catalogue_Hash is
                  and then I1 <= A'Last + 1 and then I1 <= B'Last + 1),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit
+                 Ok and then Wit and then Kept (E.St'Old)
                  and then CV.Valid (Eq) and then CV.Valid (Lt)),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
@@ -352,7 +405,8 @@ package body Catalogue_Hash is
                  and then A'Last in 0 .. 63),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
          B : Bit_Vector (0 .. A'Last);
       begin
@@ -369,7 +423,8 @@ package body Catalogue_Hash is
                  and then A'Last = B'Last and then A'Last < 64),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
          Eq : Value;
       begin
@@ -388,7 +443,8 @@ package body Catalogue_Hash is
                  and then A'Last < 64),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
          B : Bit_Vector (0 .. A'Last);
          T : Value;
@@ -401,7 +457,7 @@ package body Catalogue_Hash is
       --  assert1, 192 to 195.
       procedure Assert1 (X : Value)
       with Pre  => (Proof_Only => Ok and then Wit and then CV.Valid (X)),
-           Post => (Proof_Only => Ok and then Wit)
+           Post => (Proof_Only => Ok and then Wit and then Kept (E.St'Old))
       is
          T : Value;
       begin
@@ -416,7 +472,7 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit)
+                 Ok and then Wit and then Kept (E.St'Old))
       is
          T : Value;
       begin
@@ -431,7 +487,7 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit)
+                 Ok and then Wit and then Kept (E.St'Old))
       is
          NA, T : Value;
       begin
@@ -443,13 +499,25 @@ package body Catalogue_Hash is
       --  assert_is_bit, 218 to 221: v - v v = 0.
       procedure Assert_Is_Bit (V : Value)
       with Pre  => (Proof_Only => Ok and then Wit and then CV.Valid (V)),
-           Post => (Proof_Only => Ok and then Wit)
+           Post =>
+             (Proof_Only =>
+                Ok and then Wit and then Kept (E.St'Old)
+                and then
+                (if E.St = CE.Running then
+                   CV.Same_Value (Bit_Done.V, V)
+                   and then Is_Bit_Ok (Bit_Done, Cx)))
       is
          VV, T : Value;
       begin
          Times (V, V, VV);
+         Bit_Done.V := V;
+         Bit_Done.VV := CE.Last_Times;
+         Bit_Done.P := VV;
          Sub (V, VV, T);
+         Bit_Done.Ng := Last_Ng;
+         Bit_Done.T := T;
          Assert0 (T);
+         Bit_Done.A := CE.Last_Assert;
       end Assert_Is_Bit;
 
       ----------------------------------------------------------------
@@ -469,7 +537,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then All_Valid (V) and then I1 <= 32),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R)),
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R)),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
          Cif, Ciff, L, H : Value;
@@ -495,7 +564,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then All_Valid (V)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R))
       is
       begin
          As_Field_Element_Range (0, 32, V, R);
@@ -512,7 +582,8 @@ package body Catalogue_Hash is
                  and then I0 >= L'First and then I1 <= L'Last + 1),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R)),
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R)),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
          A, B : Value;
@@ -539,7 +610,8 @@ package body Catalogue_Hash is
                  and then I1 <= 7),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then CV.Valid (R)),
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R)),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
          T, L, H : Value;
@@ -572,7 +644,7 @@ package body Catalogue_Hash is
                  and then N <= 7),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit)
+                 Ok and then Wit and then Kept (E.St'Old))
       is
          AA, Prod : Value;
       begin
@@ -598,7 +670,7 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit
+                 Ok and then Wit and then Kept (E.St'Old)
                  and then (for all I in Xi'Range => CV.Valid (Xi (I))))
       is
          function Bound (P : Natural) return Boolean is
@@ -611,7 +683,8 @@ package body Catalogue_Hash is
          for J in 2 .. 15 loop
             pragma Loop_Invariant
               (Ok and then (for all I in Xi'Range => CV.Valid (Xi (I))));
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             Times (Xi (J - J / 2), Xi (J / 2), T,
                    [Bound (J - J / 2), Bound (J / 2), Bound (J)]);
             Xi (J) := T;
@@ -629,7 +702,7 @@ package body Catalogue_Hash is
                  and then (for all I in Xi'Range => CV.Valid (Xi (I)))),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then
+                 Ok and then Wit and then Kept (E.St'Old) and then
                  (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))))
       is
          R, T, S : Value;
@@ -639,11 +712,13 @@ package body Catalogue_Hash is
             pragma Loop_Invariant
               (Ok and then
                (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))));
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             R := Bit (False);
             for I in 0 .. 15 loop
                pragma Loop_Invariant (Ok and then CV.Valid (R));
-               pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant
+                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
                Scale (Coef (KB, I), Xi (I), T);
                Add (R, T, S);
                R := S;
@@ -659,7 +734,7 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (X)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then
+                 Ok and then Wit and then Kept (E.St'Old) and then
                  (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))))
       is
          Xi : Power_Values;
@@ -689,7 +764,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then El < Elements and then Pows /= null),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Pows /= null and then
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then Pows /= null and then
                  (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))))
       is
          Xi : Power_Values := [others => CV.Zero_Value];
@@ -703,7 +779,8 @@ package body Catalogue_Hash is
             pragma Loop_Invariant
               (Ok and then Pows /= null
                and then (for all I in Xi'Range => CV.Valid (Xi (I))));
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             if J /= 4 then
                Times (Xi (J - J / 2), Xi (J / 2), T, [False, False, False]);
                Xi (J) := T;
@@ -721,7 +798,8 @@ package body Catalogue_Hash is
                  and then Pows /= null),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Pows /= null and then All_Valid (W))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then Pows /= null and then All_Valid (W))
       is
          B : Four_Bits;
       begin
@@ -729,13 +807,15 @@ package body Catalogue_Hash is
          for I in 0 .. 7 loop
             pragma Loop_Invariant
               (Ok and then Pows /= null and then All_Valid (W));
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             Element_Bits (El + I, B);
             for J in 0 .. 3 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then All_Valid (W)
                   and then (for all I2 in B'Range => CV.Valid (B (I2))));
-               pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant
+                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
                W (4 * I + J) := B (J);
             end loop;
          end loop;
@@ -749,7 +829,8 @@ package body Catalogue_Hash is
                  Ok and then Wit and then P < 64 * Max_Blocks),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then All_Valid (B))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then All_Valid (B))
       is
          Prefix : constant array (0 .. Prefix_Length - 1) of Unsigned_64 :=
            [16#84#, 16#6A#, 16#53#, 16#69#, 16#67#, 16#6E#, 16#61#,
@@ -791,14 +872,16 @@ package body Catalogue_Hash is
                  and then R1 < 32 and then R2 < 32 and then R3 < 32),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then All_Valid (W))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then All_Valid (W))
       is
          A, B, C, T : Value;
       begin
          W := [others => CV.Zero_Value];
          for I in 0 .. 31 loop
             pragma Loop_Invariant (Ok and then All_Valid (W));
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             A := X ((I + R1) mod 32);
             B := X ((I + R2) mod 32);
             if Shr then
@@ -840,7 +923,8 @@ package body Catalogue_Hash is
                  and then Block_Ok (Bl) and then Pows /= null),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Block_Ok (Bl) and then Pows /= null)
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then Block_Ok (Bl) and then Pows /= null)
       is
          V1, V2, Ed, T1v, T2v, Sig0, Vmaj, Sum : Value;
          Kt : Unsigned_64;
@@ -849,7 +933,8 @@ package body Catalogue_Hash is
          for I in 16 .. 63 loop
             pragma Loop_Invariant
               (Ok and then Block_Ok (Bl) and then Pows /= null);
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             Xor3_Rot (Bl.W (I - 2), 17, 19, 10, True, Bl.Terms (0));
             Bl.Terms (1) := Bl.W (I - 7);
             Xor3_Rot (Bl.W (I - 15), 7, 18, 3, True, Bl.Terms (2));
@@ -863,14 +948,16 @@ package body Catalogue_Hash is
          for T in 0 .. 63 loop
             pragma Loop_Invariant
               (Ok and then Block_Ok (Bl) and then Pows /= null);
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             --  t1 = h + Sigma1 (e) + Ch (e, f, g) + K_t + w_t.
             Bl.Terms (0) := Bl.S (7);
             Xor3_Rot (Bl.S (4), 6, 11, 25, False, Bl.Terms (1));
             for I in 0 .. 31 loop
                pragma Loop_Invariant
                  (Ok and then Block_Ok (Bl) and then Pows /= null);
-               pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant
+                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
                LCh (Bl.S (4) (I), Bl.S (5) (I), Bl.S (6) (I),
                     Bl.Terms (2) (I));
             end loop;
@@ -885,7 +972,8 @@ package body Catalogue_Hash is
                pragma Loop_Invariant
                  (Ok and then Block_Ok (Bl) and then Pows /= null
                   and then CV.Valid (T1v) and then CV.Valid (Sig0));
-               pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant
+                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
                LMaj (Bl.S (0) (I), Bl.S (1) (I), Bl.S (2) (I), Bl.T1 (I));
             end loop;
             As_Field_Element (Bl.T1, Vmaj);
@@ -910,7 +998,8 @@ package body Catalogue_Hash is
          for I in 0 .. 7 loop
             pragma Loop_Invariant
               (Ok and then Block_Ok (Bl) and then Pows /= null);
-            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
             As_Field_Element (Bl.H0 (I), V1);
             As_Field_Element (Bl.S (I), V2);
             Times (V1, V2, Sum);
@@ -929,22 +1018,34 @@ package body Catalogue_Hash is
       for I in X_Id .. X_Tags - 1 loop
          pragma Loop_Invariant (Ok and then Pows /= null);
          pragma Loop_Invariant (Proof_Only => Wit);
+         pragma Loop_Invariant
+           (Proof_Only => (if E.St = CE.Running then Bits_Upto (I)));
          Assert_Is_Bit (Var (I));
+         Shape.Bits (I) := Bit_Done;
       end loop;
       for I in W_E .. W_Blocks - 1 loop
          pragma Loop_Invariant (Ok and then Pows /= null);
          pragma Loop_Invariant (Proof_Only => Wit);
+         pragma Loop_Invariant
+           (Proof_Only => (if E.St = CE.Running then Bits_Upto (NX + I)));
          Assert_Is_Bit (Var (NX + I));
+         Shape.Bits (NX + I) := Bit_Done;
       end loop;
       for I in W_Valid_From .. W_Item_Blocks - 1 loop
          pragma Loop_Invariant (Ok and then Pows /= null);
          pragma Loop_Invariant (Proof_Only => Wit);
+         pragma Loop_Invariant
+           (Proof_Only => (if E.St = CE.Running then Bits_Upto (NX + I)));
          Assert_Is_Bit (Var (NX + I));
+         Shape.Bits (NX + I) := Bit_Done;
       end loop;
       for I in W_Digest_Index .. W_Pads - 1 loop
          pragma Loop_Invariant (Ok and then Pows /= null);
          pragma Loop_Invariant (Proof_Only => Wit);
+         pragma Loop_Invariant
+           (Proof_Only => (if E.St = CE.Running then Bits_Upto (NX + I)));
          Assert_Is_Bit (Var (NX + I));
+         Shape.Bits (NX + I) := Bit_Done;
       end loop;
 
       --  G1: every element of the 40 traces plucked once, each bit
@@ -953,6 +1054,7 @@ package body Catalogue_Hash is
       for El in 0 .. Elements - 1 loop
          pragma Loop_Invariant (Ok and then Pows /= null);
          pragma Loop_Invariant (Proof_Only => Wit);
+         pragma Loop_Invariant (Proof_Only => Bits_Kept);
          declare
             Xi : Power_Values;
          begin
@@ -967,6 +1069,7 @@ package body Catalogue_Hash is
                  (Ok and then Pows /= null
                   and then (for all I in B4'Range => CV.Valid (B4 (I))));
                pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
                Assert_Is_Bit (B4 (J));
             end loop;
          end;
@@ -982,20 +1085,24 @@ package body Catalogue_Hash is
          pragma Loop_Invariant
            (Ok and then Pows /= null and then Block_Ok (Bl));
          pragma Loop_Invariant (Proof_Only => Wit);
+         pragma Loop_Invariant (Proof_Only => Bits_Kept);
          for I in 0 .. 15 loop
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             for Q in 0 .. 3 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then Block_Ok (Bl));
                pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
                Byte_At (64 * Bk + 4 * I + 3 - Q, BB);
                for T in 0 .. 7 loop
                   pragma Loop_Invariant
                     (Ok and then Pows /= null and then Block_Ok (Bl)
                      and then All_Valid (BB));
                   pragma Loop_Invariant (Proof_Only => Wit);
+                  pragma Loop_Invariant (Proof_Only => Bits_Kept);
                   Bl.W (I) (8 * Q + T) := BB (T);
                end loop;
             end loop;
@@ -1004,6 +1111,7 @@ package body Catalogue_Hash is
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             if Bk = 0 then
                Vbit (Unsigned_64
                        (Sha256.Initial_State (Sha256.Word_Index (I))),
@@ -1032,6 +1140,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Sel) and then All_Valid (Nb));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             Veq (Nb, Unsigned_64 (Bk + 1), Bt);
             for I in 0 .. 7 loop
                for Q in 0 .. 7 loop
@@ -1040,6 +1149,7 @@ package body Catalogue_Hash is
                      and then All_Valid (Sel) and then All_Valid (Nb)
                      and then CV.Valid (Bt));
                   pragma Loop_Invariant (Proof_Only => Wit);
+                  pragma Loop_Invariant (Proof_Only => Bits_Kept);
                   Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * I)
                                   + Q),
                          M);
@@ -1057,6 +1167,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Sel) and then All_Valid (Nb));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             Hj := [others => CV.Zero_Value];
             for Q in 0 .. 7 loop
                pragma Loop_Invariant
@@ -1064,6 +1175,7 @@ package body Catalogue_Hash is
                   and then All_Valid (Sel) and then All_Valid (Nb)
                   and then All_Valid (Hj));
                pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
                Plucker_Bits (Sel (8 * J + Q), B4);
                for R in 0 .. 3 loop
                   pragma Loop_Invariant
@@ -1072,6 +1184,7 @@ package body Catalogue_Hash is
                      and then All_Valid (Hj)
                      and then (for all I in B4'Range => CV.Valid (B4 (I))));
                   pragma Loop_Invariant (Proof_Only => Wit);
+                  pragma Loop_Invariant (Proof_Only => Bits_Kept);
                   Hj (4 * Q + R) := B4 (R);
                end loop;
             end loop;
@@ -1081,6 +1194,7 @@ package body Catalogue_Hash is
                   and then All_Valid (Sel) and then All_Valid (Nb)
                   and then All_Valid (Hj));
                pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
                Assert_Eq (Hj (Q), Var (NX + W_E + (7 - J) * 32 + Q));
             end loop;
          end loop;
@@ -1095,12 +1209,14 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Nb));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             Vleq (Nb, Unsigned_64 (I), Want);
             for J in 0 .. 63 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then Block_Ok (Bl)
                   and then All_Valid (Nb) and then CV.Valid (Want));
                pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
                Byte_At (64 * I + J, BB);
                Veq (BB, 0, Zr);
                Assert_Implies (Want, Zr);
@@ -1119,6 +1235,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Nb) and then All_Valid (Ln));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             Veq (Nb, Unsigned_64 (I + 1), Isblk);
             for J in 0 .. 63 loop
                pragma Loop_Invariant
@@ -1126,6 +1243,7 @@ package body Catalogue_Hash is
                   and then All_Valid (Nb) and then All_Valid (Ln)
                   and then CV.Valid (Isblk));
                pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
                Byte_At (64 * I + 63 - J / 8, BB);
                Land (Isblk, BB (J mod 8), T);
                Lor_Exclusive (Ln (J), T, S);
@@ -1137,6 +1255,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Ln));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             Assert_Is_Bit (Ln (J));
          end loop;
          for J in 0 .. 63 loop
@@ -1144,6 +1263,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Ln));
             pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant (Proof_Only => Bits_Kept);
             if J < 3 or else J >= 15 then
                Assert0 (Ln (J));
             end if;
@@ -1160,7 +1280,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Witness_At
      (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
-      Wt : CE.Witness; V : SA.Element_Array)
+      Wt : CE.Witness; Sh : Shape_State; V : SA.Element_Array)
    is
    begin
       CF.Lemma_Forms_Hold (P, K, Cx.Pool.all, Cx.Start.all, V);
@@ -1176,6 +1296,156 @@ package body Catalogue_Hash is
       end loop;
       CE.Lemma_Asserts_At (Wt, Cx, K, V);
    end Lemma_Witness_At;
+
+   ---------------------
+   -- Lemma_Is_Bit_At --
+   ---------------------
+
+   procedure Lemma_Is_Bit_At
+     (B : Is_Bit_Rec; Cx : CE.Context; V : SA.Element_Array)
+   is
+      Vv : constant Element := CV.EvalV (B.V, V);
+      Sq : constant Element := CV.EvalV (B.P, V);
+      Ng : constant Element := CV.EvalV (B.Ng, V);
+      M1 : constant Element := SA.Neg (SA.One);
+   begin
+      --  The product: Sq = Vv Vv.
+      CE.Lemma_Times_At (B.VV, Cx, V);
+      CV.Lemma_EvalV_Cong (B.VV.X, B.V, V);
+      CV.Lemma_EvalV_Cong (B.VV.Y, B.V, V);
+      CV.Lemma_EvalV_Cong (B.VV.R, B.P, V);
+      pragma Assert (SA.Same (Sq, SA."*" (Vv, Vv)));
+      --  The assertion: Vv + Ng = 0, Ng = -1 Sq.
+      CV.Lemma_Scaled (B.Ng, M1, B.P, V);
+      CV.Lemma_Sum (B.T, B.V, B.Ng, V);
+      CE.Lemma_Done_At (B.A, B.T, Cx, V);
+      pragma Assert (SA.Same (Ng, SA."*" (M1, Sq)));
+      pragma Assert (SA.Same (SA."+" (Vv, Ng), SA.Zero));
+      --  Ng = -Sq and Ng = -Vv, so Sq = Vv.
+      SA.Lemma_Mul_Comm (M1, Sq);
+      SA.RL.Lemma_Mul_Neg (Sq, SA.One);
+      SA.Lemma_Mul_One (Sq);
+      pragma Assert (SA.Same (Ng, SA.Neg (Sq)));
+      SA.RL.Lemma_Neg_Unique (Vv, Ng);
+      pragma Assert (SA.Same (SA.Neg (Sq), SA.Neg (Vv)));
+      SA.Lemma_Add_Neg (Vv);
+      SA.Lemma_Add_Comm (Vv, SA.Neg (Vv));
+      SA.RL.Lemma_Neg_Unique (SA.Neg (Vv), Vv);
+      SA.Lemma_Add_Neg (Sq);
+      SA.Lemma_Add_Comm (Sq, SA.Neg (Sq));
+      SA.RL.Lemma_Neg_Unique (SA.Neg (Sq), Sq);
+      pragma Assert (SA.Same (Sq, Vv));
+      pragma Assert (SA.Same (SA."*" (Vv, Vv), Vv));
+      --  The same in the field's own operations: Mul (Vv, Vv) = Vv, so
+      --  the assertion of G1 is Vv + Vv, zero limb by limb.
+      SA.Lemma_Ops_Def (Vv, Vv);
+      pragma Assert (SA.Same (GF2_128.Mul (Vv, Vv), Vv));
+      pragma Assert
+        (SA.Same (Gadgets.Bits.Bit_Assertion (Vv), GF2_128.Add (Vv, Vv)));
+      pragma Assert (GF2_128.Add (Vv, Vv) = GF2_128.Zero);
+      pragma Assert (Gadgets.Bits.Bit_Assertion (Vv) = GF2_128.Zero);
+      Gadgets.Bits.Lemma_Output_Is_Bit (Vv);
+   end Lemma_Is_Bit_At;
+
+   ---------------------
+   -- Lemma_Hash_Bits --
+   ---------------------
+
+   procedure Lemma_Hash_Bits
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; Sh : Shape_State;
+      X, W : SA.Element_Array; Wr : SA.Seg_Array;
+      V  : out SA.Element_Array)
+   is
+      Inp : constant SA.Element_Array (0 .. Input_Count - 1) :=
+        [for I in 0 .. Input_Count - 1 =>
+           (if I < Public_Count then X (I) else W (I - Public_Count))];
+   begin
+      V := [others => SA.Zero];
+      CK.Lemma_Accepts (P, K, Inp, Wr, V);
+      --  The variable of input I holds input I.
+      pragma Assert
+        (for all I in 0 .. Input_Count - 1 =>
+           SA.Same (CK.V_At (V, I),
+                    SA.W_At (Wr (P.Last_Layer + 1).all, I)));
+      pragma Assert
+        (for all I in 0 .. Input_Count - 1 =>
+           SA.Same (SA.W_At (Wr (P.Last_Layer + 1).all, I),
+                    Wr (P.Last_Layer + 1) (I)));
+      pragma Assert
+        (for all I in 0 .. Input_Count - 1 =>
+           SA.Same (CPG.V_At (V, I), CK.V_At (V, I)));
+      pragma Assert
+        (for all I in 0 .. Input_Count - 1 =>
+           SA.Same (CPG.V_At (V, I), Wr (P.Last_Layer + 1) (I)));
+      pragma Assert
+        (for all I in 0 .. Public_Count - 1 =>
+           SA.Same (Wr (P.Last_Layer + 1) (I), X (I)));
+      pragma Assert
+        (for all I in 0 .. Public_Count - 1 =>
+           SA.Same (CPG.V_At (V, I), X (I)));
+      pragma Assert
+        (for all I in Public_Count .. Input_Count - 1 =>
+           SA.Same (Wr (P.Last_Layer + 1) (I), W (I - Public_Count)));
+      pragma Assert
+        (for all I in Public_Count .. Input_Count - 1 =>
+           SA.Same (CPG.V_At (V, I), W (I - Public_Count)));
+      pragma Assert (SA.Same (CPG.V_At (V, 0), SA.One));
+      CF.Lemma_Forms_Hold (P, K, Cx.Pool.all, Cx.Start.all, V);
+      for I in Cx.Asserts'Range loop
+         CF.Lemma_Entry_Zero (P, K, Cx.Asserts (I), V);
+         pragma Loop_Invariant
+           (for all J in Cx.Asserts'First .. I =>
+              SA.Same
+                (SA."*" (CF.Meaning_At (Cx.Asserts (J).A, V),
+                         CF.Meaning_At (Cx.Asserts (J).B, V)),
+                 SA.Zero));
+      end loop;
+      for I in Bit_Var loop
+         if Is_Bit_Input (I) then
+            pragma Assert (Is_Bit_Ok (Sh.Bits (I), Cx));
+            Lemma_Is_Bit_At (Sh.Bits (I), Cx, V);
+            CV.Lemma_EvalV_Cong (Sh.Bits (I).V, CV.Var (I), V);
+            CV.Lemma_Var (I, V);
+            pragma Assert
+              (SA.Same (CV.EvalV (Sh.Bits (I).V, V), CPG.V_At (V, I)));
+            pragma Assert (Gadgets.Is_Bit (CPG.V_At (V, I)));
+         end if;
+         pragma Loop_Invariant
+           (for all J in 1 .. I =>
+              (if Is_Bit_Input (J) then Gadgets.Is_Bit (CPG.V_At (V, J))));
+      end loop;
+      pragma Assert
+        (for all I in X_Id .. X_Tags - 1 =>
+           Is_Bit_Input (I) and then Gadgets.Is_Bit (CPG.V_At (V, I))
+           and then SA.Same (CPG.V_At (V, I), X (I)));
+      pragma Assert
+        (for all I in X_Id .. X_Tags - 1 => Gadgets.Is_Bit (X (I)));
+      pragma Assert
+        (for all I in W_E .. W_Blocks - 1 =>
+           Is_Bit_Input (Public_Count + I)
+           and then Gadgets.Is_Bit (CPG.V_At (V, Public_Count + I))
+           and then SA.Same (CPG.V_At (V, Public_Count + I), W (I)));
+      pragma Assert
+        (for all I in W_E .. W_Blocks - 1 =>
+           Gadgets.Is_Bit (W (I)));
+      pragma Assert
+        (for all I in W_Valid_From .. W_Item_Blocks - 1 =>
+           Is_Bit_Input (Public_Count + I)
+           and then Gadgets.Is_Bit (CPG.V_At (V, Public_Count + I))
+           and then SA.Same (CPG.V_At (V, Public_Count + I), W (I)));
+      pragma Assert
+        (for all I in W_Valid_From .. W_Item_Blocks - 1 =>
+           Gadgets.Is_Bit (W (I)));
+      pragma Assert
+        (for all I in W_Digest_Index .. W_Pads - 1 =>
+           Is_Bit_Input (Public_Count + I)
+           and then Gadgets.Is_Bit (CPG.V_At (V, Public_Count + I))
+           and then SA.Same (CPG.V_At (V, Public_Count + I), W (I)));
+      pragma Assert
+        (for all I in W_Digest_Index .. W_Pads - 1 =>
+           Gadgets.Is_Bit (W (I)));
+   end Lemma_Hash_Bits;
 
    -----------
    -- Check --
@@ -1232,7 +1502,7 @@ package body Catalogue_Hash is
       K  : CC.Certificate;
       St : out Status)
    with
-     Global => (In_Out => CE.Run),
+     Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
      Pre    =>
        (Runtime    =>
           PC.Indices_Ok (P) and then PC.Layers_Ok (P)

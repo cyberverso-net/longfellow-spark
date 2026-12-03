@@ -362,6 +362,14 @@ package Catalogue_Values is
         Pre  => Max_Value_Terms <= Max_Terms,
         Post => SA.Same (EvalV (Var (X), V), V_At (V, X));
 
+   --  A valid constant has at most one term, the unit's: its value is
+   --  Const_Of.
+   procedure Lemma_Const_Value (A : Value; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Max_Value_Terms <= Max_Terms
+                and then Valid (A) and then Is_Const (A),
+        Post => SA.Same (EvalV (A, V), Const_Of (A));
+
    --  The claim of a binding point, X's variable minus the value, is
    --  zero at V: the variable's value is the value's.
    procedure Lemma_Point_Claim

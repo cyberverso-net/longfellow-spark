@@ -123,6 +123,88 @@ package body Catalogue_Engine is
       CK.SA.Lemma_Add_Zero (CV.EvalV (Ar.X, V));
    end Lemma_Assert_At;
 
+   procedure Lemma_Done_At
+     (Ad : Assert_Done; X : Value; Cx : Context; V : CK.SA.Element_Array)
+   is
+   begin
+      if Ad.Zero then
+         pragma Assert (CV.To_P (X).N = 0);
+         pragma Assert
+           (CK.SA.Same (CV.EvalV (X, V),
+                        CP.Eval_Poly (CV.To_P (X), V, 0)));
+         pragma Assert
+           (CK.SA.Same (CP.Eval_Poly (CV.To_P (X), V, 0), CP.Zero));
+      else
+         Lemma_Assert_At (Ad.Ar, Cx, V);
+         CV.Lemma_EvalV_Cong (Ad.Ar.X, X, V);
+      end if;
+   end Lemma_Done_At;
+
+   --------------------
+   -- Lemma_Times_At --
+   --------------------
+
+   --  The value after a place is the value before it.
+   procedure Lemma_Place_At
+     (Pl : Place_Rec; Cx : Context; V : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Context_Ok (Cx) and then CV.Model_Fits
+                and then Place_Ok (Pl, Cx)
+                and then CU.Forms_Hold (Cx.Pool.all, Cx.Start.all,
+                                        Cx.First, V)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One),
+        Post => CK.SA.Same (CV.EvalV (Pl.After, V), CV.EvalV (Pl.Before, V));
+
+   procedure Lemma_Place_At
+     (Pl : Place_Rec; Cx : Context; V : CK.SA.Element_Array)
+   is
+   begin
+      if Pl.Made and then Pl.Pt.Var /= 0 then
+         CU.Lemma_Closed
+           (CV.To_P (Pl.Pt.D), Cx.Pool.all, Cx.Start.all, Cx.First, V);
+         CV.Lemma_Point_Claim
+           (Pl.Pt.Expr, Pl.Pt.Var, Pl.Pt.Ng, Pl.Pt.D, V);
+         CV.Lemma_Var (Pl.Pt.Var, V);
+         pragma Assert (CV.Same_Value (Pl.After, CV.Var (Pl.Pt.Var)));
+         CV.Lemma_EvalV_Cong (Pl.After, CV.Var (Pl.Pt.Var), V);
+         CV.Lemma_EvalV_Cong (Pl.Pt.Expr, Pl.Before, V);
+         pragma Assert
+           (CK.SA.Same (CV.EvalV (Pl.After, V), CP.V_At (V, Pl.Pt.Var)));
+      else
+         pragma Assert (CV.Same_Value (Pl.After, Pl.Before));
+         CV.Lemma_EvalV_Cong (Pl.After, Pl.Before, V);
+      end if;
+   end Lemma_Place_At;
+
+   procedure Lemma_Times_At
+     (Tr : Times_Rec; Cx : Context; V : CK.SA.Element_Array)
+   is
+   begin
+      case Tr.Kind is
+         when By_X =>
+            CV.Lemma_Const_Value (Tr.X, V);
+            CV.Lemma_Scaled (Tr.R, CV.Const_Of (Tr.X), Tr.Y, V);
+         when By_Y =>
+            CV.Lemma_Const_Value (Tr.Y, V);
+            CV.Lemma_Scaled (Tr.R, CV.Const_Of (Tr.Y), Tr.X, V);
+            CK.SA.Lemma_Mul_Comm (CV.EvalV (Tr.X, V), CV.EvalV (Tr.Y, V));
+         when Product =>
+            Lemma_Place_At (Tr.PX, Cx, V);
+            Lemma_Place_At (Tr.PY, Cx, V);
+            Lemma_Place_At (Tr.PR, Cx, V);
+            CV.Lemma_EvalV_Cong (Tr.PX.Before, Tr.X, V);
+            CV.Lemma_EvalV_Cong (Tr.PY.Before, Tr.Y, V);
+            CV.Lemma_EvalV_Cong (Tr.R, Tr.PR.After, V);
+            CV.Lemma_Product (Tr.PR.Before, Tr.PX.After, Tr.PY.After, V);
+            pragma Assert
+              (CK.SA.Same (CV.EvalV (Tr.R, V), CV.EvalV (Tr.PR.Before, V)));
+            pragma Assert
+              (CK.SA.Same (CV.EvalV (Tr.PR.Before, V),
+                           CP."*" (CV.EvalV (Tr.X, V),
+                                   CV.EvalV (Tr.Y, V))));
+      end case;
+   end Lemma_Times_At;
+
    procedure Lemma_Asserts_At
      (Wt : Witness; Cx : Context; K : CC.Certificate;
       V  : CK.SA.Element_Array)
@@ -347,18 +429,49 @@ package body Catalogue_Engine is
       end if;
       if CV.Is_Const (X) then
          Scale (E, CV.Const_Of (X), Y, R);
+         Last_Times := (Last_Times with delta Kind => By_X, X => X, Y => Y,
+                                              R => R);
          return;
       end if;
       if CV.Is_Const (Y) then
          Scale (E, CV.Const_Of (Y), X, R);
+         Last_Times := (Last_Times with delta Kind => By_Y, X => X, Y => Y,
+                                              R => R);
          return;
       end if;
+      Last_Times :=
+        (Kind => Product, X => X, Y => Y, R => CV.Zero_Value,
+         PX   => (Made => False, Pt => No_Point, Before | After => X),
+         PY   => (Made => False, Pt => No_Point, Before | After => Y),
+         PR   => (Made => False, Pt => No_Point,
+                  Before | After => CV.Zero_Value));
       if Points (1) and then not CV.Is_Short (Xo) then
          Point (E, Cx, K, Xo);
+         if E.St = Running then
+            Last_Times.PX := (Made => True, Pt => Run.Points (Run.NB),
+                              Before => X, After => Xo);
+         end if;
       end if;
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = Running then
+              Place_Ok (Last_Times.PX, Cx) and then Last_Times.PX.After = Xo
+              and then Last_Times.PX.Before = X));
       if Points (2) and then not CV.Is_Short (Yo) then
          Point (E, Cx, K, Yo);
+         if E.St = Running then
+            Last_Times.PY := (Made => True, Pt => Run.Points (Run.NB),
+                              Before => Y, After => Yo);
+         end if;
       end if;
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = Running then
+              Place_Ok (Last_Times.PX, Cx) and then Last_Times.PX.After = Xo
+              and then Last_Times.PX.Before = X
+              and then Place_Ok (Last_Times.PY, Cx)
+              and then Last_Times.PY.After = Yo
+              and then Last_Times.PY.Before = Y));
       if E.St /= Running then
          return;
       end if;
@@ -368,9 +481,16 @@ package body Catalogue_Engine is
          R := CV.Zero_Value;
          return;
       end if;
+      Last_Times.PR := (Made => False, Pt => No_Point, Before | After => R);
       if Points (3) then
          Point (E, Cx, K, R);
+         if E.St = Running then
+            Last_Times.PR.Made := True;
+            Last_Times.PR.Pt := Run.Points (Run.NB);
+            Last_Times.PR.After := R;
+         end if;
       end if;
+      Last_Times.R := R;
    end Times;
 
    -------------------------------------------------------------------
@@ -594,7 +714,11 @@ package body Catalogue_Engine is
       C        : CP.Element;
       Ok, Deep : Boolean;
    begin
-      if E.St /= Running or else X.N = 0 then
+      if E.St /= Running then
+         return;
+      end if;
+      if X.N = 0 then
+         Last_Assert.Zero := True;
          return;
       end if;
       if CV.Is_Const (X) then
@@ -648,6 +772,7 @@ package body Catalogue_Engine is
       Run.Asserts (E.NA) :=
         (X => X, I => I, C => C, MA => MA, MB => MB, A => A, CA => CA,
          D => D);
+      Last_Assert := (Zero => False, Ar => Run.Asserts (E.NA));
    end Assert0;
 
 end Catalogue_Engine;

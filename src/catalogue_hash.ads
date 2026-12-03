@@ -28,10 +28,13 @@ with Bytes;
 with Circuit_Certificates;
 with Circuit_Check_GF2_128;
 with Circuit_Checker_GF2_128;
+with Gadgets;
 with Gadgets.Bits;
+with Mdoc_Relation.Hash;
 with GF2_128;
 with Catalogue_Engine_GF2_128;
 with Catalogue_Forms_GF2_128;
+with Catalogue_Unfolding_GF2_128;
 with Catalogue_Polynomials_GF2_128;
 with Catalogue_Values_GF2_128;
 with Packed_Circuits_GF2_128;
@@ -48,6 +51,9 @@ package Catalogue_Hash is
    package CF renames Catalogue_Forms_GF2_128;
    package CPG renames Catalogue_Polynomials_GF2_128;
    package CVG renames Catalogue_Values_GF2_128;
+   use type CVG.Value;
+   use type CE.Status;
+   use type SA.Seg_Access;
 
    type Status is
      (Accepted,
@@ -89,20 +95,6 @@ package Catalogue_Hash is
         and then not GF2_128."=" (C (KB, 0), GF2_128.One))
    with Global => null;
 
-   --  The required set, run on the engine.
-   procedure Run
-     (Cx : CE.Context;
-      K  : CC.Certificate;
-      E  : in out CE.Engine)
-   with
-     Global => (In_Out => CE.Run),
-     Pre    =>
-       (Proof_Only =>
-          CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx)
-          and then CE.Run_Ok (CE.Run, E, Cx, K)),
-     Post   =>
-       (Proof_Only =>
-          CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K));
 
    --  The forms of the run are those Catalogue_Forms.Build lays out
    --  for the circuit and its certificate.
@@ -118,6 +110,96 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
+   -------------------------------------------------------------------
+   --  Run_Shape (ADR 0095): each required instance at its place in the
+   --  layout, its ports fixed by the layout, the record of what the
+   --  engine did there. Only whether a point was made, and the point,
+   --  is data of the run: the engine decides it at run time from the
+   --  bindings before it. Organised as the templates.
+   -------------------------------------------------------------------
+
+   --  assert_is_bit, logic.h 218 to 221: V V as the engine ran it (P,
+   --  the product), then V - V V, as Sub writes it (Ng = -1 times P,
+   --  T = V + Ng), required zero.
+   type Is_Bit_Rec is record
+      V        : CVG.Value;
+      VV       : CE.Times_Rec;
+      P, Ng, T : CVG.Value;
+      A        : CE.Assert_Done;
+   end record;
+
+   function Is_Bit_Ok (B : Is_Bit_Rec; Cx : CE.Context) return Boolean is
+     (CVG.Model_Fits
+      and then CE.Times_Ok (B.VV, Cx)
+      and then CVG.Same_Value (B.VV.X, B.V)
+      and then CVG.Same_Value (B.VV.Y, B.V)
+      and then CVG.Same_Value (B.VV.R, B.P)
+      and then CVG.Is_Scaled (B.Ng, SA.Neg (SA.One), B.P)
+      and then CVG.Is_Sum (B.T, B.V, B.Ng)
+      and then CE.Done_Ok (B.A, B.T, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The variables of the bit inputs: Bits (X, W) of
+   --  Mdoc_Relation.Hash, the variable of an input its position.
+   Last_Bit_Var : constant := Public_Count + W_Pads - 1;
+   subtype Bit_Var is Positive range 1 .. Last_Bit_Var;
+
+   function Is_Bit_Input (I : Bit_Var) return Boolean is
+     (I in X_Id .. X_Tags - 1
+      or else I in Public_Count + W_E .. Public_Count + W_Blocks - 1
+      or else I in Public_Count + W_Valid_From
+                   .. Public_Count + W_Item_Blocks - 1
+      or else I in Public_Count + W_Digest_Index .. Public_Count + W_Pads - 1)
+   with Global => null;
+
+   type Bit_Recs is array (Bit_Var) of Is_Bit_Rec;
+
+   type Shape_State is record
+      Bits : Bit_Recs;
+   end record;
+
+   No_Bit : constant Is_Bit_Rec :=
+     (V | P | Ng | T => CVG.Zero_Value, VV => CE.No_Times,
+      A => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   --  The records the run keeps (ghost state at the level Proof_Only).
+   Shape : Shape_State := (Bits => [others => No_Bit])
+   with Ghost => Proof_Only;
+
+   --  Bits: each bit input asserted a bit (Logic::input, logic.h 976
+   --  to 980), the port V the input's variable.
+   function Shape_Bits (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (for all I in Bit_Var =>
+         (if Is_Bit_Input (I) then
+            CVG.Same_Value (Sh.Bits (I).V, CVG.Var (I))
+            and then Is_Bit_Ok (Sh.Bits (I), Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Shape_Bits (Sh, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The required set, run on the engine. When the run is not refused,
+   --  the records of its instances are those of Run_Shape.
+   procedure Run
+     (Cx : CE.Context;
+      K  : CC.Certificate;
+      E  : in out CE.Engine)
+   with
+     Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
+     Pre    =>
+       (Proof_Only =>
+          CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx)
+          and then CE.Run_Ok (CE.Run, E, Cx, K)),
+     Post   =>
+       (Proof_Only =>
+          CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K)
+          and then (if E.St = CE.Running then Run_Shape (Shape, Cx)));
+
    --  What an acceptance gives (ADR 0095, the theorem): the forms and
    --  the assertion table are Build's; every binding and every term of
    --  the section was read, each bound point and each required
@@ -125,10 +207,11 @@ package Catalogue_Hash is
    --  terms are not 0 or 1. No quantifier over the values V.
    function Witness_Valid
      (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
-      Wt : CE.Witness) return Boolean
+      Wt : CE.Witness; Sh : Shape_State) return Boolean
    is (Forms_Of (P, K, Cx)
        and then CE.Points_Valid (Wt, Cx, K)
        and then CE.Asserts_Valid (Wt, Cx, K)
+       and then Run_Shape (Sh, Cx)
        and then Plucker_Ok (Gadgets.Bits.Interpolate))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
@@ -139,7 +222,7 @@ package Catalogue_Hash is
    --  and each required assertion's zero.
    procedure Lemma_Witness_At
      (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
-      Wt : CE.Witness; V : SA.Element_Array)
+      Wt : CE.Witness; Sh : Shape_State; V : SA.Element_Array)
    with
      Ghost  => Proof_Only,
      Global => null,
@@ -147,7 +230,7 @@ package Catalogue_Hash is
        PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
        and then CK.Accepts (P, K)
        and then CE.Context_Ok (Cx)
-       and then Witness_Valid (P, K, Cx, Wt)
+       and then Witness_Valid (P, K, Cx, Wt, Sh)
        and then CK.Facts_Hold (P, K, V)
        and then SA.Same (CPG.V_At (V, 0), SA.One),
      Post   =>
@@ -162,6 +245,92 @@ package Catalogue_Hash is
           CVG.Model_Fits
           and then SA.Same (CVG.EvalV (Wt.Asserts (I).X, V), SA.Zero));
 
+   --  At values V where the forms hold, the constant is one and each
+   --  entry of the assertion table has the product zero, an instance of
+   --  assert_is_bit makes its port a bit (G1, Lemma_Output_Is_Bit).
+   procedure Lemma_Is_Bit_At
+     (B : Is_Bit_Rec; Cx : CE.Context; V : SA.Element_Array)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    =>
+       CE.Context_Ok (Cx) and then Is_Bit_Ok (B, Cx)
+       and then Catalogue_Unfolding_GF2_128.Forms_Hold
+                  (Cx.Pool.all, Cx.Start.all, Cx.First, V)
+       and then SA.Same (CPG.V_At (V, 0), SA.One)
+       and then
+       (for all I in Cx.Asserts'Range =>
+          SA.Same (SA."*" (CF.Meaning_At (Cx.Asserts (I).A, V),
+                           CF.Meaning_At (Cx.Asserts (I).B, V)),
+                   SA.Zero)),
+     Post   => CVG.Model_Fits and then Gadgets.Is_Bit (CVG.EvalV (B.V, V));
+
+   --  An evaluation of the circuit that is OK, with its inputs laid out
+   --  as X followed by W: the premise of Circuit_Checker.Lemma_Accepts
+   --  (ADR 0095, Evaluated_Ok), the constant one first.
+   Private_Count : constant := Input_Count - Public_Count;
+
+   --  The variables of the walk's instance (Circuit_Checker_GF2_128).
+   Max_Vars : constant := 2 ** 22;
+
+   --  Each layer of Wr holds over the one below it, as the evaluation
+   --  computes it.
+   function Layers_Ok (P : PC.Packed_Circuit; Wr : SA.Seg_Array)
+     return Boolean
+   is (for all J in 0 .. P.Last_Layer =>
+         Wr (J)'Length = CK.Out_Count (P, J)
+         and then SA.Layer_Holds_Seg (PC.Expand (P), Wr (J).all,
+                                      Wr (J + 1).all, J)
+         and then SA.Layer_Z_Seg (PC.Expand (P), Wr (J + 1).all, J))
+   with Ghost => Proof_Only, Global => null,
+        Pre => PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+               and then Wr'First = 0 and then Wr'Last = P.Last_Layer + 1
+               and then (for all L in Wr'Range =>
+                           Wr (L) /= null and then Wr (L)'First = 0);
+
+   function Evaluated_Ok
+     (P : PC.Packed_Circuit; X, W : SA.Element_Array; Wr : SA.Seg_Array)
+      return Boolean
+   is (X'First = 0 and then X'Length = Public_Count
+       and then W'First = 0 and then W'Length = Private_Count
+       and then P.Ninput = Input_Count
+       and then SA.Same (X (0), SA.One)
+       and then Wr'First = 0 and then Wr'Last = P.Last_Layer + 1
+       and then (for all L in Wr'Range =>
+                   Wr (L) /= null and then Wr (L)'First = 0)
+       and then Wr (P.Last_Layer + 1)'Length = P.Ninput
+       and then (for all I in 0 .. Public_Count - 1 =>
+                   SA.Same (Wr (P.Last_Layer + 1) (I), X (I)))
+       and then (for all I in Public_Count .. Input_Count - 1 =>
+                   SA.Same (Wr (P.Last_Layer + 1) (I),
+                            W (I - Public_Count)))
+       and then Layers_Ok (P, Wr)
+       and then (for all G in 0 .. P.Noutput - 1 =>
+                   GF2_128."=" (Wr (0) (G), GF2_128.Zero)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => PC.Valid (P) and then SA.Well_Formed (PC.Expand (P));
+
+   --  The clause Bits of the theorem (ADR 0095): with a valid witness,
+   --  every bit input of an evaluation that is OK is 0 or 1.
+   procedure Lemma_Hash_Bits
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; Sh : Shape_State;
+      X, W : SA.Element_Array; Wr : SA.Seg_Array;
+      V  : out SA.Element_Array)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    =>
+       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+       and then CK.Accepts (P, K)
+       and then CE.Context_Ok (Cx)
+       and then Witness_Valid (P, K, Cx, Wt, Sh)
+       and then Evaluated_Ok (P, X, W, Wr)
+       and then V'First = 0 and then V'Length = Max_Vars,
+     Post   =>
+       Mdoc_Relation.Hash.Shape_Ok (X, W)
+       and then Mdoc_Relation.Hash.Bits (X, W);
+
    --  The check of a circuit the walk accepts, with the forms and the
    --  assertion table that Catalogue_Forms.Build gives for it.
    procedure Check
@@ -170,7 +339,7 @@ package Catalogue_Hash is
       Cx : CE.Context;
       St : out Status)
    with
-     Global => (In_Out => CE.Run),
+     Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
      Pre    =>
        (Runtime    =>
           PC.Indices_Ok (P) and then PC.Layers_Ok (P)
@@ -183,7 +352,7 @@ package Catalogue_Hash is
           and then CE.Context_Ok (Cx) and then Forms_Of (P, K, Cx)),
      Post   =>
        (Proof_Only =>
-          (if St = Accepted then Witness_Valid (P, K, Cx, CE.Run)));
+          (if St = Accepted then Witness_Valid (P, K, Cx, CE.Run, Shape)));
 
    --  The two checks on two files, as longfellow_check_circuit runs
    --  them: the walk (Circuit_Check), then, when it accepts, the
@@ -199,7 +368,7 @@ package Catalogue_Hash is
       Certificate_File : Bytes.Byte_Array;
       R                : out File_Result)
    with
-     Global => (In_Out => CE.Run),
+     Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
      Pre    => Circuit_File'First = 0 and then Certificate_File'First = 0;
 
 end Catalogue_Hash;
