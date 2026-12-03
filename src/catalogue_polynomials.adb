@@ -116,14 +116,6 @@ package body Catalogue_Polynomials is
    --  Two polynomials with the same first K terms have the same sum of
    --  them.
    procedure Lemma_Prefix (A, B : Poly; K : Natural; V : SA.Element_Array)
-   with Ghost => Proof_Only, Global => null,
-        Pre  => K <= Max_Terms
-                and then (for all J in 1 .. K =>
-                            A.T (J).M = B.T (J).M
-                            and then SA.Same (A.T (J).C, B.T (J).C)),
-        Post => SA.Same (Eval_Poly (A, V, K), Eval_Poly (B, V, K));
-
-   procedure Lemma_Prefix (A, B : Poly; K : Natural; V : SA.Element_Array)
    is
    begin
       for J in 1 .. K loop
@@ -132,6 +124,11 @@ package body Catalogue_Polynomials is
            (SA.Same (Eval_Poly (A, V, J), Eval_Poly (B, V, J)));
       end loop;
    end Lemma_Prefix;
+
+   procedure Lemma_Eq_Same (X, Y : Element) is
+   begin
+      Lemma_Same (X, Y);
+   end Lemma_Eq_Same;
 
    procedure Lemma_Eval_Cong (A, B : Poly; V : SA.Element_Array) is
    begin
@@ -486,11 +483,6 @@ package body Catalogue_Polynomials is
    begin
       Lemma_Find_V_Cong (M1, M2, X, M1.D);
    end Lemma_Find_V_Eq;
-
-   procedure Lemma_Ins_Cong (M1, M2 : Monomial; X : Natural)
-   with Ghost => Proof_Only, Global => null,
-        Pre  => M1 = M2 and then M1.D < Max_Degree,
-        Post => Ins_M (M1, X) = Ins_M (M2, X);
 
    procedure Lemma_Ins_Cong (M1, M2 : Monomial; X : Natural) is
    begin

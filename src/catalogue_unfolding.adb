@@ -317,6 +317,80 @@ package body Catalogue_Unfolding is
       end loop;
    end Lemma_Live_Before;
 
+   procedure Lemma_Unfold_Cong
+     (A, B  : Poly; Pool : Slot_Pool; Start : Start_Array; First : Positive;
+      K     : Natural)
+   is
+   begin
+      Lemma_Unfold_Def (A, Pool, Start, First, K);
+      Lemma_Unfold_Def (B, Pool, Start, First, K);
+      if K = 0 then
+         Lemma_Read_Cong (A, B);
+         Lemma_Same_Sym (Unfold_M (B, Pool, Start, First, 0).R, B);
+         Lemma_Same_Trans (A, B, Unfold_M (B, Pool, Start, First, 0).R);
+         Lemma_Same_Trans
+           (Unfold_M (A, Pool, Start, First, 0).R, A,
+            Unfold_M (B, Pool, Start, First, 0).R);
+      else
+         Lemma_Unfold_Cong (A, B, Pool, Start, First, K - 1);
+         declare
+            S_A : constant Unfold_State :=
+              Unfold_M (A, Pool, Start, First, K - 1);
+            S_B : constant Unfold_State :=
+              Unfold_M (B, Pool, Start, First, K - 1);
+            N_A : constant Unfold_State :=
+              Unfold_M (A, Pool, Start, First, K);
+            N_B : constant Unfold_State :=
+              Unfold_M (B, Pool, Start, First, K);
+            H   : constant Natural := Highest_M (S_A.R, S_A.R.N);
+         begin
+            if not S_A.Live then
+               return;
+            end if;
+            Lemma_Read_Cong (S_A.R, S_B.R);
+            pragma Assert (H = Highest_M (S_B.R, S_B.R.N));
+            if All_Zero (S_A.R) then
+               --  Both keep their state.
+               Lemma_Same_Trans (N_A.R, S_A.R, S_B.R);
+               Lemma_Same_Sym (N_B.R, S_B.R);
+               Lemma_Same_Trans (N_A.R, S_B.R, N_B.R);
+            elsif Declared (Start, First, H) then
+               declare
+                  F : constant Slot_Array := Form_Of (Pool, Start, First, H);
+               begin
+                  Lemma_Sub_All_Cong (S_A.R, S_B.R, H, F, Max_Degree);
+                  if Sub_All_M (S_A.R, H, F, Max_Degree).Ok then
+                     Lemma_Read_Cong
+                       (Sub_All_M (S_A.R, H, F, Max_Degree).R,
+                        Sub_All_M (S_B.R, H, F, Max_Degree).R);
+                     Lemma_Same_Trans
+                       (N_A.R, Sub_All_M (S_A.R, H, F, Max_Degree).R,
+                        Sub_All_M (S_B.R, H, F, Max_Degree).R);
+                     Lemma_Same_Sym
+                       (N_B.R, Sub_All_M (S_B.R, H, F, Max_Degree).R);
+                     Lemma_Same_Trans
+                       (N_A.R, Sub_All_M (S_B.R, H, F, Max_Degree).R,
+                        N_B.R);
+                     Lemma_Read_Cong (N_A.R, N_B.R);
+                  end if;
+               end;
+            end if;
+         end;
+      end if;
+   end Lemma_Unfold_Cong;
+
+   procedure Lemma_Closes_Cong
+     (A, B  : Poly; Pool : Slot_Pool; Start : Start_Array; First : Positive)
+   is
+   begin
+      Lemma_Unfold_Cong (A, B, Pool, Start, First, Max_Substitutions);
+      if Unfold_M (A, Pool, Start, First, Max_Substitutions).Live then
+         Lemma_Read_Cong
+           (Unfold_M (A, Pool, Start, First, Max_Substitutions).R,
+            Unfold_M (B, Pool, Start, First, Max_Substitutions).R);
+      end if;
+   end Lemma_Closes_Cong;
+
    procedure Lemma_Closed
      (P0    : Poly; Pool : Slot_Pool; Start : Start_Array; First : Positive;
       V     : SA.Element_Array)

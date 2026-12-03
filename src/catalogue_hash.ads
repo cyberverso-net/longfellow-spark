@@ -31,6 +31,9 @@ with Circuit_Checker_GF2_128;
 with Gadgets.Bits;
 with GF2_128;
 with Catalogue_Engine_GF2_128;
+with Catalogue_Forms_GF2_128;
+with Catalogue_Polynomials_GF2_128;
+with Catalogue_Values_GF2_128;
 with Packed_Circuits_GF2_128;
 with Sumcheck_Algebra_GF2_128;
 with Proof_Levels;
@@ -42,6 +45,9 @@ package Catalogue_Hash is
    package CE renames Catalogue_Engine_GF2_128;
    package PC renames Packed_Circuits_GF2_128;
    package SA renames Sumcheck_Algebra_GF2_128;
+   package CF renames Catalogue_Forms_GF2_128;
+   package CPG renames Catalogue_Polynomials_GF2_128;
+   package CVG renames Catalogue_Values_GF2_128;
 
    type Status is
      (Accepted,
@@ -89,17 +95,82 @@ package Catalogue_Hash is
       K  : CC.Certificate;
       E  : in out CE.Engine)
    with
-     Global => null,
-     Pre    => CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx),
-     Post   => CE.Engine_Ok (E, K);
+     Global => (In_Out => CE.Run),
+     Pre    =>
+       (Proof_Only =>
+          CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx)
+          and then CE.Run_Ok (CE.Run, E, Cx, K)),
+     Post   =>
+       (Proof_Only =>
+          CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K));
 
-   --  The check of a circuit the walk accepts.
+   --  The forms of the run are those Catalogue_Forms.Build lays out
+   --  for the circuit and its certificate.
+   function Forms_Of
+     (P : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context)
+      return Boolean
+   is (Cx.First = P.Ninput
+       and then Cx.Pool'First = 1 and then Cx.Start'First = 0
+       and then (for all J in 0 .. P.Last_Layer =>
+                   CK.Out_Count (P, J) <= SA.Max_Wires)
+       and then CF.Forms_Match (P, K, Cx.Pool.all, Cx.Start.all)
+       and then CF.Asserts_Match (P, K, Cx.Asserts.all))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  What an acceptance gives (ADR 0095, the theorem): the forms and
+   --  the assertion table are Build's; every binding and every term of
+   --  the section was read, each bound point and each required
+   --  assertion closing under the forms; and the plucker's constant
+   --  terms are not 0 or 1. No quantifier over the values V.
+   function Witness_Valid
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness) return Boolean
+   is (Forms_Of (P, K, Cx)
+       and then CE.Points_Valid (Wt, Cx, K)
+       and then CE.Asserts_Valid (Wt, Cx, K)
+       and then Plucker_Ok (Gadgets.Bits.Interpolate))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  A valid witness, at values V where the facts of the walk hold
+   --  and the constant is one, gives each bound point's equality, the
+   --  bound variable has the value of the template's expression there,
+   --  and each required assertion's zero.
+   procedure Lemma_Witness_At
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; V : SA.Element_Array)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    =>
+       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+       and then CK.Accepts (P, K)
+       and then CE.Context_Ok (Cx)
+       and then Witness_Valid (P, K, Cx, Wt)
+       and then CK.Facts_Hold (P, K, V)
+       and then SA.Same (CPG.V_At (V, 0), SA.One),
+     Post   =>
+       (for all I in 1 .. Wt.NB =>
+          (if Wt.Points (I).Var /= 0 then
+             CVG.Model_Fits
+             and then
+             SA.Same (CPG.V_At (V, Wt.Points (I).Var),
+                      CVG.EvalV (Wt.Points (I).Expr, V))))
+       and then
+       (for all I in 1 .. Wt.NA =>
+          CVG.Model_Fits
+          and then SA.Same (CVG.EvalV (Wt.Asserts (I).X, V), SA.Zero));
+
+   --  The check of a circuit the walk accepts, with the forms and the
+   --  assertion table that Catalogue_Forms.Build gives for it.
    procedure Check
      (P  : PC.Packed_Circuit;
       K  : CC.Certificate;
+      Cx : CE.Context;
       St : out Status)
    with
-     Global => null,
+     Global => (In_Out => CE.Run),
      Pre    =>
        (Runtime    =>
           PC.Indices_Ok (P) and then PC.Layers_Ok (P)
@@ -107,7 +178,12 @@ package Catalogue_Hash is
           and then P.Ninput in 1 .. 2 ** 22,
         Proof_Only =>
           PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
-          and then CK.Accepts (P, K));
+          and then CK.Accepts (P, K)
+          and then K.NB <= CC.Max_Bindings and then K.NA <= CC.Max_Required
+          and then CE.Context_Ok (Cx) and then Forms_Of (P, K, Cx)),
+     Post   =>
+       (Proof_Only =>
+          (if St = Accepted then Witness_Valid (P, K, Cx, CE.Run)));
 
    --  The two checks on two files, as longfellow_check_circuit runs
    --  them: the walk (Circuit_Check), then, when it accepts, the
@@ -123,7 +199,7 @@ package Catalogue_Hash is
       Certificate_File : Bytes.Byte_Array;
       R                : out File_Result)
    with
-     Global => null,
+     Global => (In_Out => CE.Run),
      Pre    => Circuit_File'First = 0 and then Certificate_File'First = 0;
 
 end Catalogue_Hash;

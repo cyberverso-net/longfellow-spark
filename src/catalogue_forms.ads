@@ -69,12 +69,67 @@ package Catalogue_Forms is
       S : CK.Form_Shape := CK.No_Shape;
       C : CK.Coef_List := CK.No_Coefs;
    end record;
+   --  Layer and Index name the term in the circuit, for the proof that
+   --  the entry is the term's (Asserts_Match).
    type Assert_Entry is record
-      Term : Positive := 1;
-      A, B : Meaning;      --  the meanings of H1 and H0
+      Term  : Positive := 1;
+      A, B  : Meaning;      --  the meanings of H1 and H0
+      Layer : Natural := 0;
+      Index : Natural := 0;
    end record;
    type Assert_Table is array (Positive range <>) of Assert_Entry;
    type Assert_Access is access Assert_Table;
+
+   -------------------------------------------------------------------
+   --  The assertion table as the model's assertion terms
+   -------------------------------------------------------------------
+
+   --  The meaning M is the shape Sh with the coefficients C.
+   function Same_Meaning
+     (M : Meaning; Sh : CK.Form_Shape; C : CK.Coef_List) return Boolean
+   is (M.S.N = Sh.N
+       and then (for all E in CK.Entry_Index =>
+                   M.S.V (E) = Sh.V (E) and then SA.Same (M.C (E), C (E))))
+   with Ghost => Proof_Only, Global => null;
+
+   --  Entry Ent is the term Index of layer Layer, an assertion term (its
+   --  constant is zero), with the meanings of the wires H1 and H0 it
+   --  reads, as the walk's model has them.
+   function Entry_Is
+     (P : PC.Packed_Circuit; K : CC.Certificate; Ent : Assert_Entry)
+      return Boolean
+   is (Ent.Layer <= P.Last_Layer
+       and then Ent.Index in 1 .. CK.Len (P, Ent.Layer)
+       and then SA.F."=" (CK.TT (P, Ent.Layer, Ent.Index).K, SA.Zero)
+       and then
+       Same_Meaning
+         (Ent.A,
+          CK.Shape_At (CK.Reads (P, K, Ent.Layer),
+                       CK.TT (P, Ent.Layer, Ent.Index).H1),
+          CK.Coefs_At (CK.Read_Coefs (P, K, Ent.Layer),
+                       CK.TT (P, Ent.Layer, Ent.Index).H1))
+       and then
+       Same_Meaning
+         (Ent.B,
+          CK.Shape_At (CK.Reads (P, K, Ent.Layer),
+                       CK.TT (P, Ent.Layer, Ent.Index).H0),
+          CK.Coefs_At (CK.Read_Coefs (P, K, Ent.Layer),
+                       CK.TT (P, Ent.Layer, Ent.Index).H0)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  Every entry is an assertion term of the circuit, or has the empty
+   --  meaning (an entry the table was allocated with and not filled).
+   function Asserts_Match
+     (P : PC.Packed_Circuit; K : CC.Certificate; T : Assert_Table)
+      return Boolean
+   is (for all I in T'Range =>
+         T (I).A.S.N = 0 or else Entry_Is (P, K, T (I)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The value of a meaning at V.
+   function Meaning_At (M : Meaning; V : SA.Element_Array) return SA.Element
+   is (CK.Eval_Meaning (M.S, M.C, V, M.S.N))
+   with Ghost => Proof_Only, Global => null;
 
    -------------------------------------------------------------------
    --  The table as the model's slots
@@ -196,7 +251,8 @@ package Catalogue_Forms is
           (if St = Built then
              (for all J in 0 .. P.Last_Layer =>
                 CK.Out_Count (P, J) <= SA.Max_Wires)
-             and then Forms_Match (P, K, Pool.all, Start.all)));
+             and then Forms_Match (P, K, Pool.all, Start.all)
+             and then Asserts_Match (P, K, Asserts.all)));
 
    -------------------------------------------------------------------
    --  The forms hold where the facts hold
@@ -222,5 +278,24 @@ package Catalogue_Forms is
        and then Forms_Match (P, K, Pool, Start)
        and then CK.Facts_Hold (P, K, V),
      Post   => CU.Forms_Hold (Pool, Start, P.Ninput, V);
+
+   -------------------------------------------------------------------
+   --  Each entry's product is zero where the facts hold
+   -------------------------------------------------------------------
+
+   procedure Lemma_Entry_Zero
+     (P   : PC.Packed_Circuit;
+      K   : CC.Certificate;
+      Ent : Assert_Entry;
+      V   : SA.Element_Array)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    =>
+       (Ent.A.S.N = 0 or else Entry_Is (P, K, Ent))
+       and then CK.Facts_Hold (P, K, V),
+     Post   =>
+       SA.Same (SA."*" (Meaning_At (Ent.A, V), Meaning_At (Ent.B, V)),
+                SA.Zero);
 
 end Catalogue_Forms;

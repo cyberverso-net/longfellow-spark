@@ -332,6 +332,28 @@ package Catalogue_Unfolding is
    with Ghost => Proof_Only, Global => null,
         Pre => Starts_Ok (Pool, Start);
 
+   --  Same_Poly carries the unfolding across, round by round.
+   procedure Lemma_Unfold_Cong
+     (A, B  : Poly; Pool : Slot_Pool; Start : Start_Array; First : Positive;
+      K     : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Starts_Ok (Pool, Start) and then Same_Poly (A, B),
+        Post => Unfold_M (A, Pool, Start, First, K).Live
+                = Unfold_M (B, Pool, Start, First, K).Live
+                and then
+                (if Unfold_M (A, Pool, Start, First, K).Live then
+                   Same_Poly (Unfold_M (A, Pool, Start, First, K).R,
+                              Unfold_M (B, Pool, Start, First, K).R)),
+        Subprogram_Variant => (Decreases => K);
+
+   --  The verdict of two claims with the same terms is the same.
+   procedure Lemma_Closes_Cong
+     (A, B  : Poly; Pool : Slot_Pool; Start : Start_Array; First : Positive)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Starts_Ok (Pool, Start) and then Same_Poly (A, B),
+        Post => Closes (A, Pool, Start, First)
+                = Closes (B, Pool, Start, First);
+
    --  Where the forms hold and the constant is one, a claim that closes
    --  has the value zero.
    procedure Lemma_Closed

@@ -65,6 +65,7 @@ package body Catalogue_Forms is
    --  Ok is False when the table is full or a number does not fit.
    procedure Collect_Layer
      (P     : PC.Packed_Circuit;
+      K     : CC.Certificate;
       J     : Natural;
       M     : CK.Shape_Array;
       CM    : CK.Coef_Array;
@@ -78,8 +79,13 @@ package body Catalogue_Forms is
        (Runtime    => J <= P.Last_Layer
                       and then Table'First = 1 and then NA <= Table'Last,
         Proof_Only => PC.Indices_Ok (P) and then PC.Layers_Ok (P)
-                      and then PC.Valid (P)),
-     Post   => NA <= Table'Last
+                      and then PC.Valid (P)
+                      and then CK.Same_Shapes (M, CK.Reads (P, K, J))
+                      and then CK.Same_Coefs (CM, CK.Read_Coefs (P, K, J))
+                      and then Asserts_Match (P, K, Table)),
+     Post   =>
+       (Proof_Only =>
+          NA <= Table'Last and then Asserts_Match (P, K, Table))
    is
       L   : constant Natural := CK.Len (P, J);
       Cur : PC.Cursor := PC.Start (P, J);
@@ -90,6 +96,7 @@ package body Catalogue_Forms is
       for I in 1 .. L loop
          pragma Loop_Invariant (Proof_Only => PC.Walked (P, J, I - 1, Cur));
          pragma Loop_Invariant (NA <= Table'Last and then Ok);
+         pragma Loop_Invariant (Proof_Only => Asserts_Match (P, K, Table));
          PC.Lemma_Walked_Step (P, J, I, Cur);
          Tm := PC.Term_Of (P, Cur);
          Cur := PC.Step (P, Cur);
@@ -103,9 +110,12 @@ package body Catalogue_Forms is
             end if;
             NA := NA + 1;
             Table (NA) :=
-              (Term => T0 + I,
-               A    => (S => M (Tm.H1), C => CM (Tm.H1)),
-               B    => (S => M (Tm.H0), C => CM (Tm.H0)));
+              (Term  => T0 + I,
+               A     => (S => M (Tm.H1), C => CM (Tm.H1)),
+               B     => (S => M (Tm.H0), C => CM (Tm.H0)),
+               Layer => J,
+               Index => I);
+            pragma Assert (Proof_Only => Entry_Is (P, K, Table (NA)));
          end if;
       end loop;
    end Collect_Layer;
@@ -867,6 +877,8 @@ package body Catalogue_Forms is
             and then Asserts'Last in 0 .. Natural'Last - 1
             and then NA <= Asserts'Last);
          pragma Loop_Invariant
+           (Proof_Only => Asserts_Match (P, K, Asserts.all));
+         pragma Loop_Invariant
            (Proof_Only =>
               CK.Same_Shapes (M.all, CK.Reads (P, K, J))
               and then CK.Same_Coefs (CM.all, CK.Read_Coefs (P, K, J))
@@ -875,7 +887,7 @@ package body Catalogue_Forms is
                           Layer_Match (P, K, J2, Pool.all, St0.all,
                                        Kc, Next)));
          Lemma_Accepted_Layer (P, K, J);
-         Collect_Layer (P, J, M.all, CM.all, T0, Asserts.all, NA, Done);
+         Collect_Layer (P, K, J, M.all, CM.all, T0, Asserts.all, NA, Done);
          if not Done or else T0 > Natural'Last - CK.Len (P, J) then
             Free (M);
             Free (CM);
@@ -1095,5 +1107,84 @@ package body Catalogue_Forms is
          CK.Lemma_Walk_Step (P, K, J);
       end loop;
    end Lemma_Forms_Hold;
+
+   --  The same shape and coefficients, entry by entry: the same value.
+   procedure Lemma_Meaning_Cong
+     (S1 : CK.Form_Shape; C1 : CK.Coef_List;
+      S2 : CK.Form_Shape; C2 : CK.Coef_List;
+      V  : SA.Element_Array; N : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => N <= CK.Max_Entries
+                and then (for all E in CK.Entry_Index =>
+                            S1.V (E) = S2.V (E)
+                            and then SA.Same (C1 (E), C2 (E))),
+        Post => SA.Same (CK.Eval_Meaning (S1, C1, V, N),
+                         CK.Eval_Meaning (S2, C2, V, N)),
+        Subprogram_Variant => (Decreases => N);
+
+   procedure Lemma_Meaning_Cong
+     (S1 : CK.Form_Shape; C1 : CK.Coef_List;
+      S2 : CK.Form_Shape; C2 : CK.Coef_List;
+      V  : SA.Element_Array; N : Natural)
+   is
+   begin
+      if N > 0 then
+         Lemma_Meaning_Cong (S1, C1, S2, C2, V, N - 1);
+      end if;
+   end Lemma_Meaning_Cong;
+
+   --  The facts of one layer give its assertions' zeros.
+   procedure Lemma_Asserts_Of
+     (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array;
+      J : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => J <= P.Last_Layer and then CK.Facts_Hold (P, K, V),
+        Post => CK.Asserts_Hold (P, K, J, V);
+
+   procedure Lemma_Asserts_Of
+     (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array;
+      J : Natural)
+   is
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Layer_Facts);
+   begin
+      pragma Assert (CK.Layer_Facts (P, K, J, V));
+   end Lemma_Asserts_Of;
+
+   procedure Lemma_Entry_Zero
+     (P   : PC.Packed_Circuit;
+      K   : CC.Certificate;
+      Ent : Assert_Entry;
+      V   : SA.Element_Array)
+   is
+   begin
+      if Ent.A.S.N = 0 then
+         SA.Lemma_Mul_Comm (SA.Zero, Meaning_At (Ent.B, V));
+         SA.RL.Lemma_Mul_Zero (Meaning_At (Ent.B, V));
+      else
+         declare
+            J  : constant Natural := Ent.Layer;
+            N  : constant Positive := Ent.Index;
+            H1 : constant Natural := CK.TT (P, J, N).H1;
+            H0 : constant Natural := CK.TT (P, J, N).H0;
+            Sh_A : constant CK.Form_Shape :=
+              CK.Shape_At (CK.Reads (P, K, J), H1);
+            Sh_B : constant CK.Form_Shape :=
+              CK.Shape_At (CK.Reads (P, K, J), H0);
+            Co_A : constant CK.Coef_List :=
+              CK.Coefs_At (CK.Read_Coefs (P, K, J), H1);
+            Co_B : constant CK.Coef_List :=
+              CK.Coefs_At (CK.Read_Coefs (P, K, J), H0);
+         begin
+            Lemma_Asserts_Of (P, K, V, J);
+            CP.Lemma_Eq_Same
+              (SA."*" (CK.Eval_Meaning (Sh_A, Co_A, V, Sh_A.N),
+                       CK.Eval_Meaning (Sh_B, Co_B, V, Sh_B.N)),
+               SA.Zero);
+            Lemma_Meaning_Cong (Ent.A.S, Ent.A.C, Sh_A, Co_A, V, Sh_A.N);
+            Lemma_Meaning_Cong (Ent.B.S, Ent.B.C, Sh_B, Co_B, V, Sh_B.N);
+         end;
+      end if;
+   end Lemma_Entry_Zero;
 
 end Catalogue_Forms;

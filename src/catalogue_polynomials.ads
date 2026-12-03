@@ -232,6 +232,12 @@ package Catalogue_Polynomials is
         Pre  => M1 = M2,
         Post => Find_V (M1, X, M1.D) = Find_V (M2, X, M2.D);
 
+   --  Equal monomials, the same insertion.
+   procedure Lemma_Ins_Cong (M1, M2 : Monomial; X : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => M1 = M2 and then M1.D < Max_Degree,
+        Post => Ins_M (M1, X) = Ins_M (M2, X);
+
    --  Equal monomials have equal values.
    procedure Lemma_Value_Cong (M1, M2 : Monomial; V : SA.Element_Array)
    with Ghost => Proof_Only, Global => null,
@@ -333,6 +339,22 @@ package Catalogue_Polynomials is
    with Ghost => Proof_Only, Global => null,
         Pre  => All_Zero (P),
         Post => SA.Same (Eval (P, V), Zero);
+
+   --  The first K terms the same: the same partial sums.
+   procedure Lemma_Prefix (A, B : Poly; K : Natural; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => K <= Max_Terms
+                and then (for all J in 1 .. K =>
+                            A.T (J).M = B.T (J).M
+                            and then SA.Same (A.T (J).C, B.T (J).C)),
+        Post => SA.Same (Eval_Poly (A, V, K), Eval_Poly (B, V, K));
+
+   --  X = Y gives Same (X, Y): the formal Lemma_Same, for the units
+   --  generic over this one (Catalogue_Values).
+   procedure Lemma_Eq_Same (X, Y : Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => X = Y,
+        Post => SA.Same (X, Y);
 
    --  The same terms have the same value.
    procedure Lemma_Eval_Cong (A, B : Poly; V : SA.Element_Array)

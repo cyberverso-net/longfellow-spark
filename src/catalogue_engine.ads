@@ -22,6 +22,7 @@
 
 pragma SPARK_Mode (On);
 
+with Proof_Levels;
 with Circuit_Certificates;
 with Circuit_Checker;
 with Catalogue_Polynomials;
@@ -102,11 +103,220 @@ package Catalogue_Engine is
      (E.NB = K.NB and then E.NA = K.NA)
    with Global => null;
 
+   -------------------------------------------------------------------
+   --  The witness (ADR 0095): what the run met, ghost state at the
+   --  level Proof_Only, never compiled
+   -------------------------------------------------------------------
+
+   --  At each binding the run read: the template's expression, and the
+   --  variable bound, 0 for none. When bound, Ng and D are the values
+   --  the claim was built of: Ng is -1 times the expression, D the
+   --  variable plus Ng.
+   type Point_Rec is record
+      Expr  : Value;
+      Var   : Natural;
+      Ng, D : Value;
+   end record;
+   type Point_Array is array (1 .. CC.Max_Bindings) of Point_Rec;
+
+   --  At each required assertion that read a term of the section: the
+   --  value required zero, the entry of the assertion table the term
+   --  names, the constant c, and the values the claim was built of: the
+   --  entry's two meanings MA and MB, their product A, CA = -c A, and
+   --  the claim D = X + CA.
+   type Assert_Rec is record
+      X                : Value;
+      I                : Natural;
+      C                : CP.Element;
+      MA, MB, A, CA, D : Value;
+   end record;
+   type Assert_Array is array (1 .. CC.Max_Required) of Assert_Rec;
+
+   type Witness is record
+      NB      : Natural;
+      Points  : Point_Array;
+      NA      : Natural;
+      Asserts : Assert_Array;
+   end record;
+
+   Run : Witness :=
+     (NB      => 0,
+      Points  => [others => (Expr => CV.Zero_Value, Var => 0,
+                             Ng   => CV.Zero_Value, D => CV.Zero_Value)],
+      NA      => 0,
+      Asserts => [others => (X  => CV.Zero_Value, I => 0, C => CP.Zero,
+                             MA => CV.Zero_Value, MB => CV.Zero_Value,
+                             A  => CV.Zero_Value, CA => CV.Zero_Value,
+                             D  => CV.Zero_Value)])
+   with Ghost => Proof_Only;
+
+   --  The values of the meanings of the assertion table, as
+   --  Meaning_Value computes them: entry I adds C (I) times the
+   --  monomial of variable S.V (I), the unit for variable 0.
+   function Entry_Mono (X : Natural) return CP.Monomial is
+     (if X = 0 or else CP.Max_Degree = 0 then CP.Unit
+      else (D => 1, V => [1 => X, others => 0]))
+   with Ghost => Proof_Only, Global => null;
+
+   function MeanF (M : CF.Meaning; I : Natural) return Value is
+     (if I = 0 then CV.Zero_Value
+      else CV.AddT_M (MeanF (M, I - 1), Entry_Mono (M.S.V (I)), M.C (I)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CV.Model_Fits and then I <= CK.Max_Entries,
+        Subprogram_Variant => (Decreases => I);
+
+   function MeanF_Fits (M : CF.Meaning; I : Natural) return Boolean is
+     (I = 0
+      or else (MeanF_Fits (M, I - 1)
+               and then (M.S.V (I) = 0 or else CP.Max_Degree >= 1)
+               and then CV.AddT_Fits (MeanF (M, I - 1),
+                                      Entry_Mono (M.S.V (I)), M.C (I))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CV.Model_Fits and then I <= CK.Max_Entries,
+        Subprogram_Variant => (Decreases => I);
+
+   --  R is the meaning M as a value.
+   function Is_Meaning (R : Value; M : CF.Meaning) return Boolean is
+     (MeanF_Fits (M, M.S.N) and then CV.Same_Value (R, MeanF (M, M.S.N)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CV.Model_Fits;
+
+   procedure Lemma_Meaning (R : Value; M : CF.Meaning; V : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CV.Model_Fits and then Is_Meaning (R, M)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One),
+        Post => CK.SA.Same (CV.EvalV (R, V), CF.Meaning_At (M, V));
+
+   --  A required assertion closes: its claim, the value minus c times
+   --  the named entry's product of meanings, unfolds to zero.
+   function Assert_Closes (Ar : Assert_Rec; Cx : Context) return Boolean is
+     (Ar.I in Cx.Asserts'Range
+      and then CV.Model_Fits
+      and then Is_Meaning (Ar.MA, Cx.Asserts (Ar.I).A)
+      and then Is_Meaning (Ar.MB, Cx.Asserts (Ar.I).B)
+      and then CV.Is_Product (Ar.A, Ar.MA, Ar.MB)
+      and then CV.Is_Scaled (Ar.CA, CK.SA.Neg (Ar.C), Ar.A)
+      and then CV.Is_Sum (Ar.D, Ar.X, Ar.CA)
+      and then CU.Closes (CV.To_P (Ar.D), Cx.Pool.all, Cx.Start.all,
+                          Cx.First))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  A bound point closes: the claim D, the variable minus the
+   --  expression, unfolds to zero under the forms.
+   function Point_Closes (Pt : Point_Rec; Cx : Context) return Boolean is
+     (Pt.Var = 0
+      or else
+      (CV.Max_Value_Terms <= CP.Max_Terms
+       and then CV.Is_Scaled (Pt.Ng, CK.SA.Neg (CP.One), Pt.Expr)
+       and then CV.Is_Sum (Pt.D, CV.Var (Pt.Var), Pt.Ng)
+       and then CU.Closes (CV.To_P (Pt.D), Cx.Pool.all, Cx.Start.all,
+                           Cx.First)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  The witness of a run that is not refused: one point for each
+   --  binding read, its variable the binding, each point closing.
+   function Witness_Ok
+     (Wt : Witness; E : Engine; Cx : Context; K : CC.Certificate)
+      return Boolean
+   is (Wt.NB <= CC.Max_Bindings and then Wt.NA <= CC.Max_Required
+       and then Wt.NB = E.NB
+       and then E.NB <= K.NB
+       and then
+       (for all I in 1 .. Wt.NB =>
+          Wt.Points (I).Var = K.Bindings (I)
+          and then Point_Closes (Wt.Points (I), Cx))
+       and then Wt.NA = E.NA
+       and then E.NA <= K.NA
+       and then
+       (for all I in 1 .. Wt.NA =>
+          Assert_Closes (Wt.Asserts (I), Cx)
+          and then Cx.Asserts (Wt.Asserts (I).I).Term = K.Asserts (I)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  The points of a whole run: every binding of the section read,
+   --  each bound point closing.
+   function Points_Valid
+     (Wt : Witness; Cx : Context; K : CC.Certificate) return Boolean
+   is (Wt.NB = K.NB and then Wt.NB <= CC.Max_Bindings
+       and then
+       (for all I in 1 .. Wt.NB =>
+          Wt.Points (I).Var = K.Bindings (I)
+          and then Point_Closes (Wt.Points (I), Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  The required assertions of a whole run: every term of the
+   --  section read, each claim closing.
+   function Asserts_Valid
+     (Wt : Witness; Cx : Context; K : CC.Certificate) return Boolean
+   is (Wt.NA = K.NA and then Wt.NA <= CC.Max_Required
+       and then
+       (for all I in 1 .. Wt.NA =>
+          Assert_Closes (Wt.Asserts (I), Cx)
+          and then Cx.Asserts (Wt.Asserts (I).I).Term = K.Asserts (I)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
+   --  At values V where the forms hold, the constant is one and each
+   --  entry of the assertion table has the product zero, each required
+   --  assertion's value is zero.
+   procedure Lemma_Asserts_At
+     (Wt : Witness; Cx : Context; K : CC.Certificate;
+      V  : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Context_Ok (Cx) and then Asserts_Valid (Wt, Cx, K)
+                and then CU.Forms_Hold (Cx.Pool.all, Cx.Start.all,
+                                        Cx.First, V)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One)
+                and then
+                (for all I in Cx.Asserts'Range =>
+                   CK.SA.Same
+                     (CK.SA."*" (CF.Meaning_At (Cx.Asserts (I).A, V),
+                                 CF.Meaning_At (Cx.Asserts (I).B, V)),
+                      CP.Zero)),
+        Post => (for all I in 1 .. Wt.NA =>
+                   CV.Model_Fits
+                   and then CK.SA.Same (CV.EvalV (Wt.Asserts (I).X, V),
+                                        CP.Zero));
+
+   --  At values V where the forms hold and the constant is one, each
+   --  bound variable of a valid run has its expression's value: the
+   --  claim of the point closes, so its value is zero (Lemma_Closed).
+   procedure Lemma_Points_At
+     (Wt : Witness; Cx : Context; K : CC.Certificate;
+      V  : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Context_Ok (Cx) and then Points_Valid (Wt, Cx, K)
+                and then CU.Forms_Hold (Cx.Pool.all, Cx.Start.all,
+                                        Cx.First, V)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One),
+        Post => (for all I in 1 .. Wt.NB =>
+                   (if Wt.Points (I).Var /= 0 then
+                      CV.Max_Value_Terms <= CP.Max_Terms
+                      and then
+                      CK.SA.Same (CP.V_At (V, Wt.Points (I).Var),
+                                  CV.EvalV (Wt.Points (I).Expr, V))));
+
+   --  The witness holds while the run is not refused.
+   function Run_Ok
+     (Wt : Witness; E : Engine; Cx : Context; K : CC.Certificate)
+      return Boolean
+   is (K.NB <= CC.Max_Bindings and then K.NA <= CC.Max_Required
+       and then (if E.St = Running then Witness_Ok (Wt, E, Cx, K)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Context_Ok (Cx);
+
    procedure Start_Run (E : out Engine)
-   with Global => null,
-        Post   => Buffers_Ok (E)
-                  and then E.NB = 0 and then E.NA = 0
-                  and then E.St = Running;
+   with Global => (Output => Run),
+        Post   =>
+          (Proof_Only =>
+             Buffers_Ok (E)
+             and then E.NB = 0 and then E.NA = 0
+             and then E.St = Running
+             and then Run.NB = 0 and then Run.NA = 0);
 
    procedure End_Run (E : in out Engine)
    with Global => null,
@@ -121,10 +331,15 @@ package Catalogue_Engine is
       K  : CC.Certificate;
       X  : in out Value)
    with
-     Global => null,
-     Pre    => Engine_Ok (E, K) and then Context_Ok (Cx)
-               and then CV.Valid (X),
-     Post   => Engine_Ok (E, K) and then CV.Valid (X);
+     Global => (In_Out => Run),
+     Pre    =>
+       (Proof_Only =>
+          Engine_Ok (E, K) and then Context_Ok (Cx)
+          and then CV.Valid (X) and then Run_Ok (Run, E, Cx, K)),
+     Post   =>
+       (Proof_Only =>
+          Engine_Ok (E, K) and then CV.Valid (X)
+          and then Run_Ok (Run, E, Cx, K));
 
    --  R := X + Y.
    procedure Add
@@ -135,7 +350,8 @@ package Catalogue_Engine is
      Global => null,
      Pre    => Buffers_Ok (E) and then CV.Valid (X) and then CV.Valid (Y),
      Post   => CV.Valid (R) and then Buffers_Ok (E)
-               and then E.NB = E.NB'Old and then E.NA = E.NA'Old;
+               and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+               and then (E.St = E.St'Old or else E.St /= Running);
 
    --  R := C * X, a scaling.
    procedure Scale
@@ -147,7 +363,8 @@ package Catalogue_Engine is
      Global => null,
      Pre    => Buffers_Ok (E) and then CV.Valid (X),
      Post   => CV.Valid (R) and then Buffers_Ok (E)
-               and then E.NB = E.NB'Old and then E.NA = E.NA'Old;
+               and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+               and then (E.St = E.St'Old or else E.St /= Running);
 
    --  R := X * Y as the template writes it: a scaling when one side is a
    --  constant; otherwise a point before each operand that is not short
@@ -165,10 +382,16 @@ package Catalogue_Engine is
       R      : out Value;
       Points : Point_Flags := All_Points)
    with
-     Global => null,
-     Pre    => Engine_Ok (E, K) and then Context_Ok (Cx)
-               and then CV.Valid (X) and then CV.Valid (Y),
-     Post   => Engine_Ok (E, K) and then CV.Valid (R);
+     Global => (In_Out => Run),
+     Pre    =>
+       (Proof_Only =>
+          Engine_Ok (E, K) and then Context_Ok (Cx)
+          and then CV.Valid (X) and then CV.Valid (Y)
+          and then Run_Ok (Run, E, Cx, K)),
+     Post   =>
+       (Proof_Only =>
+          Engine_Ok (E, K) and then CV.Valid (R)
+          and then Run_Ok (Run, E, Cx, K));
 
    --  A required assertion: X is zero. A value that is zero needs no
    --  term; otherwise the next term of the section names the circuit's
@@ -179,9 +402,13 @@ package Catalogue_Engine is
       K  : CC.Certificate;
       X  : Value)
    with
-     Global => null,
-     Pre    => Engine_Ok (E, K) and then Context_Ok (Cx)
-               and then CV.Valid (X),
-     Post   => Engine_Ok (E, K);
+     Global => (In_Out => Run),
+     Pre    =>
+       (Proof_Only =>
+          Engine_Ok (E, K) and then Context_Ok (Cx)
+          and then CV.Valid (X) and then Run_Ok (Run, E, Cx, K)),
+     Post   =>
+       (Proof_Only =>
+          Engine_Ok (E, K) and then Run_Ok (Run, E, Cx, K));
 
 end Catalogue_Engine;

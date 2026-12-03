@@ -15,6 +15,129 @@ package body Catalogue_Engine is
    Empty_Terms : constant CP.Term_Array :=
      [others => (M => CP.Unit, C => CP.Zero)];
 
+   ---------------------
+   -- Lemma_Points_At --
+   ---------------------
+
+   procedure Lemma_Points_At
+     (Wt : Witness; Cx : Context; K : CC.Certificate;
+      V  : CK.SA.Element_Array)
+   is
+   begin
+      for I in 1 .. Wt.NB loop
+         if Wt.Points (I).Var /= 0 then
+            CU.Lemma_Closed
+              (CV.To_P (Wt.Points (I).D), Cx.Pool.all, Cx.Start.all,
+               Cx.First, V);
+            CV.Lemma_Point_Claim
+              (Wt.Points (I).Expr, Wt.Points (I).Var, Wt.Points (I).Ng,
+               Wt.Points (I).D, V);
+         end if;
+         pragma Loop_Invariant
+           (for all J in 1 .. I =>
+              (if Wt.Points (J).Var /= 0 then
+                 CV.Max_Value_Terms <= CP.Max_Terms
+                 and then
+                 CK.SA.Same (CP.V_At (V, Wt.Points (J).Var),
+                             CV.EvalV (Wt.Points (J).Expr, V))));
+      end loop;
+   end Lemma_Points_At;
+
+   -------------------
+   -- Lemma_Meaning --
+   -------------------
+
+   --  The value of MeanF, entry by entry.
+   procedure Lemma_MeanF
+     (M : CF.Meaning; I : Natural; V : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CV.Model_Fits and then I <= CK.Max_Entries
+                and then MeanF_Fits (M, I)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One),
+        Post => CK.SA.Same (CV.EvalV (MeanF (M, I), V),
+                            CK.Eval_Meaning (M.S, M.C, V, I)),
+        Subprogram_Variant => (Decreases => I);
+
+   procedure Lemma_MeanF
+     (M : CF.Meaning; I : Natural; V : CK.SA.Element_Array)
+   is
+   begin
+      if I > 0 then
+         Lemma_MeanF (M, I - 1, V);
+         CV.Lemma_AddT
+           (MeanF (M, I - 1), Entry_Mono (M.S.V (I)), M.C (I), V);
+         if M.S.V (I) /= 0 then
+            pragma Assert
+              (CP.Value (Entry_Mono (M.S.V (I)), V)
+               = CP."*" (CP.One, CP.V_At (V, M.S.V (I))));
+            CK.SA.RL.Lemma_One_Mul (CP.V_At (V, M.S.V (I)));
+         end if;
+         pragma Assert
+           (CK.SA.Same (CP.Value (Entry_Mono (M.S.V (I)), V),
+                        CK.V_At (V, M.S.V (I))));
+      end if;
+   end Lemma_MeanF;
+
+   procedure Lemma_Meaning
+     (R : Value; M : CF.Meaning; V : CK.SA.Element_Array)
+   is
+   begin
+      Lemma_MeanF (M, M.S.N, V);
+      CV.Lemma_EvalV_Cong (R, MeanF (M, M.S.N), V);
+   end Lemma_Meaning;
+
+   ----------------------
+   -- Lemma_Asserts_At --
+   ----------------------
+
+   --  One required assertion at V.
+   procedure Lemma_Assert_At
+     (Ar : Assert_Rec; Cx : Context; V : CK.SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Context_Ok (Cx) and then Assert_Closes (Ar, Cx)
+                and then CU.Forms_Hold (Cx.Pool.all, Cx.Start.all,
+                                        Cx.First, V)
+                and then CK.SA.Same (CP.V_At (V, 0), CP.One)
+                and then
+                CK.SA.Same
+                  (CK.SA."*" (CF.Meaning_At (Cx.Asserts (Ar.I).A, V),
+                              CF.Meaning_At (Cx.Asserts (Ar.I).B, V)),
+                   CP.Zero),
+        Post => CV.Model_Fits
+                and then CK.SA.Same (CV.EvalV (Ar.X, V), CP.Zero);
+
+   procedure Lemma_Assert_At
+     (Ar : Assert_Rec; Cx : Context; V : CK.SA.Element_Array)
+   is
+   begin
+      CU.Lemma_Closed
+        (CV.To_P (Ar.D), Cx.Pool.all, Cx.Start.all, Cx.First, V);
+      Lemma_Meaning (Ar.MA, Cx.Asserts (Ar.I).A, V);
+      Lemma_Meaning (Ar.MB, Cx.Asserts (Ar.I).B, V);
+      CV.Lemma_Product (Ar.A, Ar.MA, Ar.MB, V);
+      pragma Assert (CK.SA.Same (CV.EvalV (Ar.A, V), CP.Zero));
+      CV.Lemma_Scaled (Ar.CA, CK.SA.Neg (Ar.C), Ar.A, V);
+      CK.SA.RL.Lemma_Mul_Zero (CK.SA.Neg (Ar.C));
+      pragma Assert (CK.SA.Same (CV.EvalV (Ar.CA, V), CP.Zero));
+      CV.Lemma_Sum (Ar.D, Ar.X, Ar.CA, V);
+      CK.SA.Lemma_Add_Zero (CV.EvalV (Ar.X, V));
+   end Lemma_Assert_At;
+
+   procedure Lemma_Asserts_At
+     (Wt : Witness; Cx : Context; K : CC.Certificate;
+      V  : CK.SA.Element_Array)
+   is
+   begin
+      for I in 1 .. Wt.NA loop
+         Lemma_Assert_At (Wt.Asserts (I), Cx, V);
+         pragma Loop_Invariant
+           (for all J in 1 .. I =>
+              CV.Model_Fits
+              and then CK.SA.Same (CV.EvalV (Wt.Asserts (J).X, V),
+                                   CP.Zero));
+      end loop;
+   end Lemma_Asserts_At;
+
    ---------------
    -- Start_Run --
    ---------------
@@ -27,6 +150,16 @@ package body Catalogue_Engine is
             PA    => new CP.Poly'(N => 0, T => Empty_Terms),
             AA    => new CP.Poly'(N => 0, T => Empty_Terms),
             Keys  => new CP.Key_Array'(others => 0));
+      Run :=
+        (NB      => 0,
+         Points  => [others => (Expr => CV.Zero_Value, Var => 0,
+                                Ng   => CV.Zero_Value,
+                                D    => CV.Zero_Value)],
+         NA      => 0,
+         Asserts => [others => (X  => CV.Zero_Value, I => 0, C => CP.Zero,
+                                MA => CV.Zero_Value, MB => CV.Zero_Value,
+                                A  => CV.Zero_Value, CA => CV.Zero_Value,
+                                D  => CV.Zero_Value)]);
    end Start_Run;
 
    -------------
@@ -64,8 +197,16 @@ package body Catalogue_Engine is
    procedure Close (E : in out Engine; Cx : Context; D : Value)
    with
      Pre  => Buffers_Ok (E) and then Context_Ok (Cx) and then CV.Valid (D),
-     Post => Buffers_Ok (E)
-             and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+     Post =>
+       (Proof_Only =>
+          Buffers_Ok (E)
+          and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+          and then (E.St = E.St'Old or else E.St /= Running)
+          and then
+          (if E.St = Running then
+             CV.Max_Value_Terms <= CP.Max_Terms
+             and then CU.Closes (CV.To_P (D), Cx.Pool.all,
+                                 Cx.Start.all, Cx.First)))
    is
       U : CU.Unfold_Status;
    begin
@@ -74,8 +215,16 @@ package body Catalogue_Engine is
          return;
       end if;
       CV.To_Poly (D, E.Claim.all);
-      CU.Unfold (E.Claim.all, E.Work.all, E.Keys.all, Cx.Pool.all,
-                 Cx.Start.all, Cx.First, U);
+      declare
+         P0 : constant CP.Poly := E.Claim.all with Ghost => Proof_Only;
+      begin
+         CP.Lemma_Same_Sym (P0, P0);
+         pragma Assert (Proof_Only => CP.Same_Poly (P0, CV.To_P (D)));
+         CU.Lemma_Closes_Cong
+           (P0, CV.To_P (D), Cx.Pool.all, Cx.Start.all, Cx.First);
+         CU.Unfold (E.Claim.all, E.Work.all, E.Keys.all, Cx.Pool.all,
+                    Cx.Start.all, Cx.First, U);
+      end;
       if U /= CU.Closed then
          E.St := Refusal (U);
       end if;
@@ -91,9 +240,10 @@ package body Catalogue_Engine is
       K  : CC.Certificate;
       X  : in out Value)
    is
-      B  : Natural;
-      D  : Value;
-      Ok : Boolean;
+      B   : Natural;
+      Neg : Value;
+      D   : Value;
+      Ok  : Boolean;
    begin
       if E.St /= Running then
          return;
@@ -105,6 +255,9 @@ package body Catalogue_Engine is
       E.NB := E.NB + 1;
       B := K.Bindings (E.NB);
       if B = 0 then
+         Run.NB := E.NB;
+         Run.Points (E.NB) :=
+           (Expr => X, Var => 0, Ng => CV.Zero_Value, D => CV.Zero_Value);
          return;
       end if;
       if not Declared (Cx, B) then
@@ -112,21 +265,19 @@ package body Catalogue_Engine is
          return;
       end if;
       --  The claim: the variable minus the value.
-      declare
-         Neg : Value;
-      begin
-         CV.Scale (CK.SA.Neg (CP.One), X, Neg, Ok);
-         if not Ok then
-            E.St := Claim_Too_Large;
-            return;
-         end if;
-         CV.Add (CV.Var (B), Neg, D, Ok);
-         if not Ok then
-            E.St := Claim_Too_Large;
-            return;
-         end if;
-      end;
+      CV.Scale (CK.SA.Neg (CP.One), X, Neg, Ok);
+      if not Ok then
+         E.St := Claim_Too_Large;
+         return;
+      end if;
+      CV.Add (CV.Var (B), Neg, D, Ok);
+      if not Ok then
+         E.St := Claim_Too_Large;
+         return;
+      end if;
       Close (E, Cx, D);
+      Run.NB := E.NB;
+      Run.Points (E.NB) := (Expr => X, Var => B, Ng => Neg, D => D);
       X := CV.Var (B);
    end Point;
 
@@ -262,7 +413,10 @@ package body Catalogue_Engine is
      (M  : CF.Meaning;
       R  : out Value;
       Ok : out Boolean)
-   with Post => CV.Valid (R)
+   with Post =>
+          (Proof_Only =>
+             CV.Valid (R)
+             and then (if Ok and then CV.Model_Fits then Is_Meaning (R, M)))
    is
       Mo : CP.Monomial;
    begin
@@ -270,6 +424,11 @@ package body Catalogue_Engine is
       Ok := True;
       for I in 1 .. M.S.N loop
          pragma Loop_Invariant (CV.Valid (R) and then Ok);
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (if CV.Model_Fits then
+                 MeanF_Fits (M, I - 1)
+                 and then CV.Same_Value (R, MeanF (M, I - 1))));
          if M.S.V (I) = 0 then
             Mo := CP.Unit;
          elsif CP.Max_Degree >= 1 then
@@ -278,7 +437,20 @@ package body Catalogue_Engine is
             Ok := False;
             return;
          end if;
-         CV.Add_Term (R, Mo, M.C (I), Ok);
+         declare
+            R0 : constant Value := R with Ghost => Proof_Only;
+         begin
+            CV.Add_Term (R, Mo, M.C (I), Ok);
+            if CV.Model_Fits then
+               CV.Lemma_AddT_Cong
+                 (R0, MeanF (M, I - 1), Mo, Entry_Mono (M.S.V (I)),
+                  M.C (I));
+               if Ok then
+                  CV.Lemma_Same_Value_Trans
+                    (R, CV.AddT_M (R0, Mo, M.C (I)), MeanF (M, I));
+               end if;
+            end if;
+         end;
          if not Ok then
             return;
          end if;
@@ -346,6 +518,7 @@ package body Catalogue_Engine is
              and then CV.Valid (P) and then CV.Valid (A),
      Post => Buffers_Ok (E)
              and then E.NB = E.NB'Old and then E.NA = E.NA'Old
+             and then (E.St = E.St'Old or else E.St /= Running)
    is
       Ha, Tp   : Natural;
       Hp, Hq   : Natural;
@@ -471,6 +644,10 @@ package body Catalogue_Engine is
          return;
       end if;
       Close (E, Cx, D);
+      Run.NA := E.NA;
+      Run.Asserts (E.NA) :=
+        (X => X, I => I, C => C, MA => MA, MB => MB, A => A, CA => CA,
+         D => D);
    end Assert0;
 
 end Catalogue_Engine;
