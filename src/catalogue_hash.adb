@@ -5,6 +5,7 @@ with Interfaces;     use Interfaces;
 with GF2_128;
 with Gadgets.Bits;
 with Field_GF2_128;
+with Field_GF2_128.Laws;
 with Gadgets.Words;
 with Sha256;
 with Catalogue_Polynomials_GF2_128;
@@ -32,7 +33,6 @@ package body Catalogue_Hash is
    One  : constant Element := CP.One;
    Zero : constant Element := CP.Zero;
 
-   type Bit_Vector is array (Natural range <>) of Value;
    subtype Word is Bit_Vector (0 .. 31);
    subtype Byte_Bits is Bit_Vector (0 .. 7);
    type Word_Array is array (Natural range <>) of Word;
@@ -89,6 +89,40 @@ package body Catalogue_Hash is
       --  assert_is_bit, which the run copies to their places.
       Last_Ng  : Value := CV.Zero_Value with Ghost => Proof_Only;
       Bit_Done : Is_Bit_Rec := No_Bit with Ghost => Proof_Only;
+
+      --  The records of the last instance of each logic gadget.
+      Last_Not : Not_Rec := No_Not with Ghost => Proof_Only;
+      Last_Or  : Or_Rec := No_Or with Ghost => Proof_Only;
+      Last_Ch  : Ch_Rec :=
+        (XY | T => CE.No_Times, NX => No_Not,
+         VXY | VNX | VT => CV.Zero_Value)
+      with Ghost => Proof_Only;
+      Last_Maj : Maj_Rec :=
+        (G | T => CE.No_Times, VP | VG | VT => CV.Zero_Value)
+      with Ghost => Proof_Only;
+      Last_A1  : A1_Rec := No_A1 with Ghost => Proof_Only;
+      Last_AEq : AEq_Rec := (VT => CV.Zero_Value, A => CE.No_Done)
+      with Ghost => Proof_Only;
+      Last_Imp : Imp_Rec :=
+        (NA => No_Not, O => No_Or, A1 => No_A1,
+         VNA | VT => CV.Zero_Value)
+      with Ghost => Proof_Only;
+
+      --  The tables of the last reductions, and the records of the last
+      --  comparisons with a constant.
+      Last_Eq   : Eq_Table := [others => [others => No_Eq_Cell]]
+      with Ghost => Proof_Only;
+      Last_Lt   : Lt_Table := [others => [others => No_Lt_Cell]]
+      with Ghost => Proof_Only;
+      Last_Veq  : Veq_Rec :=
+        (B  => [others => CV.Zero_Value],
+         Tb => [others => [others => No_Eq_Cell]])
+      with Ghost => Proof_Only;
+      Last_Vleq : Vleq_Rec :=
+        (B  => [others => CV.Zero_Value],
+         Tb => [others => [others => No_Lt_Cell]],
+         VT => CV.Zero_Value, N => No_Not)
+      with Ghost => Proof_Only;
 
       --  The bit inputs below N are recorded.
       function Bits_Upto (N : Natural) return Boolean is
@@ -210,10 +244,13 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then Not_Ok (Last_Not, X, R)))
       is
       begin
          Sub (Bit (True), X, R);
+         Last_Not := (Ng => Last_Ng);
       end Lnot;
 
       --  land, 244 to 247: a b.
@@ -224,7 +261,10 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    And_Ok (CE.Last_Times, A, B, R, Cx)))
       is
       begin
          Times (A, B, R);
@@ -238,7 +278,8 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then (if E.St = CE.Running then Xor_Ok (A, B, R)))
       is
       begin
          Add (A, B, R);
@@ -252,14 +293,25 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then Or_Ok (Last_Or, A, B, R, Cx)))
       is
          NA, NB, T : Value;
+         O : Or_Rec := No_Or with Ghost => Proof_Only;
       begin
          Lnot (A, NA);
+         O.NA := Last_Not;
+         O.VA := NA;
          Lnot (B, NB);
+         O.NB := Last_Not;
+         O.VB := NB;
          Land (NA, NB, T);
+         O.T := CE.Last_Times;
+         O.VT := T;
          Lnot (T, R);
+         O.NT := Last_Not;
+         Last_Or := O;
       end Lor;
 
       --  lor_exclusive, 278: a + b, for terms that are not both one.
@@ -270,7 +322,8 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then (if E.St = CE.Running then Xor_Ok (A, B, R)))
       is
       begin
          Add (A, B, R);
@@ -285,14 +338,25 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    Ch_Ok (Last_Ch, X, Y, Z, R, Cx)))
       is
          XY, NX, T : Value;
+         C : Ch_Rec := Last_Ch with Ghost => Proof_Only;
       begin
          Land (X, Y, XY);
+         C.XY := CE.Last_Times;
+         C.VXY := XY;
          Lnot (X, NX);
+         C.NX := Last_Not;
+         C.VNX := NX;
          Land (NX, Z, T);
+         C.T := CE.Last_Times;
+         C.VT := T;
          Lor_Exclusive (XY, T, R);
+         Last_Ch := C;
       end LCh;
 
       --  lMaj, 293 to 299: x y + (x + y) z.
@@ -304,19 +368,34 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    Maj_Ok (Last_Maj, X, Y, Z, R, Cx)))
       is
          P, G, T : Value;
+         M : Maj_Rec := Last_Maj with Ghost => Proof_Only;
       begin
          Lxor (X, Y, P);
+         M.VP := P;
          Land (X, Y, G);
+         M.G := CE.Last_Times;
+         M.VG := G;
          Land (P, Z, T);
+         M.T := CE.Last_Times;
+         M.VT := T;
          Lor_Exclusive (G, T, R);
+         Last_Maj := M;
       end LMaj;
 
       --  vbit, 778 to 784: the low N bits of V as constants.
       procedure Vbit (V : Unsigned_64; A : out Bit_Vector)
-      with Post => All_Valid (A)
+      with Post =>
+             (Proof_Only =>
+                All_Valid (A)
+                and then
+                (for all I in A'Range =>
+                   CV.Same_Value (A (I), VBit_Of (V, I - A'First))))
       is
       begin
          A := [others => CV.Zero_Value];
@@ -326,6 +405,10 @@ package body Catalogue_Hash is
                            else False));
             pragma Loop_Invariant
               (for all J in A'First .. I => CV.Valid (A (J)));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all J in A'First .. I =>
+                    CV.Same_Value (A (J), VBit_Of (V, J - A'First))));
          end loop;
       end Vbit;
 
@@ -339,26 +422,65 @@ package body Catalogue_Hash is
                  and then A'Last < Natural'Last
                  and then B'Last < Natural'Last
                  and then I0 >= A'First and then I0 >= B'First
-                 and then I1 <= A'Last + 1 and then I1 <= B'Last + 1),
+                 and then I1 <= A'Last + 1 and then I1 <= B'Last + 1
+                 and then I1 <= Red_Pos'Last),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R)),
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running and then I0 < I1 then
+                    Eq_Ok (Last_Eq, I0, I1, A, B, Cx)
+                    and then CV.Same_Value (Last_Eq (I1) (I0).R, R))),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Ok);
          X, L, H : Value;
          Im      : Natural;
+         Lo      : Eq_Table := Last_Eq with Ghost => Proof_Only;
+         C       : Eq_Cell := No_Eq_Cell with Ghost => Proof_Only;
       begin
          if I1 <= I0 then
             R := Bit (True);
          elsif I1 = I0 + 1 then
             Lxor (A (I0), B (I0), X);
+            C.VX := X;
             Lnot (X, R);
+            C.N := Last_Not;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then Eq_Leaf_Ok (C, A (I0), B (I0))));
+            Lemma_Eq_Leaf (Last_Eq, I0, C, A, B, Cx);
+            Last_Eq := Eq_Put (Last_Eq, I0, I1, C);
          else
             Im := I0 + (I1 - I0) / 2;
             Eq_Reduce (I0, Im, A, B, L);
+            Lo := Last_Eq;
             Eq_Reduce (Im, I1, A, B, H);
             Land (L, H, R);
+            C.T := CE.Last_Times;
+            C.L := L;
+            C.H := H;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Eq_Ok (Lo, I0, Im, A, B, Cx)
+                    and then Eq_Ok (Last_Eq, Im, I1, A, B, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Eq_Node_Ok (C, Lo (Im) (I0), Last_Eq (I1) (Im), Cx)));
+            Lemma_Eq_Node (Lo, Last_Eq, I0, Im, I1, C, A, B, Cx);
+            Last_Eq := Eq_Merge (Lo, Last_Eq, I0, Im, I1, C);
          end if;
       end Eq_Reduce;
 
@@ -372,28 +494,94 @@ package body Catalogue_Hash is
                  and then A'Last < Natural'Last
                  and then B'Last < Natural'Last
                  and then I0 >= A'First and then I0 >= B'First
-                 and then I1 <= A'Last + 1 and then I1 <= B'Last + 1),
+                 and then I1 <= A'Last + 1 and then I1 <= B'Last + 1
+                 and then I1 <= Red_Pos'Last),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (Eq) and then CV.Valid (Lt)),
+                 and then CV.Valid (Eq) and then CV.Valid (Lt)
+                 and then
+                 (if E.St = CE.Running then
+                    Lt_Ok (Last_Lt, I0, I1, A, B, Cx)
+                    and then CV.Same_Value (Last_Lt (I1) (I0).Eq, Eq)
+                    and then CV.Same_Value (Last_Lt (I1) (I0).Lt, Lt))),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Ok);
          Eq0, Lt0, Eq1, Lt1, T, AXB, NA : Value;
          Im : Natural;
+         Lo : Lt_Table := Last_Lt with Ghost => Proof_Only;
+         C  : Lt_Cell := No_Lt_Cell with Ghost => Proof_Only;
       begin
          if I1 - I0 > 1 then
             Im := I0 + (I1 - I0) / 2;
             Lt_Reduce (I0, Im, A, B, Eq0, Lt0);
+            Lo := Last_Lt;
             Lt_Reduce (Im, I1, A, B, Eq1, Lt1);
             Land (Eq1, Eq0, Eq);
+            C.TE := CE.Last_Times;
             Land (Eq1, Lt0, T);
+            C.TL := CE.Last_Times;
             Lor_Exclusive (Lt1, T, Lt);
+            C.E0 := Eq0;
+            C.L0 := Lt0;
+            C.E1 := Eq1;
+            C.L1 := Lt1;
+            C.VT := T;
+            C.Eq := Eq;
+            C.Lt := Lt;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Lt_Ok (Lo, I0, Im, A, B, Cx)
+                    and then Lt_Ok (Last_Lt, Im, I1, A, B, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Lt_Node_Ok (C, Lo (Im) (I0), Last_Lt (I1) (Im), Cx)));
+            Lemma_Lt_Node (Lo, Last_Lt, I0, Im, I1, C, A, B, Cx);
+            Last_Lt := Lt_Merge (Lo, Last_Lt, I0, Im, I1, C);
+            pragma Assert
+              (Proof_Only =>
+                 CV.Same_Value (Last_Lt (I1) (I0).Eq, C.Eq)
+                 and then CV.Same_Value (Last_Lt (I1) (I0).Lt, C.Lt));
+            pragma Assert
+              (Proof_Only =>
+                 CV.Same_Value (Last_Lt (I1) (I0).Eq, Eq)
+                 and then CV.Same_Value (Last_Lt (I1) (I0).Lt, Lt));
          else
             Lxor (A (I0), B (I0), AXB);
+            C.VX := AXB;
             Lnot (A (I0), NA);
+            C.NA := Last_Not;
+            C.VNA := NA;
             Lnot (AXB, Eq);
+            C.NE := Last_Not;
             Land (NA, B (I0), Lt);
+            C.TL := CE.Last_Times;
+            C.Eq := Eq;
+            C.Lt := Lt;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Lt_Leaf_Ok (C, A (I0), B (I0), Cx)));
+            Lemma_Lt_Leaf (Last_Lt, I0, C, A, B, Cx);
+            Last_Lt := Lt_Put (Last_Lt, I0, I1, C);
+            pragma Assert
+              (Proof_Only =>
+                 CV.Same_Value (Last_Lt (I1) (I0).Eq, C.Eq)
+                 and then CV.Same_Value (Last_Lt (I1) (I0).Lt, C.Lt));
+            pragma Assert
+              (Proof_Only =>
+                 CV.Same_Value (Last_Lt (I1) (I0).Eq, Eq)
+                 and then CV.Same_Value (Last_Lt (I1) (I0).Lt, Lt));
          end if;
       end Lt_Reduce;
 
@@ -402,16 +590,19 @@ package body Catalogue_Hash is
       with Pre  =>
               (Proof_Only =>
                  Ok and then Wit and then All_Valid (A) and then A'First = 0
-                 and then A'Last in 0 .. 63),
+                 and then A'Last = 7),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then Veq_Ok (Last_Veq, A, V, R, Cx)))
       is
          B : Bit_Vector (0 .. A'Last);
       begin
          Vbit (V, B);
          Eq_Reduce (0, A'Last + 1, A, B, R);
+         Last_Veq := (B => B, Tb => Last_Eq);
       end Veq;
 
       --  vlt, 934 to 937: A below B.
@@ -420,11 +611,15 @@ package body Catalogue_Hash is
               (Proof_Only =>
                  Ok and then Wit and then All_Valid (A) and then All_Valid (B)
                  and then A'First = 0 and then B'First = 0
-                 and then A'Last = B'Last and then A'Last < 64),
+                 and then A'Last = 7 and then B'Last = 7),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    Lt_Ok (Last_Lt, 0, 8, A, B, Cx)
+                    and then CV.Same_Value (Last_Lt (8) (0).Lt, R)))
       is
          Eq : Value;
       begin
@@ -440,29 +635,46 @@ package body Catalogue_Hash is
       with Pre  =>
               (Proof_Only =>
                  Ok and then Wit and then All_Valid (A) and then A'First = 0
-                 and then A'Last < 64),
+                 and then A'Last = 7),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then Vleq_Ok (Last_Vleq, A, V, R, Cx)))
       is
          B : Bit_Vector (0 .. A'Last);
          T : Value;
+         Q : Vleq_Rec := Last_Vleq with Ghost => Proof_Only;
       begin
          Vbit (V, B);
          Vlt (B, A, T);
+         Q.B := B;
+         Q.Tb := Last_Lt;
+         Q.VT := T;
          Lnot (T, R);
+         Q.N := Last_Not;
+         Last_Vleq := Q;
       end Vleq;
 
       --  assert1, 192 to 195.
       procedure Assert1 (X : Value)
       with Pre  => (Proof_Only => Ok and then Wit and then CV.Valid (X)),
-           Post => (Proof_Only => Ok and then Wit and then Kept (E.St'Old))
+           Post =>
+             (Proof_Only =>
+                Ok and then Wit and then Kept (E.St'Old)
+                and then
+                (if E.St = CE.Running then A1_Ok (Last_A1, X, Cx)))
       is
          T : Value;
+         R : A1_Rec := No_A1 with Ghost => Proof_Only;
       begin
          Lnot (X, T);
+         R.N := Last_Not;
+         R.VT := T;
          Assert0 (T);
+         R.A := CE.Last_Assert;
+         Last_A1 := R;
       end Assert1;
 
       --  assert_eq, 201 to 203.
@@ -472,12 +684,16 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Kept (E.St'Old))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then AEq_Ok (Last_AEq, A, B, Cx)))
       is
          T : Value;
       begin
          Lxor (A, B, T);
+         Last_AEq.VT := T;
          Assert0 (T);
+         Last_AEq.A := CE.Last_Assert;
       end Assert_Eq;
 
       --  assert_implies, 204 to 206, with limplies, 272 to 275.
@@ -487,13 +703,22 @@ package body Catalogue_Hash is
                  Ok and then Wit and then CV.Valid (A) and then CV.Valid (B)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Kept (E.St'Old))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then Imp_Ok (Last_Imp, A, B, Cx)))
       is
          NA, T : Value;
+         R : Imp_Rec := Last_Imp with Ghost => Proof_Only;
       begin
          Lnot (A, NA);
+         R.NA := Last_Not;
+         R.VNA := NA;
          Lor (NA, B, T);
+         R.O := Last_Or;
+         R.VT := T;
          Assert1 (T);
+         R.A1 := Last_A1;
+         Last_Imp := R;
       end Assert_Implies;
 
       --  assert_is_bit, 218 to 221: v - v v = 0.
@@ -857,6 +1082,96 @@ package body Catalogue_Hash is
         (Trace_Size * Bk + Off)
       with Pre => Bk < Max_Blocks and then Off <= Trace_Size - 8;
 
+      --  The three loops below run at the end of Run, apart, so that the
+      --  provers see only their own facts.
+
+      --  assert_hash, flatsha256_circuit.h 245 to 250: Bt times the bits
+      --  of block Bk's state word I, added into Sel.
+      procedure Select_Word
+        (Bt : Value; Bk, I : Natural; Sel : in out Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bits_Kept and then CV.Valid (Bt)
+                 and then Sel'First = 0 and then Sel'Last = 63
+                 and then All_Valid (Sel)
+                 and then Bk < Max_Blocks and then I < 8),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bits_Kept and then Kept (E.St'Old)
+                 and then All_Valid (Sel))
+      is
+         M, S : Value;
+      begin
+         for Q in 0 .. 7 loop
+            pragma Loop_Invariant (Ok and then All_Valid (Sel));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Bits_Kept and then Kept (E.St'Loop_Entry));
+            Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * I)
+                            + Q),
+                   M);
+            if Bk = 0 then
+               Sel (8 * I + Q) := M;
+            else
+               Add (Sel (8 * I + Q), M, S);
+               Sel (8 * I + Q) := S;
+            end if;
+         end loop;
+      end Select_Word;
+
+      --  find_len, flatsha256_circuit.h 286 to 293, for block I: whether
+      --  the block is the last, Isblk, then the bits of the length bytes of
+      --  the block, times Isblk, added into Ln.
+      procedure Length_Block
+        (I : Natural; Nb : Bit_Vector; Ln : in out Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bits_Kept
+                 and then Nb'First = 0 and then Nb'Last = 7
+                 and then All_Valid (Nb)
+                 and then Ln'First = 0 and then Ln'Last = 63
+                 and then All_Valid (Ln) and then I < Max_Blocks),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bits_Kept and then Kept (E.St'Old)
+                 and then All_Valid (Ln))
+      is
+         BB   : Byte_Bits;
+         Isblk, T, S : Value;
+      begin
+         Veq (Nb, Unsigned_64 (I + 1), Isblk);
+         for J in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then All_Valid (Ln) and then CV.Valid (Isblk));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Bits_Kept and then Kept (E.St'Loop_Entry));
+            Byte_At (64 * I + 63 - J / 8, BB);
+            Land (Isblk, BB (J mod 8), T);
+            Lor_Exclusive (Ln (J), T, S);
+            Ln (J) := S;
+         end loop;
+      end Length_Block;
+
+      --  find_len, 294: each bit of the length asserted a bit.
+      procedure Length_Bits (Ln : Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bits_Kept and then All_Valid (Ln)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bits_Kept and then Kept (E.St'Old))
+      is
+      begin
+         for J in Ln'Range loop
+            pragma Loop_Invariant (Ok);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Bits_Kept and then Kept (E.St'Loop_Entry));
+            Assert_Is_Bit (Ln (J));
+         end loop;
+      end Length_Bits;
+
       ----------------------------------------------------------------
       --  FlatSHA256Circuit, lib/circuits/sha/flatsha256_circuit.h
       ----------------------------------------------------------------
@@ -1132,7 +1447,7 @@ package body Catalogue_Hash is
       end loop;
       declare
          Sel : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
-         Bt, M, S : Value;
+         Bt : Value;
          Hj : Word;
       begin
          for Bk in 0 .. Max_Blocks - 1 loop
@@ -1143,23 +1458,13 @@ package body Catalogue_Hash is
             pragma Loop_Invariant (Proof_Only => Bits_Kept);
             Veq (Nb, Unsigned_64 (Bk + 1), Bt);
             for I in 0 .. 7 loop
-               for Q in 0 .. 7 loop
-                  pragma Loop_Invariant
-                    (Ok and then Pows /= null and then Block_Ok (Bl)
-                     and then All_Valid (Sel) and then All_Valid (Nb)
-                     and then CV.Valid (Bt));
-                  pragma Loop_Invariant (Proof_Only => Wit);
-                  pragma Loop_Invariant (Proof_Only => Bits_Kept);
-                  Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * I)
-                                  + Q),
-                         M);
-                  if Bk = 0 then
-                     Sel (8 * I + Q) := M;
-                  else
-                     Add (Sel (8 * I + Q), M, S);
-                     Sel (8 * I + Q) := S;
-                  end if;
-               end loop;
+               pragma Loop_Invariant
+                 (Ok and then Pows /= null and then Block_Ok (Bl)
+                  and then All_Valid (Sel) and then All_Valid (Nb)
+                  and then CV.Valid (Bt));
+               pragma Loop_Invariant (Proof_Only => Wit);
+               pragma Loop_Invariant (Proof_Only => Bits_Kept);
+               Select_Word (Bt, Bk, I, Sel);
             end loop;
          end loop;
          for J in 0 .. 7 loop
@@ -1228,7 +1533,6 @@ package body Catalogue_Hash is
       --  checks of extract_vind, mdoc_hash.h 299 to 312.
       declare
          Ln : Bit_Vector (0 .. 63) := [others => Bit (False)];
-         Isblk, T, S : Value;
       begin
          for I in 0 .. Max_Blocks - 1 loop
             pragma Loop_Invariant
@@ -1236,28 +1540,9 @@ package body Catalogue_Hash is
                and then All_Valid (Nb) and then All_Valid (Ln));
             pragma Loop_Invariant (Proof_Only => Wit);
             pragma Loop_Invariant (Proof_Only => Bits_Kept);
-            Veq (Nb, Unsigned_64 (I + 1), Isblk);
-            for J in 0 .. 63 loop
-               pragma Loop_Invariant
-                 (Ok and then Pows /= null and then Block_Ok (Bl)
-                  and then All_Valid (Nb) and then All_Valid (Ln)
-                  and then CV.Valid (Isblk));
-               pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
-               Byte_At (64 * I + 63 - J / 8, BB);
-               Land (Isblk, BB (J mod 8), T);
-               Lor_Exclusive (Ln (J), T, S);
-               Ln (J) := S;
-            end loop;
+            Length_Block (I, Nb, Ln);
          end loop;
-         for J in 0 .. 63 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl)
-               and then All_Valid (Ln));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
-            Assert_Is_Bit (Ln (J));
-         end loop;
+         Length_Bits (Ln);
          for J in 0 .. 63 loop
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl)
@@ -1346,6 +1631,700 @@ package body Catalogue_Hash is
       pragma Assert (Gadgets.Bits.Bit_Assertion (Vv) = GF2_128.Zero);
       Gadgets.Bits.Lemma_Output_Is_Bit (Vv);
    end Lemma_Is_Bit_At;
+
+   ---------------------------
+   -- The logic gadgets at V --
+   ---------------------------
+
+   --  Zero and one differ, and one plus one is zero (characteristic 2).
+   procedure Lemma_Zero_One
+   with Ghost => Proof_Only, Global => null,
+        Post => not SA.Same (SA.Zero, SA.One)
+                and then SA.Same (SA."+" (SA.One, SA.One), SA.Zero);
+
+   procedure Lemma_Zero_One is
+   begin
+      pragma Assert (GF2_128.Zero /= GF2_128.One);
+      Field_GF2_128.Laws.Lemma_Not_Same (GF2_128.Zero, GF2_128.One);
+      SA.Lemma_Ops_Def (SA.One, SA.One);
+      pragma Assert (GF2_128.Add (GF2_128.One, GF2_128.One) = GF2_128.Zero);
+      Field_GF2_128.Laws.Lemma_Same
+        (GF2_128.Add (GF2_128.One, GF2_128.One), GF2_128.Zero);
+   end Lemma_Zero_One;
+
+   procedure Lemma_Not_B (A, R : SA.Element) is
+      M1 : constant SA.Element := SA.Neg (SA.One);
+   begin
+      Lemma_Zero_One;
+      if SA.Same (A, SA.Zero) then
+         SA.RL.Lemma_Mul_Zero (M1);
+         SA.Lemma_Add_Zero (SA.One);
+         pragma Assert (SA.Same (R, SA.One));
+      else
+         SA.Lemma_Mul_One (M1);
+         SA.Lemma_Add_Neg (SA.One);
+         pragma Assert (SA.Same (R, SA.Zero));
+      end if;
+   end Lemma_Not_B;
+
+   procedure Lemma_And_B (A, B, R : SA.Element) is
+   begin
+      Lemma_Zero_One;
+      if SA.Same (B, SA.Zero) then
+         SA.RL.Lemma_Mul_Zero (A);
+         pragma Assert (SA.Same (R, SA.Zero));
+      else
+         SA.Lemma_Mul_One (A);
+         pragma Assert (SA.Same (R, A));
+      end if;
+   end Lemma_And_B;
+
+   procedure Lemma_Xor_B (A, B, R : SA.Element) is
+   begin
+      Lemma_Zero_One;
+      if SA.Same (B, SA.Zero) then
+         SA.Lemma_Add_Zero (A);
+         pragma Assert (SA.Same (R, A));
+      elsif SA.Same (A, SA.Zero) then
+         SA.RL.Lemma_Zero_Add (B);
+         pragma Assert (SA.Same (R, SA.One));
+      else
+         pragma Assert (SA.Same (R, SA.Zero));
+      end if;
+   end Lemma_Xor_B;
+
+   procedure Lemma_Not_At (N : Not_Rec; X, R : CVG.Value;
+                           V : SA.Element_Array)
+   is
+   begin
+      CV.Lemma_Scaled (N.Ng, SA.Neg (SA.One), X, V);
+      CV.Lemma_Sum (R, CV.Const (SA.One), N.Ng, V);
+      pragma Assert (CV.Is_Const (CV.Const (SA.One)));
+      pragma Assert (CV.Const_Of (CV.Const (SA.One)) = SA.One);
+      CV.Lemma_Const_Value (CV.Const (SA.One), V);
+      pragma Assert
+        (SA.Same (CV.EvalV (R, V),
+                  SA."+" (SA.One, SA."*" (SA.Neg (SA.One),
+                                          CV.EvalV (X, V)))));
+      Lemma_Not_B (CV.EvalV (X, V), CV.EvalV (R, V));
+   end Lemma_Not_At;
+
+   procedure Lemma_And_At
+     (T : CE.Times_Rec; X, Y, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+   begin
+      CE.Lemma_Times_At (T, Cx, V);
+      CV.Lemma_EvalV_Cong (T.X, X, V);
+      CV.Lemma_EvalV_Cong (T.Y, Y, V);
+      CV.Lemma_EvalV_Cong (T.R, R, V);
+      pragma Assert
+        (SA.Same (CV.EvalV (R, V),
+                  SA."*" (CV.EvalV (X, V), CV.EvalV (Y, V))));
+      Lemma_And_B (CV.EvalV (X, V), CV.EvalV (Y, V), CV.EvalV (R, V));
+   end Lemma_And_At;
+
+   procedure Lemma_Xor_At (X, Y, R : CVG.Value; V : SA.Element_Array) is
+   begin
+      CV.Lemma_Sum (R, X, Y, V);
+      Lemma_Xor_B (CV.EvalV (X, V), CV.EvalV (Y, V), CV.EvalV (R, V));
+   end Lemma_Xor_At;
+
+   procedure Lemma_Or_At
+     (O : Or_Rec; A, B, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+   begin
+      Lemma_Not_At (O.NA, A, O.VA, V);
+      Lemma_Not_At (O.NB, B, O.VB, V);
+      Lemma_And_At (O.T, O.VA, O.VB, O.VT, Cx, V);
+      Lemma_Not_At (O.NT, O.VT, R, V);
+   end Lemma_Or_At;
+
+   procedure Lemma_Ch_At
+     (C : Ch_Rec; X, Y, Z, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+   begin
+      Lemma_And_At (C.XY, X, Y, C.VXY, Cx, V);
+      Lemma_Not_At (C.NX, X, C.VNX, V);
+      Lemma_And_At (C.T, C.VNX, Z, C.VT, Cx, V);
+      Lemma_Xor_At (C.VXY, C.VT, R, V);
+   end Lemma_Ch_At;
+
+   procedure Lemma_Maj_At
+     (M : Maj_Rec; X, Y, Z, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+   begin
+      Lemma_Xor_At (X, Y, M.VP, V);
+      Lemma_And_At (M.G, X, Y, M.VG, Cx, V);
+      Lemma_And_At (M.T, M.VP, Z, M.VT, Cx, V);
+      Lemma_Xor_At (M.VG, M.VT, R, V);
+   end Lemma_Maj_At;
+
+   procedure Lemma_A1_At
+     (R : A1_Rec; X : CVG.Value; Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      Lemma_Not_At (R.N, X, R.VT, V);
+      CE.Lemma_Done_At (R.A, R.VT, Cx, V);
+      Lemma_Zero_One;
+      pragma Assert (not B_Of (CV.EvalV (R.VT, V)));
+   end Lemma_A1_At;
+
+   procedure Lemma_AEq_At
+     (R : AEq_Rec; A, B : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+      Va : constant SA.Element := CV.EvalV (A, V);
+      Vb : constant SA.Element := CV.EvalV (B, V);
+   begin
+      CV.Lemma_Sum (R.VT, A, B, V);
+      CE.Lemma_Done_At (R.A, R.VT, Cx, V);
+      pragma Assert (SA.Same (SA."+" (Va, Vb), SA.Zero));
+      SA.RL.Lemma_Neg_Unique (Va, Vb);
+      --  In characteristic 2, -a is a.
+      SA.Lemma_Ops_Def (Va, Va);
+      pragma Assert (GF2_128.Neg (Va) = Va);
+      Field_GF2_128.Laws.Lemma_Same (GF2_128.Neg (Va), Va);
+      pragma Assert (SA.Same (SA.Neg (Va), Va));
+   end Lemma_AEq_At;
+
+   procedure Lemma_Imp_At
+     (R : Imp_Rec; A, B : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+   begin
+      Lemma_Not_At (R.NA, A, R.VNA, V);
+      Lemma_Or_At (R.O, R.VNA, B, R.VT, Cx, V);
+      Lemma_A1_At (R.A1, R.VT, Cx, V);
+   end Lemma_Imp_At;
+
+   ---------------------------------
+   -- The comparisons, by halves --
+   ---------------------------------
+
+   procedure Lemma_Eq_Step
+     (Tb : Eq_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is null;
+
+   procedure Lemma_Lt_Step
+     (Tb : Lt_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is null;
+
+   procedure Lemma_Eq_Hi_Cells
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Node_Ok);
+   begin
+      null;
+   end Lemma_Eq_Hi_Cells;
+
+   procedure Lemma_Eq_Node_Cells
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Node_Ok);
+   begin
+      null;
+   end Lemma_Eq_Node_Cells;
+
+   procedure Lemma_Eq_Leaf
+     (Tb : Eq_Table; I0 : Red_Pos; C : Eq_Cell; A, B : Bit_Vector;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Node_Ok);
+   begin
+      Lemma_Eq_Step (Eq_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A, B, Cx);
+   end Lemma_Eq_Leaf;
+
+   procedure Lemma_Eq_Node
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Node_Ok);
+   begin
+      Lemma_Eq_Lo (Lo, Hi, I0, Im, I1, C, I0, Im, A, B, Cx);
+      Lemma_Eq_Hi (Lo, Hi, I0, Im, I1, C, Im, I1, A, B, Cx);
+      Lemma_Eq_Node_Cells (Lo, Hi, I0, Im, I1, C, Cx);
+      Lemma_Eq_Step (Eq_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A, B, Cx);
+   end Lemma_Eq_Node;
+
+   procedure Lemma_Lt_Hi_Cells
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Node_Ok);
+   begin
+      --  A cell at a time: the three cells are large records, and the
+      --  provers do not find the three identities at once. Row I1 of
+      --  the merge is Hi's with C at column I0, read in two steps; the
+      --  columns here are above I0.
+      if J1 /= J0 + 1 then
+         declare
+            M  : constant Lt_Table := Lt_Merge (Lo, Hi, I0, Im, I1, C);
+            Jm : constant Red_Pos := Mid (J0, J1);
+            S  : constant Lt_Row := Lt_Set (Hi (I1), I0, C);
+         begin
+            pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
+            pragma Assert (J0 /= I0 and then Jm /= I0);
+            if J1 = I1 then
+               pragma Assert
+                 (Lt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Lt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+               pragma Assert
+                 (Lt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
+               pragma Assert
+                 (Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
+                  = Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            else
+               pragma Assert
+                 (Lt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            end if;
+            pragma Assert
+              (Lt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
+               = Lt_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
+                             Cx));
+         end;
+      end if;
+   end Lemma_Lt_Hi_Cells;
+
+   procedure Lemma_Lt_Node_Cells
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Node_Ok);
+   begin
+      --  A cell at a time, as in Lemma_Lt_Hi_Cells.
+      pragma Assert
+        (Lt_Node_Ok
+           (Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+            Lt_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Lt_Node_Ok
+             (C, Lt_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+              Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx));
+      pragma Assert
+        (Lt_Node_Ok
+           (C, Lt_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Lt_Node_Ok
+             (C, Lo (Im) (I0), Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+              Cx));
+      --  Row I1 of the merge is Hi's with C at column I0; Im is not I0.
+      pragma Assert (Im /= I0);
+      pragma Assert
+        (Lt_Node_Ok
+           (C, Lo (Im) (I0), Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+            Cx)
+         = Lt_Node_Ok
+             (C, Lo (Im) (I0), Lt_Set (Hi (I1), I0, C) (Im), Cx));
+      pragma Assert
+        (Lt_Node_Ok
+           (C, Lo (Im) (I0), Lt_Set (Hi (I1), I0, C) (Im), Cx)
+         = Lt_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx));
+   end Lemma_Lt_Node_Cells;
+
+   procedure Lemma_Lt_Leaf
+     (Tb : Lt_Table; I0 : Red_Pos; C : Lt_Cell; A, B : Bit_Vector;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Node_Ok);
+   begin
+      Lemma_Lt_Step (Lt_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A, B, Cx);
+   end Lemma_Lt_Leaf;
+
+   procedure Lemma_Lt_Node
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Node_Ok);
+   begin
+      Lemma_Lt_Lo (Lo, Hi, I0, Im, I1, C, I0, Im, A, B, Cx);
+      Lemma_Lt_Hi (Lo, Hi, I0, Im, I1, C, Im, I1, A, B, Cx);
+      Lemma_Lt_Node_Cells (Lo, Hi, I0, Im, I1, C, Cx);
+      Lemma_Lt_Step (Lt_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A, B, Cx);
+   end Lemma_Lt_Node;
+
+   procedure Lemma_Eq_Lo
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Eq_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), A, B, Cx);
+         Lemma_Eq_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, A, B, Cx);
+      end if;
+      Lemma_Eq_Step (Lo, J0, J1, A, B, Cx);
+      Lemma_Eq_Step (Eq_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
+   end Lemma_Eq_Lo;
+
+   procedure Lemma_Eq_Hi
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eq_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Eq_Hi (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), A, B, Cx);
+         Lemma_Eq_Hi (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, A, B, Cx);
+      end if;
+      Lemma_Eq_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      Lemma_Eq_Step (Hi, J0, J1, A, B, Cx);
+      Lemma_Eq_Step (Eq_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
+   end Lemma_Eq_Hi;
+
+   procedure Lemma_Lt_Lo
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Lt_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), A, B, Cx);
+         Lemma_Lt_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, A, B, Cx);
+      end if;
+      Lemma_Lt_Step (Lo, J0, J1, A, B, Cx);
+      Lemma_Lt_Step (Lt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
+   end Lemma_Lt_Lo;
+
+   procedure Lemma_Lt_Hi
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Lt_Hi (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), A, B, Cx);
+         Lemma_Lt_Hi (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, A, B, Cx);
+      end if;
+      Lemma_Lt_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      Lemma_Lt_Step (Hi, J0, J1, A, B, Cx);
+      Lemma_Lt_Step (Lt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
+   end Lemma_Lt_Hi;
+
+   procedure Lemma_Eq_At
+     (Tb : Eq_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+      C : constant Eq_Cell := Tb (I1) (I0);
+   begin
+      if I1 = I0 + 1 then
+         Lemma_Xor_At (A (I0), B (I0), C.VX, V);
+         Lemma_Not_At (C.N, C.VX, C.R, V);
+         pragma Assert
+           (Eq_Of (A, B, I0, I1, V)
+            = (B_Of (CV.EvalV (A (I0), V)) = B_Of (CV.EvalV (B (I0), V))));
+      else
+         declare
+            Im : constant Red_Pos := Mid (I0, I1);
+         begin
+            Lemma_Eq_At (Tb, I0, Im, A, B, Cx, V);
+            Lemma_Eq_At (Tb, Im, I1, A, B, Cx, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).R, C.L, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).R, C.H, V);
+            Lemma_And_At (C.T, C.L, C.H, C.R, Cx, V);
+            pragma Assert
+              (Eq_Of (A, B, I0, I1, V)
+               = (Eq_Of (A, B, I0, Im, V) and then Eq_Of (A, B, Im, I1, V)));
+         end;
+      end if;
+   end Lemma_Eq_At;
+
+   procedure Lemma_Lt_Split
+     (A, B : Bit_Vector; I0, Im, I1 : Red_Pos; V : SA.Element_Array)
+   is
+   begin
+      pragma Assert
+        (Eq_Of (A, B, I0, I1, V)
+         = (Eq_Of (A, B, I0, Im, V) and then Eq_Of (A, B, Im, I1, V)));
+
+      --  Below in the high half: the two halves do not agree there.
+      for K in Im .. I1 - 1 loop
+         pragma Loop_Invariant
+           (for all J in Im .. K - 1 =>
+              (if Lt_At (A, B, J, I1, V) then
+                 not Eq_Of (A, B, Im, I1, V)
+                 and then Lt_Of (A, B, I0, I1, V)));
+         if Lt_At (A, B, K, I1, V) then
+            pragma Assert
+              (B_Of (CV.EvalV (A (K), V)) /= B_Of (CV.EvalV (B (K), V)));
+            pragma Assert (not Eq_Of (A, B, Im, I1, V));
+            pragma Assert (Lt_Of (A, B, I0, I1, V));
+         end if;
+      end loop;
+
+      --  Below in the low half, the high half agreeing.
+      for K in I0 .. Im - 1 loop
+         pragma Loop_Invariant
+           (for all J in I0 .. K - 1 =>
+              (if Lt_At (A, B, J, Im, V) and then Eq_Of (A, B, Im, I1, V)
+               then Lt_Of (A, B, I0, I1, V)));
+         if Lt_At (A, B, K, Im, V) and then Eq_Of (A, B, Im, I1, V) then
+            pragma Assert
+              (Eq_Of (A, B, K + 1, I1, V)
+               = (Eq_Of (A, B, K + 1, Im, V)
+                  and then Eq_Of (A, B, Im, I1, V)));
+            pragma Assert (Lt_At (A, B, K, I1, V));
+            pragma Assert (Lt_Of (A, B, I0, I1, V));
+         end if;
+      end loop;
+
+      --  Conversely, the witness of the whole range is in one half.
+      for K in I0 .. I1 - 1 loop
+         pragma Loop_Invariant
+           (for all J in I0 .. K - 1 =>
+              (if Lt_At (A, B, J, I1, V) then
+                 Lt_Of (A, B, Im, I1, V)
+                 or else (Eq_Of (A, B, Im, I1, V)
+                          and then Lt_Of (A, B, I0, Im, V))));
+         if Lt_At (A, B, K, I1, V) then
+            if K >= Im then
+               pragma Assert (Lt_Of (A, B, Im, I1, V));
+            else
+               pragma Assert
+                 (Eq_Of (A, B, K + 1, I1, V)
+                  = (Eq_Of (A, B, K + 1, Im, V)
+                     and then Eq_Of (A, B, Im, I1, V)));
+               pragma Assert (Lt_At (A, B, K, Im, V));
+               pragma Assert (Lt_Of (A, B, I0, Im, V));
+            end if;
+         end if;
+      end loop;
+   end Lemma_Lt_Split;
+
+   procedure Lemma_Lt_At
+     (Tb : Lt_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+      C : constant Lt_Cell := Tb (I1) (I0);
+   begin
+      if I1 = I0 + 1 then
+         Lemma_Xor_At (A (I0), B (I0), C.VX, V);
+         Lemma_Not_At (C.NE, C.VX, C.Eq, V);
+         Lemma_Not_At (C.NA, A (I0), C.VNA, V);
+         Lemma_And_At (C.TL, C.VNA, B (I0), C.Lt, Cx, V);
+         pragma Assert
+           (Eq_Of (A, B, I0, I1, V)
+            = (B_Of (CV.EvalV (A (I0), V)) = B_Of (CV.EvalV (B (I0), V))));
+         pragma Assert (Eq_Of (A, B, I1, I1, V));
+         pragma Assert
+           (Lt_At (A, B, I0, I1, V)
+            = (not B_Of (CV.EvalV (A (I0), V))
+               and then B_Of (CV.EvalV (B (I0), V))));
+         pragma Assert (Lt_Of (A, B, I0, I1, V) = Lt_At (A, B, I0, I1, V));
+      else
+         declare
+            Im : constant Red_Pos := Mid (I0, I1);
+         begin
+            Lemma_Lt_At (Tb, I0, Im, A, B, Cx, V);
+            Lemma_Lt_At (Tb, Im, I1, A, B, Cx, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).Eq, C.E0, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).Lt, C.L0, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).Eq, C.E1, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).Lt, C.L1, V);
+            Lemma_And_At (C.TE, C.E1, C.E0, C.Eq, Cx, V);
+            Lemma_And_At (C.TL, C.E1, C.L0, C.VT, Cx, V);
+            Lemma_Xor_At (C.L1, C.VT, C.Lt, V);
+            Lemma_Lt_Split (A, B, I0, Im, I1, V);
+         end;
+      end if;
+   end Lemma_Lt_At;
+
+   procedure Lemma_Const_Bits
+     (B : Bit8; N : Interfaces.Unsigned_64; V : SA.Element_Array)
+   is
+   begin
+      Lemma_Zero_One;
+      for I in 0 .. 7 loop
+         pragma Loop_Invariant
+           (for all J in 0 .. I - 1 =>
+              Is_B (CV.EvalV (B (J), V))
+              and then B_Of (CV.EvalV (B (J), V)) = Bit_Set (N, J));
+         CV.Lemma_EvalV_Cong (B (I), VBit_Of (N, I), V);
+         if Bit_Set (N, I) then
+            pragma Assert (CV.Is_Const (CV.Const (SA.One)));
+            pragma Assert (CV.Const_Of (CV.Const (SA.One)) = SA.One);
+            CV.Lemma_Const_Value (CV.Const (SA.One), V);
+            pragma Assert (SA.Same (CV.EvalV (B (I), V), SA.One));
+         else
+            pragma Assert (CV.Const (SA.Zero) = CV.Zero_Value);
+            CV.Lemma_Const_Value (CV.Zero_Value, V);
+            pragma Assert (SA.Same (CV.EvalV (B (I), V), SA.Zero));
+         end if;
+      end loop;
+   end Lemma_Const_Bits;
+
+   procedure Lemma_Veq_At
+     (Q : Veq_Rec; A : Bit8; N : Interfaces.Unsigned_64; R : CVG.Value;
+      Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      Lemma_Const_Bits (Q.B, N, V);
+      Lemma_Eq_At (Q.Tb, 0, 8, A, Q.B, Cx, V);
+      CV.Lemma_EvalV_Cong (Q.Tb (8) (0).R, R, V);
+   end Lemma_Veq_At;
+
+   procedure Lemma_Vleq_At
+     (Q : Vleq_Rec; A : Bit8; N : Interfaces.Unsigned_64; R : CVG.Value;
+      Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      Lemma_Const_Bits (Q.B, N, V);
+      Lemma_Lt_At (Q.Tb, 0, 8, Q.B, A, Cx, V);
+      CV.Lemma_EvalV_Cong (Q.Tb (8) (0).Lt, Q.VT, V);
+      Lemma_Not_At (Q.N, Q.VT, R, V);
+      for K in 0 .. 7 loop
+         pragma Loop_Invariant
+           (for all J in 0 .. K - 1 =>
+              Lt_At (Q.B, A, J, 8, V) = Above_At (A, N, J, V));
+         pragma Assert
+           (Eq_Of (Q.B, A, K + 1, 8, V)
+            = (for all I in K + 1 .. 7 =>
+                 B_Of (CV.EvalV (A (I), V)) = Bit_Set (N, I)));
+         pragma Assert (Lt_At (Q.B, A, K, 8, V) = Above_At (A, N, K, V));
+      end loop;
+      pragma Assert (Lt_Of (Q.B, A, 0, 8, V) = Above_Of (A, N, V));
+   end Lemma_Vleq_At;
 
    ---------------------
    -- Lemma_Hash_Bits --

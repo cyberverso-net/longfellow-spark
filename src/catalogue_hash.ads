@@ -40,6 +40,7 @@ with Catalogue_Values_GF2_128;
 with Packed_Circuits_GF2_128;
 with Sumcheck_Algebra_GF2_128;
 with Proof_Levels;
+with Interfaces;
 
 package Catalogue_Hash is
 
@@ -54,6 +55,7 @@ package Catalogue_Hash is
    use type CVG.Value;
    use type CE.Status;
    use type SA.Seg_Access;
+   use type Interfaces.Unsigned_64;
 
    type Status is
      (Accepted,
@@ -264,6 +266,847 @@ package Catalogue_Hash is
                            CF.Meaning_At (Cx.Asserts (I).B, V)),
                    SA.Zero)),
      Post   => CVG.Model_Fits and then Gadgets.Is_Bit (CVG.EvalV (B.V, V));
+
+   -------------------------------------------------------------------
+   --  The logic gadgets (lib/circuits/logic/logic.h): each instance's
+   --  record, with its ports as parameters (fixed by the caller, as the
+   --  layout gives them), and what it means at V on bits.
+   -------------------------------------------------------------------
+
+   --  The facts of the walk at V: the forms hold, the constant is one,
+   --  each entry of the assertion table has the product zero.
+   function Facts_At (Cx : CE.Context; V : SA.Element_Array)
+     return Boolean
+   is (Catalogue_Unfolding_GF2_128.Forms_Hold
+         (Cx.Pool.all, Cx.Start.all, Cx.First, V)
+       and then SA.Same (CPG.V_At (V, 0), SA.One)
+       and then
+       (for all I in Cx.Asserts'Range =>
+          SA.Same (SA."*" (CF.Meaning_At (Cx.Asserts (I).A, V),
+                           CF.Meaning_At (Cx.Asserts (I).B, V)),
+                   SA.Zero)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  A bit at V: Same as zero or one; read as a Boolean.
+   function Is_B (X : SA.Element) return Boolean is
+     (SA.Same (X, SA.Zero) or else SA.Same (X, SA.One))
+   with Ghost => Proof_Only, Global => null;
+
+   function B_Of (X : SA.Element) return Boolean is (SA.Same (X, SA.One))
+   with Ghost => Proof_Only, Global => null;
+
+   --  On bits, 1 - a is not a, a b is a and b, a + b is a xor b.
+   procedure Lemma_Not_B (A, R : SA.Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Is_B (A)
+                and then SA.Same (R, SA."+" (SA.One,
+                                             SA."*" (SA.Neg (SA.One), A))),
+        Post => Is_B (R) and then B_Of (R) = not B_Of (A);
+
+   procedure Lemma_And_B (A, B, R : SA.Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Is_B (A) and then Is_B (B)
+                and then SA.Same (R, SA."*" (A, B)),
+        Post => Is_B (R) and then B_Of (R) = (B_Of (A) and B_Of (B));
+
+   procedure Lemma_Xor_B (A, B, R : SA.Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Is_B (A) and then Is_B (B)
+                and then SA.Same (R, SA."+" (A, B)),
+        Post => Is_B (R) and then B_Of (R) = (B_Of (A) xor B_Of (B));
+
+   --  lnot, logic.h 239 to 242: 1 - x, as Sub writes it (Ng = -1 x).
+   type Not_Rec is record
+      Ng : CVG.Value;
+   end record;
+
+   function Not_Ok (N : Not_Rec; X, R : CVG.Value) return Boolean is
+     (CVG.Model_Fits
+      and then CVG.Is_Scaled (N.Ng, SA.Neg (SA.One), X)
+      and then CVG.Is_Sum (R, CVG.Const (SA.One), N.Ng))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Not_At (N : Not_Rec; X, R : CVG.Value;
+                           V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Not_Ok (N, X, R) and then Is_B (CVG.EvalV (X, V)),
+        Post => CVG.Model_Fits and then Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = not B_Of (CVG.EvalV (X, V));
+
+   --  land, 244 to 247: the product, as Times ran it.
+   function And_Ok
+     (T : CE.Times_Rec; X, Y, R : CVG.Value; Cx : CE.Context)
+      return Boolean
+   is (CE.Times_Ok (T, Cx)
+       and then CVG.Same_Value (T.X, X) and then CVG.Same_Value (T.Y, Y)
+       and then CVG.Same_Value (T.R, R))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_And_At
+     (T : CE.Times_Rec; X, Y, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then And_Ok (T, X, Y, R, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CVG.EvalV (X, V))
+                and then Is_B (CVG.EvalV (Y, V)),
+        Post => CVG.Model_Fits and then Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = (B_Of (CVG.EvalV (X, V))
+                            and B_Of (CVG.EvalV (Y, V)));
+
+   --  lxor, 258 to 263, and lor_exclusive, 278: the sum.
+   function Xor_Ok (X, Y, R : CVG.Value) return Boolean is
+     (CVG.Model_Fits and then CVG.Is_Sum (R, X, Y))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Xor_At (X, Y, R : CVG.Value; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Xor_Ok (X, Y, R)
+                and then Is_B (CVG.EvalV (X, V))
+                and then Is_B (CVG.EvalV (Y, V)),
+        Post => CVG.Model_Fits and then Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = (B_Of (CVG.EvalV (X, V))
+                            xor B_Of (CVG.EvalV (Y, V)));
+
+   --  lor, 265 to 269: not (not a and not b).
+   type Or_Rec is record
+      NA, NB, NT : Not_Rec;
+      T          : CE.Times_Rec;
+      VA, VB, VT : CVG.Value;
+   end record;
+
+   function Or_Ok
+     (O : Or_Rec; A, B, R : CVG.Value; Cx : CE.Context) return Boolean
+   is (Not_Ok (O.NA, A, O.VA) and then Not_Ok (O.NB, B, O.VB)
+       and then And_Ok (O.T, O.VA, O.VB, O.VT, Cx)
+       and then Not_Ok (O.NT, O.VT, R))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Or_At
+     (O : Or_Rec; A, B, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Or_Ok (O, A, B, R, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CVG.EvalV (A, V))
+                and then Is_B (CVG.EvalV (B, V)),
+        Post => CVG.Model_Fits and then Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = (B_Of (CVG.EvalV (A, V))
+                            or B_Of (CVG.EvalV (B, V)));
+
+   --  lCh, 286 to 290: x y + (1 - x) z.
+   type Ch_Rec is record
+      XY, T         : CE.Times_Rec;
+      NX            : Not_Rec;
+      VXY, VNX, VT  : CVG.Value;
+   end record;
+
+   function Ch_Ok
+     (C : Ch_Rec; X, Y, Z, R : CVG.Value; Cx : CE.Context) return Boolean
+   is (And_Ok (C.XY, X, Y, C.VXY, Cx)
+       and then Not_Ok (C.NX, X, C.VNX)
+       and then And_Ok (C.T, C.VNX, Z, C.VT, Cx)
+       and then Xor_Ok (C.VXY, C.VT, R))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Ch_At
+     (C : Ch_Rec; X, Y, Z, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ch_Ok (C, X, Y, Z, R, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CVG.EvalV (X, V))
+                and then Is_B (CVG.EvalV (Y, V))
+                and then Is_B (CVG.EvalV (Z, V)),
+        Post => CVG.Model_Fits and then Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = (if B_Of (CVG.EvalV (X, V))
+                            then B_Of (CVG.EvalV (Y, V))
+                            else B_Of (CVG.EvalV (Z, V)));
+
+   --  lMaj, 293 to 299: x y + (x + y) z.
+   type Maj_Rec is record
+      G, T         : CE.Times_Rec;
+      VP, VG, VT   : CVG.Value;
+   end record;
+
+   function Maj_Ok
+     (M : Maj_Rec; X, Y, Z, R : CVG.Value; Cx : CE.Context) return Boolean
+   is (Xor_Ok (X, Y, M.VP)
+       and then And_Ok (M.G, X, Y, M.VG, Cx)
+       and then And_Ok (M.T, M.VP, Z, M.VT, Cx)
+       and then Xor_Ok (M.VG, M.VT, R))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Maj_At
+     (M : Maj_Rec; X, Y, Z, R : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Maj_Ok (M, X, Y, Z, R, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CVG.EvalV (X, V))
+                and then Is_B (CVG.EvalV (Y, V))
+                and then Is_B (CVG.EvalV (Z, V)),
+        Post => CVG.Model_Fits and then Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = ((B_Of (CVG.EvalV (X, V))
+                             and B_Of (CVG.EvalV (Y, V)))
+                            or (B_Of (CVG.EvalV (X, V))
+                                and B_Of (CVG.EvalV (Z, V)))
+                            or (B_Of (CVG.EvalV (Y, V))
+                                and B_Of (CVG.EvalV (Z, V))));
+
+   --  assert1, 192 to 195: not x, required zero.
+   type A1_Rec is record
+      N  : Not_Rec;
+      VT : CVG.Value;
+      A  : CE.Assert_Done;
+   end record;
+
+   function A1_Ok (R : A1_Rec; X : CVG.Value; Cx : CE.Context)
+     return Boolean
+   is (Not_Ok (R.N, X, R.VT) and then CE.Done_Ok (R.A, R.VT, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_A1_At
+     (R : A1_Rec; X : CVG.Value; Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then A1_Ok (R, X, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CVG.EvalV (X, V)),
+        Post => CVG.Model_Fits and then B_Of (CVG.EvalV (X, V));
+
+   --  assert_eq, 201 to 203: a + b, required zero.
+   type AEq_Rec is record
+      VT : CVG.Value;
+      A  : CE.Assert_Done;
+   end record;
+
+   function AEq_Ok (R : AEq_Rec; A, B : CVG.Value; Cx : CE.Context)
+     return Boolean
+   is (Xor_Ok (A, B, R.VT) and then CE.Done_Ok (R.A, R.VT, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_AEq_At
+     (R : AEq_Rec; A, B : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then AEq_Ok (R, A, B, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then SA.Same (CVG.EvalV (A, V), CVG.EvalV (B, V));
+
+   --  assert_implies, 204 to 206: lor (lnot a, b), asserted one.
+   type Imp_Rec is record
+      NA       : Not_Rec;
+      O        : Or_Rec;
+      A1       : A1_Rec;
+      VNA, VT  : CVG.Value;
+   end record;
+
+   function Imp_Ok (R : Imp_Rec; A, B : CVG.Value; Cx : CE.Context)
+     return Boolean
+   is (Not_Ok (R.NA, A, R.VNA)
+       and then Or_Ok (R.O, R.VNA, B, R.VT, Cx)
+       and then A1_Ok (R.A1, R.VT, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Imp_At
+     (R : Imp_Rec; A, B : CVG.Value; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Imp_Ok (R, A, B, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CVG.EvalV (A, V))
+                and then Is_B (CVG.EvalV (B, V)),
+        Post => CVG.Model_Fits
+                and then (if B_Of (CVG.EvalV (A, V))
+                          then B_Of (CVG.EvalV (B, V)));
+
+   No_Not : constant Not_Rec := (Ng => CVG.Zero_Value)
+   with Ghost => Proof_Only;
+
+   No_Or : constant Or_Rec :=
+     (NA | NB | NT => No_Not, T => CE.No_Times,
+      VA | VB | VT => CVG.Zero_Value)
+   with Ghost => Proof_Only;
+
+   No_A1 : constant A1_Rec :=
+     (N => No_Not, VT => CVG.Zero_Value, A => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   --  The bits of a vector: the ports of a comparison.
+   type Bit_Vector is array (Natural range <>) of CVG.Value;
+   subtype Bit8 is Bit_Vector (0 .. 7);
+
+   --  eq_reduce and lt_reduce, logic.h 1182 to 1237: a comparison of the
+   --  bits I0 .. I1 - 1 of A and B, by halves. Every comparison of the
+   --  run is on 8 bits, so a range is within 0 .. 8. The record of a call
+   --  is a table with a cell for each range of its recursion, the cell
+   --  of (I0, I1) at row I1, column I0; its predicate reads the cells of
+   --  the ranges below it.
+   subtype Red_Pos is Natural range 0 .. 8;
+
+   function Mid (I0, I1 : Red_Pos) return Red_Pos is (I0 + (I1 - I0) / 2)
+   with Ghost => Proof_Only, Global => null, Pre => I0 <= I1;
+
+   --  A range of bits of both ports, not empty.
+   function Ports_Ok (A, B : Bit_Vector; I0, I1 : Red_Pos) return Boolean
+   is (I0 < I1 and then I0 >= A'First and then I0 >= B'First
+       and then I1 - 1 <= A'Last and then I1 - 1 <= B'Last)
+   with Ghost => Proof_Only, Global => null;
+
+   --  eq_reduce: a leaf is lnot (lxor (a, b)), a node land of the halves.
+   type Eq_Cell is record
+      VX   : CVG.Value;
+      N    : Not_Rec;
+      T    : CE.Times_Rec;
+      L, H : CVG.Value;
+      R    : CVG.Value;
+   end record;
+
+   type Eq_Row is array (Red_Pos) of Eq_Cell;
+   type Eq_Table is array (Red_Pos) of Eq_Row;
+
+   function Eq_Set (R : Eq_Row; I : Red_Pos; C : Eq_Cell) return Eq_Row
+   is ([for J in Red_Pos => (if J = I then C else R (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of a leaf, on the bits X and Y.
+   function Eq_Leaf_Ok (C : Eq_Cell; X, Y : CVG.Value) return Boolean
+   is (Xor_Ok (X, Y, C.VX) and then Not_Ok (C.N, C.VX, C.R))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of a node, on the cells Lo and Hi of its halves.
+   function Eq_Node_Ok
+     (C, Lo, Hi : Eq_Cell; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (Lo.R, C.L) and then CVG.Same_Value (Hi.R, C.H)
+       and then And_Ok (C.T, C.L, C.H, C.R, Cx))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   function Eq_Ok
+     (Tb : Eq_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+      return Boolean
+   is (if I1 = I0 + 1 then
+         Eq_Leaf_Ok (Tb (I1) (I0), A (I0), B (I0))
+       else
+         Eq_Ok (Tb, I0, Mid (I0, I1), A, B, Cx)
+         and then Eq_Ok (Tb, Mid (I0, I1), I1, A, B, Cx)
+         and then Eq_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                              Tb (I1) (Mid (I0, I1)), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  One step of Eq_Ok. The proofs that join two halves hide the body
+   --  of Eq_Ok, which the provers would otherwise unfold without end,
+   --  and take the steps they need from this lemma.
+   procedure Lemma_Eq_Step
+     (Tb : Eq_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1),
+        Post =>
+          Eq_Ok (Tb, I0, I1, A, B, Cx)
+          = (if I1 = I0 + 1 then
+               Eq_Leaf_Ok (Tb (I1) (I0), A (I0), B (I0))
+             else
+               Eq_Ok (Tb, I0, Mid (I0, I1), A, B, Cx)
+               and then Eq_Ok (Tb, Mid (I0, I1), I1, A, B, Cx)
+               and then Eq_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                                    Tb (I1) (Mid (I0, I1)), Cx));
+
+   --  The table of a node: the rows up to Im from the first half's
+   --  table Lo, the others from the second's, Hi, with the node's cell C.
+   function Eq_Merge
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell) return Eq_Table
+   is ([for J in Red_Pos =>
+          (if J <= Im then Lo (J)
+           elsif J = I1 then Eq_Set (Hi (J), I0, C)
+           else Hi (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Eq_Lo
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, J0, J1)
+                and then J1 <= Im and then Im < I1,
+        Post => (if Eq_Ok (Lo, J0, J1, A, B, Cx) then
+                   Eq_Ok (Eq_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   procedure Lemma_Eq_Hi
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, J0, J1)
+                and then I0 < Im and then Im <= J0,
+        Post => (if Eq_Ok (Hi, J0, J1, A, B, Cx) then
+                   Eq_Ok (Eq_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   --  The cells of the merged table that the proofs read, one lemma
+   --  each, in a context without the recursion: in the second half's
+   --  ranges the cells are those of Hi (row I1 changes only at column
+   --  I0, below them); at the node, its cell is C and its halves' cells
+   --  are those of Lo and Hi.
+   procedure Lemma_Eq_Hi_Cells
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, J0, J1)
+                and then I0 < Im and then Im <= J0,
+        Post =>
+          (if J1 = J0 + 1 then
+             Eq_Leaf_Ok (Eq_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                         A (J0), B (J0))
+             = Eq_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0))
+           else
+             Eq_Node_Ok
+               (Eq_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                Eq_Merge (Lo, Hi, I0, Im, I1, C) (Mid (J0, J1)) (J0),
+                Eq_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Mid (J0, J1)), Cx)
+             = Eq_Node_Ok (Hi (J1) (J0), Hi (Mid (J0, J1)) (J0),
+                           Hi (J1) (Mid (J0, J1)), Cx));
+
+   procedure Lemma_Eq_Node_Cells
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Eq_Node_Ok
+            (Eq_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+             Eq_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+             Eq_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+          = Eq_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+          and then CVG.Same_Value
+                     (Eq_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                      C.R);
+
+   --  The table of a leaf: Tb with the cell C at (I0, I1).
+   function Eq_Put
+     (Tb : Eq_Table; I0, I1 : Red_Pos; C : Eq_Cell) return Eq_Table
+   is ([for J in Red_Pos =>
+          (if J = I1 then Eq_Set (Tb (J), I0, C) else Tb (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The templates' last steps, out of the context of Run: a leaf, and
+   --  a node from its halves.
+   procedure Lemma_Eq_Leaf
+     (Tb : Eq_Table; I0 : Red_Pos; C : Eq_Cell; A, B : Bit_Vector;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Red_Pos'Last
+                and then Ports_Ok (A, B, I0, I0 + 1),
+        Post => (if Eq_Leaf_Ok (C, A (I0), B (I0)) then
+                   Eq_Ok (Eq_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A, B,
+                          Cx))
+                and then CVG.Same_Value
+                           (Eq_Put (Tb, I0, I0 + 1, C) (I0 + 1) (I0).R, C.R);
+
+   procedure Lemma_Eq_Node
+     (Lo, Hi : Eq_Table; I0, Im, I1 : Red_Pos; C : Eq_Cell;
+      A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1)
+                and then I1 > I0 + 1 and then Im = Mid (I0, I1),
+        Post => (if Eq_Ok (Lo, I0, Im, A, B, Cx)
+                   and then Eq_Ok (Hi, Im, I1, A, B, Cx)
+                   and then Eq_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+                 then
+                   Eq_Ok (Eq_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A, B,
+                          Cx))
+                and then CVG.Same_Value
+                           (Eq_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R, C.R);
+
+   --  lt_reduce: a leaf is eq = lnot (lxor (a, b)), lt = land (lnot (a),
+   --  b); a node eq = land (eq1, eq0), lt = lor_exclusive (lt1, land
+   --  (eq1, lt0)), with 0 the low half and 1 the high half.
+   type Lt_Cell is record
+      VX, VNA                : CVG.Value;
+      NE, NA                 : Not_Rec;
+      TE, TL                 : CE.Times_Rec;
+      E0, L0, E1, L1, VT     : CVG.Value;
+      Eq, Lt                 : CVG.Value;
+   end record;
+
+   type Lt_Row is array (Red_Pos) of Lt_Cell;
+   type Lt_Table is array (Red_Pos) of Lt_Row;
+
+   function Lt_Set (R : Lt_Row; I : Red_Pos; C : Lt_Cell) return Lt_Row
+   is ([for J in Red_Pos => (if J = I then C else R (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   function Lt_Leaf_Ok
+     (C : Lt_Cell; X, Y : CVG.Value; Cx : CE.Context) return Boolean
+   is (Xor_Ok (X, Y, C.VX)
+       and then Not_Ok (C.NE, C.VX, C.Eq)
+       and then Not_Ok (C.NA, X, C.VNA)
+       and then And_Ok (C.TL, C.VNA, Y, C.Lt, Cx))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   function Lt_Node_Ok
+     (C, Lo, Hi : Lt_Cell; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (Lo.Eq, C.E0)
+       and then CVG.Same_Value (Lo.Lt, C.L0)
+       and then CVG.Same_Value (Hi.Eq, C.E1)
+       and then CVG.Same_Value (Hi.Lt, C.L1)
+       and then And_Ok (C.TE, C.E1, C.E0, C.Eq, Cx)
+       and then And_Ok (C.TL, C.E1, C.L0, C.VT, Cx)
+       and then Xor_Ok (C.L1, C.VT, C.Lt))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   function Lt_Ok
+     (Tb : Lt_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+      return Boolean
+   is (if I1 = I0 + 1 then
+         Lt_Leaf_Ok (Tb (I1) (I0), A (I0), B (I0), Cx)
+       else
+         Lt_Ok (Tb, I0, Mid (I0, I1), A, B, Cx)
+         and then Lt_Ok (Tb, Mid (I0, I1), I1, A, B, Cx)
+         and then Lt_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                              Tb (I1) (Mid (I0, I1)), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  One step of Lt_Ok, as Lemma_Eq_Step.
+   procedure Lemma_Lt_Step
+     (Tb : Lt_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1),
+        Post =>
+          Lt_Ok (Tb, I0, I1, A, B, Cx)
+          = (if I1 = I0 + 1 then
+               Lt_Leaf_Ok (Tb (I1) (I0), A (I0), B (I0), Cx)
+             else
+               Lt_Ok (Tb, I0, Mid (I0, I1), A, B, Cx)
+               and then Lt_Ok (Tb, Mid (I0, I1), I1, A, B, Cx)
+               and then Lt_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                                    Tb (I1) (Mid (I0, I1)), Cx));
+
+   function Lt_Merge
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell) return Lt_Table
+   is ([for J in Red_Pos =>
+          (if J <= Im then Lo (J)
+           elsif J = I1 then Lt_Set (Hi (J), I0, C)
+           else Hi (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Lt_Lo
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, J0, J1)
+                and then J1 <= Im and then Im < I1,
+        Post => (if Lt_Ok (Lo, J0, J1, A, B, Cx) then
+                   Lt_Ok (Lt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   procedure Lemma_Lt_Hi
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post => (if Lt_Ok (Hi, J0, J1, A, B, Cx) then
+                   Lt_Ok (Lt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   --  The cells of the merged table that the proofs read, one lemma
+   --  each, in a context without the recursion: in the second half's
+   --  ranges the cells are those of Hi (row I1 changes only at column
+   --  I0, below them); at the node, its cell is C and its halves' cells
+   --  are those of Lo and Hi.
+   procedure Lemma_Lt_Hi_Cells
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      J0, J1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post =>
+          (if J1 = J0 + 1 then
+             Lt_Leaf_Ok (Lt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                         A (J0), B (J0), Cx)
+             = Lt_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0), Cx)
+           else
+             Lt_Node_Ok
+               (Lt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                Lt_Merge (Lo, Hi, I0, Im, I1, C) (Mid (J0, J1)) (J0),
+                Lt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Mid (J0, J1)), Cx)
+             = Lt_Node_Ok (Hi (J1) (J0), Hi (Mid (J0, J1)) (J0),
+                           Hi (J1) (Mid (J0, J1)), Cx));
+
+   procedure Lemma_Lt_Node_Cells
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Lt_Node_Ok
+            (Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+             Lt_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+             Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+          = Lt_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+          and then CVG.Same_Value
+                     (Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).Eq,
+                      C.Eq)
+          and then CVG.Same_Value
+                     (Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).Lt, C.Lt);
+
+   --  The table of a leaf: Tb with the cell C at (I0, I1).
+   function Lt_Put
+     (Tb : Lt_Table; I0, I1 : Red_Pos; C : Lt_Cell) return Lt_Table
+   is ([for J in Red_Pos =>
+          (if J = I1 then Lt_Set (Tb (J), I0, C) else Tb (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The templates' last steps, out of the context of Run: a leaf, and
+   --  a node from its halves.
+   procedure Lemma_Lt_Leaf
+     (Tb : Lt_Table; I0 : Red_Pos; C : Lt_Cell; A, B : Bit_Vector;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Red_Pos'Last
+                and then Ports_Ok (A, B, I0, I0 + 1),
+        Post => (if Lt_Leaf_Ok (C, A (I0), B (I0), Cx) then
+                   Lt_Ok (Lt_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A, B,
+                          Cx))
+                and then CVG.Same_Value
+                           (Lt_Put (Tb, I0, I0 + 1, C) (I0 + 1) (I0).Eq, C.Eq)
+                and then CVG.Same_Value
+                           (Lt_Put (Tb, I0, I0 + 1, C) (I0 + 1) (I0).Lt, C.Lt);
+
+   procedure Lemma_Lt_Node
+     (Lo, Hi : Lt_Table; I0, Im, I1 : Red_Pos; C : Lt_Cell;
+      A, B : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1)
+                and then I1 > I0 + 1 and then Im = Mid (I0, I1),
+        Post => (if Lt_Ok (Lo, I0, Im, A, B, Cx)
+                   and then Lt_Ok (Hi, Im, I1, A, B, Cx)
+                   and then Lt_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+                 then
+                   Lt_Ok (Lt_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A, B,
+                          Cx))
+                and then CVG.Same_Value
+                           (Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).Eq,
+                            C.Eq)
+                and then CVG.Same_Value
+                           (Lt_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).Lt,
+                            C.Lt);
+
+   --  The meaning at V. Bits_At: the bits I0 .. I1 - 1 of A are bits.
+   --  Eq_Of: A and B agree there. Lt_Of: A is below B there, read with
+   --  bit I1 - 1 the most significant: at some K, a is 0 and b is 1, and
+   --  above K they agree.
+   function Bits_At
+     (A : Bit_Vector; I0, I1 : Red_Pos; V : SA.Element_Array)
+      return Boolean
+   is (for all I in I0 .. I1 - 1 => Is_B (CVG.EvalV (A (I), V)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits and then I0 >= A'First
+               and then (if I0 < I1 then I1 - 1 <= A'Last);
+
+   function Eq_Of
+     (A, B : Bit_Vector; I0, I1 : Red_Pos; V : SA.Element_Array)
+      return Boolean
+   is (for all I in I0 .. I1 - 1 =>
+         B_Of (CVG.EvalV (A (I), V)) = B_Of (CVG.EvalV (B (I), V)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits and then I0 >= A'First and then I0 >= B'First
+               and then (if I0 < I1 then
+                           I1 - 1 <= A'Last and then I1 - 1 <= B'Last);
+
+   function Lt_At
+     (A, B : Bit_Vector; K, I1 : Red_Pos; V : SA.Element_Array)
+      return Boolean
+   is (not B_Of (CVG.EvalV (A (K), V)) and then B_Of (CVG.EvalV (B (K), V))
+       and then Eq_Of (A, B, K + 1, I1, V))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits and then K < I1
+               and then K >= A'First and then K >= B'First
+               and then K <= A'Last and then K <= B'Last
+               and then I1 - 1 <= A'Last and then I1 - 1 <= B'Last;
+
+   function Lt_Of
+     (A, B : Bit_Vector; I0, I1 : Red_Pos; V : SA.Element_Array)
+      return Boolean
+   is (for some K in I0 .. I1 - 1 => Lt_At (A, B, K, I1, V))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits and then I0 >= A'First and then I0 >= B'First
+               and then (if I0 < I1 then
+                           I1 - 1 <= A'Last and then I1 - 1 <= B'Last);
+
+   procedure Lemma_Eq_At
+     (Tb : Eq_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1)
+                and then Eq_Ok (Tb, I0, I1, A, B, Cx)
+                and then Facts_At (Cx, V) and then CVG.Model_Fits
+                and then Bits_At (A, I0, I1, V)
+                and then Bits_At (B, I0, I1, V),
+        Post => Is_B (CVG.EvalV (Tb (I1) (I0).R, V))
+                and then B_Of (CVG.EvalV (Tb (I1) (I0).R, V))
+                         = Eq_Of (A, B, I0, I1, V),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  The step of a node of lt_reduce, on the meaning alone.
+   procedure Lemma_Lt_Split
+     (A, B : Bit_Vector; I0, Im, I1 : Red_Pos; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CVG.Model_Fits and then I0 < Im and then Im < I1
+                and then Ports_Ok (A, B, I0, I1),
+        Post => Lt_Of (A, B, I0, I1, V)
+                = (Lt_Of (A, B, Im, I1, V)
+                   or else (Eq_Of (A, B, Im, I1, V)
+                            and then Lt_Of (A, B, I0, Im, V)))
+                and then not (Lt_Of (A, B, Im, I1, V)
+                              and then Eq_Of (A, B, Im, I1, V))
+                and then Eq_Of (A, B, I0, I1, V)
+                         = (Eq_Of (A, B, I0, Im, V)
+                            and then Eq_Of (A, B, Im, I1, V));
+
+   procedure Lemma_Lt_At
+     (Tb : Lt_Table; I0, I1 : Red_Pos; A, B : Bit_Vector; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Ports_Ok (A, B, I0, I1)
+                and then Lt_Ok (Tb, I0, I1, A, B, Cx)
+                and then Facts_At (Cx, V) and then CVG.Model_Fits
+                and then Bits_At (A, I0, I1, V)
+                and then Bits_At (B, I0, I1, V),
+        Post => Is_B (CVG.EvalV (Tb (I1) (I0).Eq, V))
+                and then B_Of (CVG.EvalV (Tb (I1) (I0).Eq, V))
+                         = Eq_Of (A, B, I0, I1, V)
+                and then Is_B (CVG.EvalV (Tb (I1) (I0).Lt, V))
+                and then B_Of (CVG.EvalV (Tb (I1) (I0).Lt, V))
+                         = Lt_Of (A, B, I0, I1, V),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  vbit, logic.h 778 to 784: bit I of N as a constant.
+   function Bit_Set (N : Interfaces.Unsigned_64; I : Natural) return Boolean
+   is (I < 64 and then (Interfaces.Shift_Right (N, I) and 1) = 1)
+   with Ghost => Proof_Only, Global => null;
+
+   function VBit_Of (N : Interfaces.Unsigned_64; I : Natural)
+     return CVG.Value
+   is (CVG.Const (if Bit_Set (N, I) then SA.One else SA.Zero))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The constant's bits, as vbit gave them.
+   function Const_Bits (B : Bit8; N : Interfaces.Unsigned_64) return Boolean
+   is (for all I in 0 .. 7 => CVG.Same_Value (B (I), VBit_Of (N, I)))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Const_Bits
+     (B : Bit8; N : Interfaces.Unsigned_64; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CVG.Model_Fits and then Const_Bits (B, N),
+        Post => Bits_At (B, 0, 8, V)
+                and then (for all I in 0 .. 7 =>
+                            B_Of (CVG.EvalV (B (I), V)) = Bit_Set (N, I));
+
+   --  veq, logic.h 925 to 932: A equals the constant N.
+   type Veq_Rec is record
+      B  : Bit8;
+      Tb : Eq_Table;
+   end record;
+
+   function Veq_Ok
+     (Q : Veq_Rec; A : Bit8; N : Interfaces.Unsigned_64; R : CVG.Value;
+      Cx : CE.Context) return Boolean
+   is (Const_Bits (Q.B, N)
+       and then Eq_Ok (Q.Tb, 0, 8, A, Q.B, Cx)
+       and then CVG.Same_Value (Q.Tb (8) (0).R, R))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Veq_At
+     (Q : Veq_Rec; A : Bit8; N : Interfaces.Unsigned_64; R : CVG.Value;
+      Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Veq_Ok (Q, A, N, R, Cx)
+                and then Facts_At (Cx, V) and then CVG.Model_Fits
+                and then Bits_At (A, 0, 8, V),
+        Post => Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V))
+                         = (for all I in 0 .. 7 =>
+                              B_Of (CVG.EvalV (A (I), V)) = Bit_Set (N, I));
+
+   --  vleq, logic.h 952 to 956: A at most the constant N, as not (N < A).
+   --  vlt, 934 to 937, is the lt of lt_reduce over the 8 bits.
+   type Vleq_Rec is record
+      B  : Bit8;
+      Tb : Lt_Table;
+      VT : CVG.Value;
+      N  : Not_Rec;
+   end record;
+
+   function Vleq_Ok
+     (Q : Vleq_Rec; A : Bit8; N : Interfaces.Unsigned_64; R : CVG.Value;
+      Cx : CE.Context) return Boolean
+   is (Const_Bits (Q.B, N)
+       and then Lt_Ok (Q.Tb, 0, 8, Q.B, A, Cx)
+       and then CVG.Same_Value (Q.Tb (8) (0).Lt, Q.VT)
+       and then Not_Ok (Q.N, Q.VT, R))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  N below A at V: at some K, a is 1 and N's bit is 0, and above K
+   --  they agree.
+   function Above_At
+     (A : Bit8; N : Interfaces.Unsigned_64; K : Natural;
+      V : SA.Element_Array) return Boolean
+   is (B_Of (CVG.EvalV (A (K), V)) and then not Bit_Set (N, K)
+       and then (for all J in K + 1 .. 7 =>
+                   B_Of (CVG.EvalV (A (J), V)) = Bit_Set (N, J)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits and then K <= 7;
+
+   function Above_Of
+     (A : Bit8; N : Interfaces.Unsigned_64; V : SA.Element_Array)
+      return Boolean
+   is (for some K in 0 .. 7 => Above_At (A, N, K, V))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits;
+
+   procedure Lemma_Vleq_At
+     (Q : Vleq_Rec; A : Bit8; N : Interfaces.Unsigned_64; R : CVG.Value;
+      Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Vleq_Ok (Q, A, N, R, Cx)
+                and then Facts_At (Cx, V) and then CVG.Model_Fits
+                and then Bits_At (A, 0, 8, V),
+        Post => Is_B (CVG.EvalV (R, V))
+                and then B_Of (CVG.EvalV (R, V)) = not Above_Of (A, N, V);
+
+   No_Eq_Cell : constant Eq_Cell :=
+     (VX | L | H | R => CVG.Zero_Value, N => No_Not, T => CE.No_Times)
+   with Ghost => Proof_Only;
+
+   No_Lt_Cell : constant Lt_Cell :=
+     (VX | VNA | E0 | L0 | E1 | L1 | VT | Eq | Lt => CVG.Zero_Value,
+      NE | NA => No_Not, TE | TL => CE.No_Times)
+   with Ghost => Proof_Only;
 
    --  An evaluation of the circuit that is OK, with its inputs laid out
    --  as X followed by W: the premise of Circuit_Checker.Lemma_Accepts
