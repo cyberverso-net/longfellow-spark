@@ -33,9 +33,7 @@ package body Catalogue_Hash is
    One  : constant Element := CP.One;
    Zero : constant Element := CP.Zero;
 
-   subtype Word is Bit_Vector (0 .. 31);
    subtype Byte_Bits is Bit_Vector (0 .. 7);
-   type Word_Array is array (Natural range <>) of Word;
    type Words_Ptr is access Word_Array;
 
    procedure Free is new Ada.Unchecked_Deallocation
@@ -122,6 +120,29 @@ package body Catalogue_Hash is
         (B  => [others => CV.Zero_Value],
          Tb => [others => [others => No_Lt_Cell]],
          VT => CV.Zero_Value, N => No_Not)
+      with Ghost => Proof_Only;
+
+      --  The records of the last powers and of the last four bits, and
+      --  of the last element plucked.
+      Last_Powers : Pow_Times := [others => CE.No_Times]
+      with Ghost => Proof_Only;
+      Last_Pluck  : Pluck_Rec := [others => No_Pluck_Row]
+      with Ghost => Proof_Only;
+      Last_Row    : Pluck_Row := No_Pluck_Row with Ghost => Proof_Only;
+      Last_Afe    : Afe_Table := [others => [others => No_Afe_Cell]]
+      with Ghost => Proof_Only;
+      Last_Add    : Add_Table := [others => [others => No_Add_Cell]]
+      with Ghost => Proof_Only;
+      Last_Eqm    : Eqm_Table := [others => [others => No_Eqm_Cell]]
+      with Ghost => Proof_Only;
+      Last_Eqmod  : Eqmod_Rec :=
+        (Afe => [others => [others => No_Afe_Cell]], AA => CV.Zero_Value,
+         Eqm => [others => [others => No_Eqm_Cell]],
+         Prod => CV.Zero_Value, Ad => CE.No_Done)
+      with Ghost => Proof_Only;
+      Last_Elem   : Elem_Rec :=
+        (Xi => [others => CV.Zero_Value], T => [others => CE.No_Times],
+         Q  => [others => No_Pluck_Row])
       with Ghost => Proof_Only;
 
       --  The bit inputs below N are recorded.
@@ -269,6 +290,43 @@ package body Catalogue_Hash is
       begin
          Times (A, B, R);
       end Land;
+
+      --  A product, its record read as And_Ok, on given binding points.
+      procedure Times_Cell
+        (X, Y : Value; R : out Value;
+         Pts  : CE.Point_Flags := CE.All_Points)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then CV.Valid (X) and then CV.Valid (Y)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    And_Ok (CE.Last_Times, X, Y, R, Cx)))
+      is
+      begin
+         Times (X, Y, R, Pts);
+      end Times_Cell;
+
+      --  One term of a plucking polynomial: T = C X, S = R + T.
+      procedure Pluck_Term
+        (C : Element; X, R : Value; T, S : out Value)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then CV.Valid (X) and then CV.Valid (R)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (T) and then CV.Valid (S)
+                 and then
+                 (if E.St = CE.Running then Pluck_Cell_Ok (T, S, R, C, X)))
+      is
+      begin
+         Scale (C, X, T);
+         Add (R, T, S);
+      end Pluck_Term;
 
       --  lxor, 258 to 263, in characteristic two (lxor_aux, 1083): a + b.
       procedure Lxor (A, B : Value; R : out Value)
@@ -763,23 +821,58 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R)),
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running and then I0 < I1 then
+                    Afe_Ok (Last_Afe, I0, I1, V, Cx)
+                    and then CV.Same_Value (Last_Afe (I1) (I0).R, R))),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
          Cif, Ciff, L, H : Value;
          Im : Natural;
+         Lo : Afe_Table := Last_Afe with Ghost => Proof_Only;
+         C  : Afe_Cell := No_Afe_Cell with Ghost => Proof_Only;
       begin
          if I1 <= I0 then
             R := Bit (True);
          elsif I1 = I0 + 1 then
             Scale (A2I (I0), V (I0), Cif);
+            C.Cif := Cif;
             Sub (Bit (True), V (I0), Ciff);
+            C.Ng := Last_Ng;
+            C.Ciff := Ciff;
             Add (Cif, Ciff, R);
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then Afe_Leaf_Ok (C, I0, V (I0))));
+            Lemma_Afe_Leaf (Last_Afe, I0, C, V, Cx);
+            Last_Afe := Afe_Put (Last_Afe, I0, I1, C);
          else
             Im := I0 + (I1 - I0) / 2;
             As_Field_Element_Range (I0, Im, V, L);
+            Lo := Last_Afe;
             As_Field_Element_Range (Im, I1, V, H);
-            Times (L, H, R);
+            Times_Cell (L, H, R);
+            C.T := CE.Last_Times;
+            C.L := L;
+            C.H := H;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Afe_Ok (Lo, I0, Im, V, Cx)
+                    and then Afe_Ok (Last_Afe, Im, I1, V, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Afe_Node_Ok (C, Lo (Im) (I0), Last_Afe (I1) (Im), Cx)));
+            Lemma_Afe_Node (Lo, Last_Afe, I0, Im, I1, C, V, Cx);
+            Last_Afe := Afe_Merge (Lo, Last_Afe, I0, Im, I1, C);
          end if;
       end As_Field_Element_Range;
 
@@ -790,7 +883,11 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R))
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    Afe_Ok (Last_Afe, 0, 32, V, Cx)
+                    and then CV.Same_Value (Last_Afe (32) (0).R, R)))
       is
       begin
          As_Field_Element_Range (0, 32, V, R);
@@ -804,25 +901,62 @@ package body Catalogue_Hash is
               (Proof_Only =>
                  Ok and then Wit and then All_Valid (L)
                  and then L'Last < Natural'Last
-                 and then I0 >= L'First and then I1 <= L'Last + 1),
+                 and then I0 >= L'First and then I1 <= L'Last + 1
+                 and then I1 <= Red_Pos'Last),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R)),
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running and then I0 < I1 then
+                    Add_Ok (Last_Add, I0, I1, L, Cx)
+                    and then CV.Same_Value (Last_Add (I1) (I0).R, R))),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Add_Ok);
          A, B : Value;
          Im   : Natural;
+         Lo   : Add_Table := Last_Add with Ghost => Proof_Only;
+         C    : Add_Cell := No_Add_Cell with Ghost => Proof_Only;
       begin
          if I1 <= I0 then
             R := Bit (True);
          elsif I1 = I0 + 1 then
             As_Field_Element (L (I0), R);
+            C.Afe := Last_Afe;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Add_Leaf_Ok (C, L (I0), Cx)));
+            Lemma_Add_Leaf (Last_Add, I0, C, L, Cx);
+            Last_Add := Add_Put (Last_Add, I0, I1, C);
          else
             Im := I0 + (I1 - I0) / 2;
             Add_List_Range (I0, Im, L, A);
+            Lo := Last_Add;
             Add_List_Range (Im, I1, L, B);
-            Times (A, B, R);
+            Times_Cell (A, B, R);
+            C.T := CE.Last_Times;
+            C.L := A;
+            C.H := B;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Add_Ok (Lo, I0, Im, L, Cx)
+                    and then Add_Ok (Last_Add, Im, I1, L, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Add_Node_Ok (C, Lo (Im) (I0), Last_Add (I1) (Im), Cx)));
+            Lemma_Add_Node (Lo, Last_Add, I0, Im, I1, C, L, Cx);
+            Last_Add := Add_Merge (Lo, Last_Add, I0, Im, I1, C);
          end if;
       end Add_List_Range;
 
@@ -836,27 +970,67 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then CV.Valid (R)),
+                 and then CV.Valid (R)
+                 and then
+                 (if E.St = CE.Running and then I0 < I1 then
+                    Eqm_Ok (Last_Eqm, I0, I1, B, AA, Cx)
+                    and then CV.Same_Value (Last_Eqm (I1) (I0).R, R))),
            Subprogram_Variant => (Decreases => I1 - I0)
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            GF2_128.Mul_Ref);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Gadgets.Words.Alpha_2);
          T, L, H : Value;
          Im      : Natural;
-         Pi      : Element := One;
+         Lo      : Eqm_Table := Last_Eqm with Ghost => Proof_Only;
+         C       : Eqm_Cell := No_Eqm_Cell with Ghost => Proof_Only;
       begin
          if I1 <= I0 then
             R := Bit (True);
          elsif I1 = I0 + 1 then
-            --  p_i = (x^(2^32))^i, 129 to 131.
-            for J in 1 .. I0 loop
-               Pi := GF2_128.Mul (A2I (32), Pi);
-            end loop;
-            Scale (Pi, AA, T);
+            --  p_i = (x^(2^32))^i, 129 to 131, as the model defines it.
+            Scale (Gadgets.Words.Shift (I0), AA, T);
+            C.T := T;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    CV.Is_Scaled (C.T, Gadgets.Words.Shift (I0), AA)));
             Sub (B, T, R);
+            C.Ng := Last_Ng;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then Eqm_Leaf_Ok (C, I0, B, AA)));
+            Lemma_Eqm_Leaf (Last_Eqm, I0, C, B, AA, Cx);
+            Last_Eqm := Eqm_Put (Last_Eqm, I0, I1, C);
          else
             Im := I0 + (I1 - I0) / 2;
             Eqmod_Range (I0, Im, B, AA, L);
+            Lo := Last_Eqm;
             Eqmod_Range (Im, I1, B, AA, H);
-            Times (L, H, R);
+            Times_Cell (L, H, R);
+            C.P := CE.Last_Times;
+            C.L := L;
+            C.H := H;
+            C.R := R;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Eqm_Ok (Lo, I0, Im, B, AA, Cx)
+                    and then Eqm_Ok (Last_Eqm, Im, I1, B, AA, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Eqm_Node_Ok (C, Lo (Im) (I0), Last_Eqm (I1) (Im), Cx)));
+            Lemma_Eqm_Node (Lo, Last_Eqm, I0, Im, I1, C, B, AA, Cx);
+            Last_Eqm := Eqm_Merge (Lo, Last_Eqm, I0, Im, I1, C);
          end if;
       end Eqmod_Range;
 
@@ -866,16 +1040,28 @@ package body Catalogue_Hash is
       with Pre  =>
               (Proof_Only =>
                  Ok and then Wit and then All_Valid (A) and then CV.Valid (B)
-                 and then N <= 7),
+                 and then N in Gadgets.Words.Term_Count),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Kept (E.St'Old))
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    Eqmod_Ok (Last_Eqmod, A, B, N, Cx)))
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Ok);
          AA, Prod : Value;
       begin
          As_Field_Element (A, AA);
+         Last_Eqmod.Afe := Last_Afe;
+         Last_Eqmod.AA := AA;
          Eqmod_Range (0, N, B, AA, Prod);
+         Last_Eqmod.Eqm := Last_Eqm;
+         Last_Eqmod.Prod := Prod;
          Assert0 (Prod);
+         Last_Eqmod.Ad := CE.Last_Assert;
       end Assert_Eqmod;
 
       ----------------------------------------------------------------
@@ -883,7 +1069,7 @@ package body Catalogue_Hash is
       --  Polynomial::eval, lib/algebra/polynomial.h 36 to 67
       ----------------------------------------------------------------
 
-      type Power_Values is array (0 .. 15) of Value;
+      subtype Power_Values is Pow_Values;
 
       --  powers_of_x, polynomial.h 36 to 51: x^k = x^(k - k/2) x^(k/2).
       --  Only x, x^2 and x^4 are binding points (ADR 0095); with
@@ -896,30 +1082,131 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then (for all I in Xi'Range => CV.Valid (Xi (I))))
+                 and then (for all I in Xi'Range => CV.Valid (Xi (I)))
+                 and then
+                 (if E.St = CE.Running then
+                    Powers_Ok (Last_Powers, Xi, X, True, Cx)))
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Pow_Below_Ok);
          function Bound (P : Natural) return Boolean is
            (Points and then (P = 1 or else P = 2 or else P = 4));
          T : Value;
+         R : Pow_Times := Last_Powers with Ghost => Proof_Only;
       begin
          Xi := [others => CV.Zero_Value];
          Xi (0) := Bit (True);
          Xi (1) := X;
+         Lemma_Pow_Empty (R, Xi, True, Cx);
          for J in 2 .. 15 loop
             pragma Loop_Invariant
               (Ok and then (for all I in Xi'Range => CV.Valid (Xi (I))));
             pragma Loop_Invariant
               (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-            Times (Xi (J - J / 2), Xi (J / 2), T,
-                   [Bound (J - J / 2), Bound (J / 2), Bound (J)]);
-            Xi (J) := T;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 CV.Same_Value (Xi (0), CV.Const (SA.One))
+                 and then CV.Same_Value (Xi (1), X)
+                 and then
+                 (if E.St = CE.Running then
+                    Pow_Below_Ok (R, Xi, J, True, Cx)));
+            Times_Cell (Xi (J - J / 2), Xi (J / 2), T,
+                        [Bound (J - J / 2), Bound (J / 2), Bound (J)]);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Pow_Below_Ok (R, Xi, J, True, Cx)
+                    and then And_Ok (CE.Last_Times, Xi (J - J / 2),
+                                     Xi (J / 2), T, Cx)));
+            Lemma_Pow_Frame (R, Xi, J, CE.Last_Times, T, True, Cx);
+            R := Times_Put (R, J, CE.Last_Times);
+            Xi := Values_Put (Xi, J, T);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Pow_Below_Ok (R, Xi, J + 1, True, Cx)));
          end loop;
+         Last_Powers := R;
       end Powers_Of_X;
 
-      type Four_Bits is array (0 .. 3) of Value;
+      subtype Four_Bits is Bit_Vector (0 .. 3);
 
-      --  The four bits, P.eval (plucker_[k], e) for k < 4, 140 to 151,
-      --  from the powers: the sum of the coefficients times them.
+      --  Bit KB, P.eval (plucker_[KB], e), 140 to 151: from zero, add
+      --  the coefficients times the powers.
+      procedure Pluck_Row_Of
+        (KB : Natural; Xi : Power_Values; Out_Bit : out Value)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then KB <= 3
+                 and then (for all I in Xi'Range => CV.Valid (Xi (I)))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then CV.Valid (Out_Bit)
+                 and then
+                 (if E.St = CE.Running then
+                    CV.Model_Fits
+                    and then Pluck_Row_Ok (Last_Row, Coef, Xi, KB)
+                    and then CV.Same_Value (Out_Bit, Last_Row.Acc (15))))
+      is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Pluck_Cell_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Row_Below_Ok);
+         R, T, S : Value;
+         Rw : Pluck_Row := No_Pluck_Row with Ghost => Proof_Only;
+      begin
+         R := Bit (False);
+         Lemma_Row_Empty (Rw, Coef, Xi, KB);
+         for I in 0 .. 15 loop
+            pragma Loop_Invariant (Ok and then CV.Valid (R));
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    CV.Model_Fits
+                    and then Row_Below_Ok (Rw, Coef, Xi, KB, I)
+                    and then
+                    CV.Same_Value
+                      (R, (if I = 0 then CV.Const (SA.Zero)
+                           else Rw.Acc (I - 1)))));
+            Pluck_Term (Coef (KB, I), Xi (I), R, T, S);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Row_Below_Ok (Rw, Coef, Xi, KB, I)
+                    and then Pluck_Cell_Ok (T, S, R, Coef (KB, I), Xi (I))
+                    and then
+                    CV.Same_Value
+                      (R, (if I = 0 then CV.Const (SA.Zero)
+                           else Rw.Acc (I - 1)))));
+            Lemma_Row_Frame (Rw, Coef, Xi, KB, I, R, T, S);
+            Rw := Row_Put (Rw, I, R, T, S);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Row_Below_Ok (Rw, Coef, Xi, KB, I + 1)));
+            R := S;
+         end loop;
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 CV.Model_Fits and then Row_Below_Ok (Rw, Coef, Xi, KB, 16)));
+         Lemma_Row_Full (Rw, Coef, Xi, KB);
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then Pluck_Row_Ok (Rw, Coef, Xi, KB)));
+         Out_Bit := R;
+         Last_Row := Rw;
+      end Pluck_Row_Of;
+
+      --  The four bits, P.eval (plucker_[k], e) for k < 4, 140 to 151.
       procedure Bits_Of_Powers (Xi : Power_Values; Out_Bits : out Four_Bits)
       with Pre  =>
               (Proof_Only =>
@@ -928,9 +1215,16 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old) and then
-                 (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))))
+                 (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
+                 and then
+                 (if E.St = CE.Running then
+                    Pluck_Ok (Last_Pluck, Coef, Xi, Out_Bits)))
       is
-         R, T, S : Value;
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Pluck_Row_Ok);
+         B : Value;
+         Q : Pluck_Rec := Last_Pluck with Ghost => Proof_Only;
       begin
          Out_Bits := [others => CV.Zero_Value];
          for KB in 0 .. 3 loop
@@ -939,17 +1233,25 @@ package body Catalogue_Hash is
                (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))));
             pragma Loop_Invariant
               (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-            R := Bit (False);
-            for I in 0 .. 15 loop
-               pragma Loop_Invariant (Ok and then CV.Valid (R));
-               pragma Loop_Invariant
-                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-               Scale (Coef (KB, I), Xi (I), T);
-               Add (R, T, S);
-               R := S;
-            end loop;
-            Out_Bits (KB) := R;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running and then KB > 0 then
+                    CV.Model_Fits));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all K in 0 .. KB - 1 =>
+                       Pluck_Row_Ok (Q (K), Coef, Xi, K)
+                       and then CV.Same_Value (Out_Bits (K),
+                                               Q (K).Acc (15)))));
+            Pluck_Row_Of (KB, Xi, B);
+            Out_Bits (KB) := B;
+            Q (KB) := Last_Row;
          end loop;
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then CV.Model_Fits));
+         Last_Pluck := Q;
       end Bits_Of_Powers;
 
       --  The bits of an element, with its powers' binding points.
@@ -960,12 +1262,16 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old) and then
-                 (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))))
+                 (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
+                 and then
+                 (if E.St = CE.Running then
+                    Elem_Ok (Last_Elem, X, True, Coef, Out_Bits, Cx)))
       is
          Xi : Power_Values;
       begin
          Powers_Of_X (X, Xi, True);
          Bits_Of_Powers (Xi, Out_Bits);
+         Last_Elem := (Xi => Xi, T => Last_Powers, Q => Last_Pluck);
       end Plucker_Bits;
 
       ----------------------------------------------------------------
@@ -991,27 +1297,71 @@ package body Catalogue_Hash is
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
                  and then Pows /= null and then
-                 (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I))))
+                 (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
+                 and then
+                 (if E.St = CE.Running then
+                    Elem_Ok (Last_Elem, Var (NX + W_Blocks + El), False,
+                             Coef, Out_Bits, Cx)
+                    and then CV.Same_Value (Last_Elem.Xi (2),
+                                            Term_Value (Pows (El).X2))
+                    and then CV.Same_Value (Last_Elem.Xi (4),
+                                            Term_Value (Pows (El).X4))))
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Pow_Below_Ok);
          Xi : Power_Values := [others => CV.Zero_Value];
          T  : Value;
+         R  : Pow_Times := Last_Powers with Ghost => Proof_Only;
       begin
          Xi (0) := Bit (True);
          Xi (1) := Var (NX + W_Blocks + El);
          Xi (2) := Term_Value (Pows (El).X2);
          Xi (4) := Term_Value (Pows (El).X4);
+         Lemma_Pow_Empty (R, Xi, False, Cx);
          for J in 3 .. 15 loop
             pragma Loop_Invariant
               (Ok and then Pows /= null
                and then (for all I in Xi'Range => CV.Valid (Xi (I))));
             pragma Loop_Invariant
               (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 CV.Same_Value (Xi (0), CV.Const (SA.One))
+                 and then CV.Same_Value (Xi (1), Var (NX + W_Blocks + El))
+                 and then CV.Same_Value (Xi (2), Term_Value (Pows (El).X2))
+                 and then CV.Same_Value (Xi (4), Term_Value (Pows (El).X4))
+                 and then
+                 (if E.St = CE.Running then
+                    Pow_Below_Ok (R, Xi, J, False, Cx)));
             if J /= 4 then
-               Times (Xi (J - J / 2), Xi (J / 2), T, [False, False, False]);
-               Xi (J) := T;
+               Times_Cell
+                 (Xi (J - J / 2), Xi (J / 2), T, [False, False, False]);
+               pragma Assert
+                 (Proof_Only =>
+                    (if E.St = CE.Running then
+                       Pow_Below_Ok (R, Xi, J, False, Cx)
+                       and then And_Ok (CE.Last_Times, Xi (J - J / 2),
+                                        Xi (J / 2), T, Cx)));
+               Lemma_Pow_Frame (R, Xi, J, CE.Last_Times, T, False, Cx);
+               R := Times_Put (R, J, CE.Last_Times);
+               Xi := Values_Put (Xi, J, T);
+               pragma Assert
+                 (Proof_Only =>
+                    (if E.St = CE.Running then
+                       Pow_Below_Ok (R, Xi, J + 1, False, Cx)));
+            else
+               Lemma_Pow_Skip (R, Xi, J, Cx);
             end if;
          end loop;
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 Powers_Ok (R, Xi, Var (NX + W_Blocks + El), False, Cx)));
          Bits_Of_Powers (Xi, Out_Bits);
+         Last_Elem := (Xi => Xi, T => R, Q => Last_Pluck);
       end Element_Bits;
 
       --  BitPlucker::unpack, 157 to 170: bit 4 i + j of the word is bit
@@ -2325,6 +2675,1155 @@ package body Catalogue_Hash is
       end loop;
       pragma Assert (Lt_Of (Q.B, A, 0, 8, V) = Above_Of (A, N, V));
    end Lemma_Vleq_At;
+
+   -----------------
+   -- The plucker --
+   -----------------
+
+   procedure Lemma_Power_Mul (E : GF2_128.Element; A, B : Pow_Index) is
+      use Gadgets.Bits;
+   begin
+      if B = 0 then
+         Field_GF2_128.Lemma_Mul_One (Power (E, A));
+      else
+         Lemma_Power_Mul (E, A, B - 1);
+         Field_GF2_128.Lemma_Mul_Assoc (Power (E, A), Power (E, B - 1), E);
+         pragma Assert
+           (SA.Same (GF2_128.Mul (Power (E, A), Power (E, B)),
+                     GF2_128.Mul (Power (E, A + B - 1), E)));
+      end if;
+   end Lemma_Power_Mul;
+
+   procedure Lemma_Pow_Frame
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Tr : CE.Times_Rec;
+      R : CVG.Value; Fresh : Boolean; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      T1 : constant Pow_Times := Times_Put (T, J, Tr);
+      X1 : constant Pow_Values := Values_Put (Xi, J, R);
+   begin
+      if Pow_Below_Ok (T, Xi, J, Fresh, Cx)
+        and then And_Ok (Tr, Xi (J - J / 2), Xi (J / 2), R, Cx)
+      then
+         --  Product I reads the cells I - I / 2, I / 2 and I, all below J
+         --  when I is, and so the same in both; product J is the new one.
+         for I in Pow_Step loop
+            pragma Loop_Invariant
+              (for all I2 in Pow_Step =>
+                 (if I2 < I and then I2 <= J
+                    and then (Fresh or else (I2 /= 2 and then I2 /= 4))
+                  then Pow_Step_Ok (T1, X1, I2, Cx)));
+            if I < J and then (Fresh or else (I /= 2 and then I /= 4)) then
+               pragma Assert (Pow_Step_Ok (T, Xi, I, Cx));
+               pragma Assert
+                 (I - I / 2 < J and then I / 2 < J and then I < J);
+               pragma Assert
+                 (And_Ok (T1 (I), X1 (I - I / 2), X1 (I / 2), X1 (I), Cx));
+               pragma Assert (Pow_Step_Ok (T1, X1, I, Cx));
+            elsif I = J then
+               pragma Assert (J - J / 2 < J and then J / 2 < J);
+               pragma Assert
+                 (And_Ok (T1 (J), X1 (J - J / 2), X1 (J / 2), X1 (J), Cx));
+               pragma Assert (Pow_Step_Ok (T1, X1, I, Cx));
+            end if;
+         end loop;
+      end if;
+   end Lemma_Pow_Frame;
+
+   procedure Lemma_Pow_Empty
+     (T : Pow_Times; Xi : Pow_Values; Fresh : Boolean; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pow_Step_Ok);
+   begin
+      null;
+   end Lemma_Pow_Empty;
+
+   procedure Lemma_Pow_Skip
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pow_Step_Ok);
+   begin
+      null;
+   end Lemma_Pow_Skip;
+
+   procedure Lemma_Pow_Step_At
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+   begin
+      CE.Lemma_Times_At (T (J), Cx, V);
+      CV.Lemma_EvalV_Cong (T (J).X, Xi (J - J / 2), V);
+      CV.Lemma_EvalV_Cong (T (J).Y, Xi (J / 2), V);
+      CV.Lemma_EvalV_Cong (T (J).R, Xi (J), V);
+      SA.Lemma_Ops_Def
+        (CV.EvalV (Xi (J - J / 2), V), CV.EvalV (Xi (J / 2), V));
+   end Lemma_Pow_Step_At;
+
+   procedure Lemma_Powers_At
+     (T : Pow_Times; Xi : Pow_Values; X : CVG.Value; Fresh : Boolean;
+      Cx : CE.Context; V : SA.Element_Array)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      use Gadgets.Bits;
+      E : constant GF2_128.Element := CV.EvalV (X, V);
+   begin
+      --  x^0 = 1 and x^1 = x.
+      pragma Assert (CV.Is_Const (CV.Const (SA.One)));
+      pragma Assert (CV.Const_Of (CV.Const (SA.One)) = SA.One);
+      CV.Lemma_Const_Value (CV.Const (SA.One), V);
+      CV.Lemma_EvalV_Cong (Xi (0), CV.Const (SA.One), V);
+      pragma Assert (SA.Same (CV.EvalV (Xi (0), V), Power (E, 0)));
+      CV.Lemma_EvalV_Cong (Xi (1), X, V);
+      Field_GF2_128.Lemma_Mul_Comm (GF2_128.One, E);
+      Field_GF2_128.Lemma_Mul_One (E);
+      pragma Assert (SA.Same (CV.EvalV (Xi (1), V), Power (E, 1)));
+      --  x^J = x^(J - J / 2) x^(J / 2), one product at a time.
+      for J in 2 .. 15 loop
+         pragma Loop_Invariant
+           (for all I in 0 .. J - 1 =>
+              SA.Same (CV.EvalV (Xi (I), V), Power (E, I)));
+         if Fresh or else (J /= 2 and then J /= 4) then
+            pragma Assert (Pow_Below_Ok (T, Xi, 16, Fresh, Cx));
+            pragma Assert (Pow_Step_Ok (T, Xi, J, Cx));
+            Lemma_Pow_Step_At (T, Xi, J, Cx, V);
+            Lemma_Power_Mul (E, J - J / 2, J / 2);
+            pragma Assert
+              (SA.Same (CV.EvalV (Xi (J), V),
+                        GF2_128.Mul (Power (E, J - J / 2),
+                                     Power (E, J / 2))));
+         end if;
+         pragma Assert (SA.Same (CV.EvalV (Xi (J), V), Power (E, J)));
+      end loop;
+   end Lemma_Powers_At;
+
+   procedure Lemma_Pluck_Cell_At
+     (Sc, Acc, Pr : CVG.Value; C : GF2_128.Element; X : CVG.Value;
+      V : SA.Element_Array)
+   is
+   begin
+      CV.Lemma_Scaled (Sc, C, X, V);
+      CV.Lemma_Sum (Acc, Pr, Sc, V);
+      SA.Lemma_Ops_Def (C, CV.EvalV (X, V));
+      SA.Lemma_Ops_Def (CV.EvalV (Pr, V), CV.EvalV (Sc, V));
+   end Lemma_Pluck_Cell_At;
+
+   procedure Lemma_Pluck_Term_Of
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; I : Pow_Index)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Cell_Ok);
+   begin
+      null;
+   end Lemma_Pluck_Term_Of;
+
+   procedure Lemma_Row_Frame
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; I : Pow_Index; P, S, A : CVG.Value)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Cell_Ok);
+   begin
+      null;
+   end Lemma_Row_Frame;
+
+   procedure Lemma_Row_Empty
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Term_Ok);
+   begin
+      null;
+   end Lemma_Row_Empty;
+
+   procedure Lemma_Row_Full
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Cell_Ok);
+   begin
+      null;
+   end Lemma_Row_Full;
+
+   procedure Lemma_Pluck_Row_At
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; E : GF2_128.Element;
+      V : SA.Element_Array)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Cell_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Row_Ok);
+      use Gadgets.Bits;
+   begin
+      pragma Assert (CV.Const (SA.Zero) = CV.Zero_Value);
+      CV.Lemma_Const_Value (CV.Zero_Value, V);
+      for I in Pow_Index loop
+         pragma Loop_Invariant
+           (for all I2 in 0 .. I - 1 =>
+              SA.Same (CV.EvalV (Rw.Acc (I2), V),
+                       Pluck_Upto (C, K, E, I2 + 1)));
+         Lemma_Pluck_Term_Of (Rw, C, Xi, K, I);
+         Lemma_Pluck_Cell_At
+           (Rw.Sc (I), Rw.Acc (I), Rw.Pr (I), C (K, I), Xi (I), V);
+         if I = 0 then
+            CV.Lemma_EvalV_Cong (Rw.Pr (I), CV.Const (SA.Zero), V);
+         else
+            CV.Lemma_EvalV_Cong (Rw.Pr (I), Rw.Acc (I - 1), V);
+         end if;
+         pragma Assert
+           (SA.Same (CV.EvalV (Rw.Pr (I), V), Pluck_Upto (C, K, E, I)));
+         pragma Assert
+           (SA.Same (CV.EvalV (Rw.Acc (I), V), Pluck_Upto (C, K, E, I + 1)));
+      end loop;
+   end Lemma_Pluck_Row_At;
+
+   procedure Lemma_Pluck_At
+     (Q : Pluck_Rec; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      Out_Bits : Bit_Vector; E : GF2_128.Element; V : SA.Element_Array)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Pluck_Row_Ok);
+      use Gadgets.Bits;
+   begin
+      for K in Pluck_Index loop
+         pragma Loop_Invariant
+           (for all K2 in 0 .. K - 1 =>
+              SA.Same (CV.EvalV (Out_Bits (K2), V), Pluck (C, K2, E)));
+         Lemma_Pluck_Row_At (Q (K), C, Xi, K, E, V);
+         CV.Lemma_EvalV_Cong (Out_Bits (K), Q (K).Acc (15), V);
+      end loop;
+   end Lemma_Pluck_At;
+
+   procedure Lemma_Times_Single (Tr : CE.Times_Rec; Cx : CE.Context) is
+   begin
+      case Tr.Kind is
+         when CE.By_X =>
+            pragma Assert (CV.ScaleF (CV.Const_Of (Tr.X), Tr.Y, Tr.Y.N).N
+                           <= 1);
+         when CE.By_Y =>
+            pragma Assert (CV.ScaleF (CV.Const_Of (Tr.Y), Tr.X, Tr.X.N).N
+                           <= 1);
+         when CE.Product =>
+            pragma Assert (Tr.PX.After.N <= 1);
+            pragma Assert (Tr.PY.After.N <= 1);
+            pragma Assert
+              (CV.MulF (Tr.PX.After, Tr.PY.After, Tr.PX.After.N).N <= 1);
+            pragma Assert (Tr.PR.Before.N <= 1);
+            pragma Assert (Tr.PR.After.N <= 1);
+      end case;
+   end Lemma_Times_Single;
+
+   ----------------------------------------
+   -- as_field_element, by halves, as eq --
+   ----------------------------------------
+
+   procedure Lemma_Afe_Step
+     (Tb : Afe_Table; I0, I1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   is null;
+
+   procedure Lemma_Afe_Hi_Cells
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      J0, J1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Node_Ok);
+   begin
+      --  A cell at a time: the three cells are large records, and the
+      --  provers do not find the three identities at once. Row I1 of
+      --  the merge is Hi's with C at column I0, read in two steps; the
+      --  columns here are above I0.
+      if J1 /= J0 + 1 then
+         declare
+            M  : constant Afe_Table := Afe_Merge (Lo, Hi, I0, Im, I1, C);
+            Jm : constant Fac_Pos := Fmid (J0, J1);
+            S  : constant Afe_Row := Afe_Set (Hi (I1), I0, C);
+         begin
+            pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
+            pragma Assert (J0 /= I0 and then Jm /= I0);
+            if J1 = I1 then
+               pragma Assert
+                 (Afe_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Afe_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+               pragma Assert
+                 (Afe_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
+               pragma Assert
+                 (Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
+                  = Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            else
+               pragma Assert
+                 (Afe_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            end if;
+            pragma Assert
+              (Afe_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
+               = Afe_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
+                             Cx));
+         end;
+      end if;
+   end Lemma_Afe_Hi_Cells;
+
+   procedure Lemma_Afe_Node_Cells
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Node_Ok);
+   begin
+      --  A cell at a time, as in Lemma_Afe_Hi_Cells.
+      pragma Assert
+        (Afe_Node_Ok
+           (Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+            Afe_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Afe_Node_Ok
+             (C, Afe_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+              Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx));
+      pragma Assert
+        (Afe_Node_Ok
+           (C, Afe_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Afe_Node_Ok
+             (C, Lo (Im) (I0), Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+              Cx));
+      --  Row I1 of the merge is Hi's with C at column I0; Im is not I0.
+      pragma Assert (Im /= I0);
+      pragma Assert
+        (Afe_Node_Ok
+           (C, Lo (Im) (I0), Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+            Cx)
+         = Afe_Node_Ok
+             (C, Lo (Im) (I0), Afe_Set (Hi (I1), I0, C) (Im), Cx));
+      pragma Assert
+        (Afe_Node_Ok
+           (C, Lo (Im) (I0), Afe_Set (Hi (I1), I0, C) (Im), Cx)
+         = Afe_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx));
+   end Lemma_Afe_Node_Cells;
+
+   procedure Lemma_Afe_Leaf
+     (Tb : Afe_Table; I0 : Fac_Pos; C : Afe_Cell; A : Bit_Vector;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Node_Ok);
+   begin
+      Lemma_Afe_Step (Afe_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A, Cx);
+   end Lemma_Afe_Leaf;
+
+   procedure Lemma_Afe_Node
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      A : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Node_Ok);
+   begin
+      Lemma_Afe_Lo (Lo, Hi, I0, Im, I1, C, I0, Im, A, Cx);
+      Lemma_Afe_Hi (Lo, Hi, I0, Im, I1, C, Im, I1, A, Cx);
+      Lemma_Afe_Node_Cells (Lo, Hi, I0, Im, I1, C, Cx);
+      Lemma_Afe_Step (Afe_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A, Cx);
+   end Lemma_Afe_Node;
+
+   procedure Lemma_Afe_Lo
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      J0, J1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Afe_Lo (Lo, Hi, I0, Im, I1, C, J0, Fmid (J0, J1), A, Cx);
+         Lemma_Afe_Lo (Lo, Hi, I0, Im, I1, C, Fmid (J0, J1), J1, A, Cx);
+      end if;
+      Lemma_Afe_Step (Lo, J0, J1, A, Cx);
+      Lemma_Afe_Step (Afe_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, Cx);
+   end Lemma_Afe_Lo;
+
+   procedure Lemma_Afe_Hi
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      J0, J1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Afe_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Afe_Hi (Lo, Hi, I0, Im, I1, C, J0, Fmid (J0, J1), A, Cx);
+         Lemma_Afe_Hi (Lo, Hi, I0, Im, I1, C, Fmid (J0, J1), J1, A, Cx);
+      end if;
+      Lemma_Afe_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, A, Cx);
+      Lemma_Afe_Step (Hi, J0, J1, A, Cx);
+      Lemma_Afe_Step (Afe_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, Cx);
+   end Lemma_Afe_Hi;
+
+   -----------------------------
+   -- add (vector), by halves --
+   -----------------------------
+
+   procedure Lemma_Add_Step
+     (Tb : Add_Table; I0, I1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   is null;
+
+   procedure Lemma_Add_Hi_Cells
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      J0, J1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      --  A cell at a time: the three cells are large records, and the
+      --  provers do not find the three identities at once. Row I1 of
+      --  the merge is Hi's with C at column I0, read in two steps; the
+      --  columns here are above I0.
+      if J1 /= J0 + 1 then
+         declare
+            M  : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
+            Jm : constant Red_Pos := Mid (J0, J1);
+            S  : constant Add_Row := Add_Set (Hi (I1), I0, C);
+         begin
+            pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
+            pragma Assert (J0 /= I0 and then Jm /= I0);
+            if J1 = I1 then
+               pragma Assert
+                 (Add_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Add_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+               pragma Assert
+                 (Add_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
+               pragma Assert
+                 (Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
+                  = Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            else
+               pragma Assert
+                 (Add_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            end if;
+            pragma Assert
+              (Add_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
+               = Add_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
+                             Cx));
+         end;
+      end if;
+   end Lemma_Add_Hi_Cells;
+
+   procedure Lemma_Add_Node_Cells
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      --  A cell at a time, as in Lemma_Add_Hi_Cells.
+      pragma Assert
+        (Add_Node_Ok
+           (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+            Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Add_Node_Ok
+             (C, Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+              Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx));
+      pragma Assert
+        (Add_Node_Ok
+           (C, Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Add_Node_Ok
+             (C, Lo (Im) (I0), Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+              Cx));
+      --  Row I1 of the merge is Hi's with C at column I0; Im is not I0.
+      pragma Assert (Im /= I0);
+      pragma Assert
+        (Add_Node_Ok
+           (C, Lo (Im) (I0), Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+            Cx)
+         = Add_Node_Ok
+             (C, Lo (Im) (I0), Add_Set (Hi (I1), I0, C) (Im), Cx));
+      pragma Assert
+        (Add_Node_Ok
+           (C, Lo (Im) (I0), Add_Set (Hi (I1), I0, C) (Im), Cx)
+         = Add_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx));
+   end Lemma_Add_Node_Cells;
+
+   procedure Lemma_Add_Leaf
+     (Tb : Add_Table; I0 : Red_Pos; C : Add_Cell; L : Word_Array;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      Lemma_Add_Step (Add_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, L, Cx);
+   end Lemma_Add_Leaf;
+
+   procedure Lemma_Add_Node
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      L : Word_Array; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, I0, Im, L, Cx);
+      Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, Im, I1, L, Cx);
+      Lemma_Add_Node_Cells (Lo, Hi, I0, Im, I1, C, Cx);
+      Lemma_Add_Step (Add_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, L, Cx);
+   end Lemma_Add_Node;
+
+   procedure Lemma_Add_Lo
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      J0, J1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
+         Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
+      end if;
+      --  A cell at a time: a cell of add holds a whole table of
+      --  as_field_element. The rows up to Im are those of Lo.
+      declare
+         M : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
+      begin
+         pragma Assert (M (J1) = Lo (J1));
+         pragma Assert (M (J1) (J0) = Lo (J1) (J0));
+         if J1 /= J0 + 1 then
+            pragma Assert (M (Mid (J0, J1)) = Lo (Mid (J0, J1)));
+            pragma Assert (M (Mid (J0, J1)) (J0) = Lo (Mid (J0, J1)) (J0));
+            pragma Assert (M (J1) (Mid (J0, J1)) = Lo (J1) (Mid (J0, J1)));
+         end if;
+      end;
+      Lemma_Add_Step (Lo, J0, J1, L, Cx);
+      Lemma_Add_Step (Add_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, L, Cx);
+   end Lemma_Add_Lo;
+
+   procedure Lemma_Add_Hi
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      J0, J1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
+         Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
+      end if;
+      Lemma_Add_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, L, Cx);
+      Lemma_Add_Step (Hi, J0, J1, L, Cx);
+      Lemma_Add_Step (Add_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, L, Cx);
+   end Lemma_Add_Hi;
+
+   --------------------------------------------
+   -- The factors of assert_eqmod, by halves --
+   --------------------------------------------
+
+   procedure Lemma_Eqm_Step
+     (Tb : Eqm_Table; I0, I1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   is null;
+
+   procedure Lemma_Eqm_Hi_Cells
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      J0, J1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Node_Ok);
+   begin
+      --  A cell at a time: the three cells are large records, and the
+      --  provers do not find the three identities at once. Row I1 of
+      --  the merge is Hi's with C at column I0, read in two steps; the
+      --  columns here are above I0.
+      if J1 /= J0 + 1 then
+         declare
+            M  : constant Eqm_Table := Eqm_Merge (Lo, Hi, I0, Im, I1, C);
+            Jm : constant Red_Pos := Mid (J0, J1);
+            S  : constant Eqm_Row := Eqm_Set (Hi (I1), I0, C);
+         begin
+            pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
+            pragma Assert (J0 /= I0 and then Jm /= I0);
+            if J1 = I1 then
+               pragma Assert
+                 (Eqm_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Eqm_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+               pragma Assert
+                 (Eqm_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
+               pragma Assert
+                 (Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
+                  = Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            else
+               pragma Assert
+                 (Eqm_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                Cx));
+               pragma Assert
+                 (Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                Cx));
+            end if;
+            pragma Assert
+              (Eqm_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
+               = Eqm_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
+                             Cx));
+         end;
+      end if;
+   end Lemma_Eqm_Hi_Cells;
+
+   procedure Lemma_Eqm_Node_Cells
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Node_Ok);
+   begin
+      --  A cell at a time, as in Lemma_Eqm_Hi_Cells.
+      pragma Assert
+        (Eqm_Node_Ok
+           (Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+            Eqm_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Eqm_Node_Ok
+             (C, Eqm_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+              Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx));
+      pragma Assert
+        (Eqm_Node_Ok
+           (C, Eqm_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+            Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+         = Eqm_Node_Ok
+             (C, Lo (Im) (I0), Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+              Cx));
+      --  Row I1 of the merge is Hi's with C at column I0; Im is not I0.
+      pragma Assert (Im /= I0);
+      pragma Assert
+        (Eqm_Node_Ok
+           (C, Lo (Im) (I0), Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+            Cx)
+         = Eqm_Node_Ok
+             (C, Lo (Im) (I0), Eqm_Set (Hi (I1), I0, C) (Im), Cx));
+      pragma Assert
+        (Eqm_Node_Ok
+           (C, Lo (Im) (I0), Eqm_Set (Hi (I1), I0, C) (Im), Cx)
+         = Eqm_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx));
+   end Lemma_Eqm_Node_Cells;
+
+   procedure Lemma_Eqm_Leaf
+     (Tb : Eqm_Table; I0 : Red_Pos; C : Eqm_Cell; B, AA : CVG.Value;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Node_Ok);
+   begin
+      Lemma_Eqm_Step (Eqm_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, B, AA, Cx);
+   end Lemma_Eqm_Leaf;
+
+   procedure Lemma_Eqm_Node
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      B, AA : CVG.Value; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Node_Ok);
+   begin
+      Lemma_Eqm_Lo (Lo, Hi, I0, Im, I1, C, I0, Im, B, AA, Cx);
+      Lemma_Eqm_Hi (Lo, Hi, I0, Im, I1, C, Im, I1, B, AA, Cx);
+      Lemma_Eqm_Node_Cells (Lo, Hi, I0, Im, I1, C, Cx);
+      Lemma_Eqm_Step (Eqm_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, B, AA, Cx);
+   end Lemma_Eqm_Node;
+
+   procedure Lemma_Eqm_Lo
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      J0, J1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Eqm_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), B, AA, Cx);
+         Lemma_Eqm_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, B, AA, Cx);
+      end if;
+      Lemma_Eqm_Step (Lo, J0, J1, B, AA, Cx);
+      Lemma_Eqm_Step (Eqm_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, B, AA, Cx);
+   end Lemma_Eqm_Lo;
+
+   procedure Lemma_Eqm_Hi
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      J0, J1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Eqm_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Eqm_Hi (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), B, AA, Cx);
+         Lemma_Eqm_Hi (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, B, AA, Cx);
+      end if;
+      Lemma_Eqm_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, B, AA, Cx);
+      Lemma_Eqm_Step (Hi, J0, J1, B, AA, Cx);
+      Lemma_Eqm_Step (Eqm_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, B, AA, Cx);
+   end Lemma_Eqm_Hi;
+
+   -------------------------------------
+   -- Products by halves and in a row --
+   -------------------------------------
+
+   procedure Lemma_Row_Split (F : Factor_Array; I0, Im, I1 : Fac_Pos) is
+   begin
+      if I1 = Im then
+         Field_GF2_128.Lemma_Mul_One (Row_Prod (F, I0, Im));
+      else
+         Lemma_Row_Split (F, I0, Im, I1 - 1);
+         Field_GF2_128.Lemma_Mul_Assoc
+           (Row_Prod (F, I0, Im), Row_Prod (F, Im, I1 - 1), F (I1 - 1));
+         pragma Assert
+           (SA.Same (Row_Prod (F, I0, I1),
+                     GF2_128.Mul (GF2_128.Mul (Row_Prod (F, I0, Im),
+                                               Row_Prod (F, Im, I1 - 1)),
+                                  F (I1 - 1))));
+      end if;
+   end Lemma_Row_Split;
+
+   procedure Lemma_Tree_Row (F : Factor_Array; I0, I1 : Fac_Pos) is
+      Im : Fac_Pos;
+   begin
+      if I1 <= I0 then
+         null;
+      elsif I1 = I0 + 1 then
+         Field_GF2_128.Lemma_Mul_Comm (GF2_128.One, F (I0));
+         Field_GF2_128.Lemma_Mul_One (F (I0));
+         pragma Assert
+           (SA.Same (Row_Prod (F, I0, I1), GF2_128.Mul (GF2_128.One, F (I0))));
+      else
+         Im := I0 + (I1 - I0) / 2;
+         Lemma_Tree_Row (F, I0, Im);
+         Lemma_Tree_Row (F, Im, I1);
+         Lemma_Row_Split (F, I0, Im, I1);
+      end if;
+   end Lemma_Tree_Row;
+
+   procedure Lemma_Afe_Leaf_At
+     (C : Afe_Cell; I : Fac_Pos; B : CVG.Value; V : SA.Element_Array)
+   is
+      use GF2_128;
+      Bv  : constant Element := CV.EvalV (B, V);
+      A2  : constant Element := Gadgets.Words.Alpha_2 (I);
+      Ngv : constant Element := CV.EvalV (C.Ng, V);
+   begin
+      --  The record's values: Cif = A2 b, Ng = -1 b, Ciff = 1 + Ng,
+      --  R = Cif + Ciff.
+      CV.Lemma_Scaled (C.Cif, A2, B, V);
+      CV.Lemma_Scaled (C.Ng, SA.Neg (SA.One), B, V);
+      pragma Assert (CV.Is_Const (CV.Const (SA.One)));
+      pragma Assert (CV.Const_Of (CV.Const (SA.One)) = SA.One);
+      CV.Lemma_Const_Value (CV.Const (SA.One), V);
+      CV.Lemma_Sum (C.Ciff, CV.Const (SA.One), C.Ng, V);
+      CV.Lemma_Sum (C.R, C.Cif, C.Ciff, V);
+      --  -1 is 1 in characteristic 2, so Ng = b.
+      Lemma_Zero_One;
+      SA.RL.Lemma_Neg_Unique (SA.One, SA.One);
+      pragma Assert (SA.Same (SA.Neg (SA.One), SA.One));
+      SA.Lemma_Mul_Comm (SA.One, Bv);
+      SA.Lemma_Mul_One (Bv);
+      pragma Assert (SA.Same (Ngv, Bv));
+      --  In the field's operations: R = A2 b + (1 + b).
+      SA.Lemma_Ops_Def (A2, Bv);
+      SA.Lemma_Ops_Def (SA.One, Bv);
+      SA.Lemma_Ops_Def (Mul (A2, Bv), Add (One, Bv));
+      pragma Assert
+        (SA.Same (CV.EvalV (C.R, V), Add (Mul (A2, Bv), Add (One, Bv))));
+      --  Factor = 1 + b (A2 + 1) = 1 + (b A2 + b).
+      Field_GF2_128.Lemma_Mul_Distrib (Bv, A2, One);
+      Field_GF2_128.Lemma_Mul_One (Bv);
+      Field_GF2_128.Lemma_Mul_Comm (Bv, A2);
+      pragma Assert
+        (SA.Same (Gadgets.Words.Factor (I, Bv),
+                  Add (One, Add (Mul (A2, Bv), Bv))));
+      --  A2 b + (1 + b) = 1 + (A2 b + b).
+      Field_GF2_128.Lemma_Add_Comm (One, Bv);
+      Field_GF2_128.Lemma_Add_Assoc (Mul (A2, Bv), Bv, One);
+      Field_GF2_128.Lemma_Add_Comm (Add (Mul (A2, Bv), Bv), One);
+   end Lemma_Afe_Leaf_At;
+
+   procedure Lemma_Afe_At
+     (Tb : Afe_Table; I0, I1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+      F  : constant Factor_Array := Factors_Of (Word_At (A, V));
+      C  : constant Afe_Cell := Tb (I1) (I0);
+      Im : Fac_Pos;
+   begin
+      Lemma_Afe_Step (Tb, I0, I1, A, Cx);
+      if I1 = I0 + 1 then
+         Lemma_Afe_Leaf_At (C, I0, A (I0), V);
+         pragma Assert (SA.Same (CV.EvalV (C.R, V), F (I0)));
+      else
+         Im := Fmid (I0, I1);
+         Lemma_Afe_At (Tb, I0, Im, A, Cx, V);
+         Lemma_Afe_At (Tb, Im, I1, A, Cx, V);
+         CV.Lemma_EvalV_Cong (Tb (Im) (I0).R, C.L, V);
+         CV.Lemma_EvalV_Cong (Tb (I1) (Im).R, C.H, V);
+         CE.Lemma_Times_At (C.T, Cx, V);
+         CV.Lemma_EvalV_Cong (C.T.X, C.L, V);
+         CV.Lemma_EvalV_Cong (C.T.Y, C.H, V);
+         CV.Lemma_EvalV_Cong (C.T.R, C.R, V);
+         SA.Lemma_Ops_Def (Tree_Prod (F, I0, Im), Tree_Prod (F, Im, I1));
+         pragma Assert
+           (SA.Same (CV.EvalV (C.R, V),
+                     GF2_128.Mul (Tree_Prod (F, I0, Im),
+                                  Tree_Prod (F, Im, I1))));
+      end if;
+   end Lemma_Afe_At;
+
+   procedure Lemma_Encode_Row (Wb : Gadgets.Word_Bits; N : Gadgets.Bit_Count)
+   is
+   begin
+      if N > 0 then
+         Lemma_Encode_Row (Wb, N - 1);
+         pragma Assert
+           (Factors_Of (Wb) (N - 1)
+            = Gadgets.Words.Factor (N - 1, Wb (N - 1)));
+      end if;
+   end Lemma_Encode_Row;
+
+   procedure Lemma_Afe_Word
+     (Tb : Afe_Table; A : Bit_Vector; Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      Lemma_Afe_At (Tb, 0, 32, A, Cx, V);
+      Lemma_Tree_Row (Factors_Of (Word_At (A, V)), 0, 32);
+      Lemma_Encode_Row (Word_At (A, V), 32);
+   end Lemma_Afe_Word;
+
+   procedure Lemma_Add_At
+     (Tb : Add_Table; I0, I1 : Red_Pos; L : Word_Array; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+      F : constant Factor_Array := Encodes_Of (L, V);
+      C : constant Add_Cell := Tb (I1) (I0);
+   begin
+      Lemma_Add_Step (Tb, I0, I1, L, Cx);
+      if I1 = I0 + 1 then
+         Lemma_Afe_Word (C.Afe, L (I0), Cx, V);
+         CV.Lemma_EvalV_Cong (C.Afe (32) (0).R, C.R, V);
+         pragma Assert (SA.Same (CV.EvalV (C.R, V), F (I0)));
+      else
+         declare
+            Im : constant Red_Pos := Mid (I0, I1);
+         begin
+            Lemma_Add_At (Tb, I0, Im, L, Cx, V);
+            Lemma_Add_At (Tb, Im, I1, L, Cx, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).R, C.L, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).R, C.H, V);
+            CE.Lemma_Times_At (C.T, Cx, V);
+            CV.Lemma_EvalV_Cong (C.T.X, C.L, V);
+            CV.Lemma_EvalV_Cong (C.T.Y, C.H, V);
+            CV.Lemma_EvalV_Cong (C.T.R, C.R, V);
+            SA.Lemma_Ops_Def (Tree_Prod (F, I0, Im), Tree_Prod (F, Im, I1));
+            pragma Assert
+              (SA.Same (CV.EvalV (C.R, V),
+                        GF2_128.Mul (Tree_Prod (F, I0, Im),
+                                     Tree_Prod (F, Im, I1))));
+         end;
+      end if;
+   end Lemma_Add_At;
+
+   procedure Lemma_Product_Row
+     (L : Word_Array; V : SA.Element_Array; N : Gadgets.Words.Term_Upto)
+   is
+   begin
+      if N > 0 then
+         Lemma_Product_Row (L, V, N - 1);
+         pragma Assert
+           (Encodes_Of (L, V) (N - 1)
+            = Gadgets.Words.Encode (List_At (L, V) (N - 1)));
+      end if;
+   end Lemma_Product_Row;
+
+   procedure Lemma_Eqm_Leaf_At
+     (C : Eqm_Cell; I : Red_Pos; B, AA : CVG.Value; V : SA.Element_Array)
+   is
+      use GF2_128;
+      Bv : constant Element := CV.EvalV (B, V);
+      Av : constant Element := CV.EvalV (AA, V);
+      P  : constant Element := Gadgets.Words.Shift (I);
+      Tv : constant Element := CV.EvalV (C.T, V);
+   begin
+      --  The record's values: T = p aa, Ng = -1 T, R = b + Ng.
+      CV.Lemma_Scaled (C.T, P, AA, V);
+      CV.Lemma_Scaled (C.Ng, SA.Neg (SA.One), C.T, V);
+      CV.Lemma_Sum (C.R, B, C.Ng, V);
+      --  -1 is 1 in characteristic 2, so Ng = T.
+      Lemma_Zero_One;
+      SA.RL.Lemma_Neg_Unique (SA.One, SA.One);
+      pragma Assert (SA.Same (SA.Neg (SA.One), SA.One));
+      SA.Lemma_Mul_Comm (SA.One, Tv);
+      SA.Lemma_Mul_One (Tv);
+      pragma Assert (SA.Same (CV.EvalV (C.Ng, V), Tv));
+      SA.Lemma_Ops_Def (P, Av);
+      SA.Lemma_Ops_Def (Bv, Tv);
+      pragma Assert (SA.Same (CV.EvalV (C.R, V), Add (Bv, Mul (P, Av))));
+   end Lemma_Eqm_Leaf_At;
+
+   procedure Lemma_Eqm_At
+     (Tb : Eqm_Table; I0, I1 : Red_Pos; B, AA : CVG.Value;
+      Cx : CE.Context; V : SA.Element_Array)
+   is
+      F : constant Factor_Array :=
+        Diffs_Of (CV.EvalV (B, V), CV.EvalV (AA, V));
+      C : constant Eqm_Cell := Tb (I1) (I0);
+   begin
+      Lemma_Eqm_Step (Tb, I0, I1, B, AA, Cx);
+      if I1 = I0 + 1 then
+         Lemma_Eqm_Leaf_At (C, I0, B, AA, V);
+      else
+         declare
+            Im : constant Red_Pos := Mid (I0, I1);
+         begin
+            Lemma_Eqm_At (Tb, I0, Im, B, AA, Cx, V);
+            Lemma_Eqm_At (Tb, Im, I1, B, AA, Cx, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).R, C.L, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).R, C.H, V);
+            CE.Lemma_Times_At (C.P, Cx, V);
+            CV.Lemma_EvalV_Cong (C.P.X, C.L, V);
+            CV.Lemma_EvalV_Cong (C.P.Y, C.H, V);
+            CV.Lemma_EvalV_Cong (C.P.R, C.R, V);
+            SA.Lemma_Ops_Def (Tree_Prod (F, I0, Im), Tree_Prod (F, Im, I1));
+            pragma Assert
+              (SA.Same (CV.EvalV (C.R, V),
+                        GF2_128.Mul (Tree_Prod (F, I0, Im),
+                                     Tree_Prod (F, Im, I1))));
+         end;
+      end if;
+   end Lemma_Eqm_At;
+
+   procedure Lemma_Diffs_Row
+     (Bv, Av : GF2_128.Element; Ls : Gadgets.Words.Word_List;
+      K : Gadgets.Words.Term_Count; A : Gadgets.Word_Bits;
+      N : Gadgets.Words.Term_Upto)
+   is
+   begin
+      if N > 0 then
+         Lemma_Diffs_Row (Bv, Av, Ls, K, A, N - 1);
+         pragma Assert
+           (SA.Same (Diffs_Of (Bv, Av) (N - 1),
+                     Gadgets.Words.Difference (Ls, K, A, N - 1)));
+      end if;
+   end Lemma_Diffs_Row;
+
+   procedure Lemma_Eqmod_Grouping
+     (Q : Eqmod_Rec; A : Word; B : CVG.Value; N : Gadgets.Words.Term_Count;
+      Ls : Gadgets.Words.Word_List; Cx : CE.Context; V : SA.Element_Array)
+   is
+      Bv : GF2_128.Element;
+      Av : GF2_128.Element;
+   begin
+      CE.Lemma_Done_At (Q.Ad, Q.Prod, Cx, V);
+      Bv := CV.EvalV (B, V);
+      --  aa is the element of A.
+      Lemma_Afe_Word (Q.Afe, A, Cx, V);
+      CV.Lemma_EvalV_Cong (Q.Afe (32) (0).R, Q.AA, V);
+      Av := CV.EvalV (Q.AA, V);
+      pragma Assert (SA.Same (Av, Gadgets.Words.Encode (Word_At (A, V))));
+      --  The factors by halves are the factors in a row, the model's.
+      Lemma_Eqm_At (Q.Eqm, 0, N, B, Q.AA, Cx, V);
+      CV.Lemma_EvalV_Cong (Q.Eqm (N) (0).R, Q.Prod, V);
+      Lemma_Tree_Row (Diffs_Of (Bv, Av), 0, N);
+      Lemma_Diffs_Row (Bv, Av, Ls, N, Word_At (A, V), N);
+      pragma Assert
+        (SA.Same (CV.EvalV (Q.Prod, V),
+                  Gadgets.Words.Assertion (Ls, N, Word_At (A, V))));
+   end Lemma_Eqmod_Grouping;
 
    ---------------------
    -- Lemma_Hash_Bits --

@@ -30,6 +30,7 @@ with Circuit_Check_GF2_128;
 with Circuit_Checker_GF2_128;
 with Gadgets;
 with Gadgets.Bits;
+with Gadgets.Words;
 with Mdoc_Relation.Hash;
 with GF2_128;
 with Catalogue_Engine_GF2_128;
@@ -549,6 +550,10 @@ package Catalogue_Hash is
 
    --  The bits of a vector: the ports of a comparison.
    type Bit_Vector is array (Natural range <>) of CVG.Value;
+
+   --  A word of 32 bits, and a list of words.
+   subtype Word is Bit_Vector (0 .. 31);
+   type Word_Array is array (Natural range <>) of Word;
    subtype Bit8 is Bit_Vector (0 .. 7);
 
    --  eq_reduce and lt_reduce, logic.h 1182 to 1237: a comparison of the
@@ -1107,6 +1112,1109 @@ package Catalogue_Hash is
      (VX | VNA | E0 | L0 | E1 | L1 | VT | Eq | Lt => CVG.Zero_Value,
       NE | NA => No_Not, TE | TL => CE.No_Times)
    with Ghost => Proof_Only;
+
+   -------------------------------------------------------------------
+   --  The plucker (lib/circuits/logic/bit_plucker.h 104 to 170) and
+   --  Polynomial::eval (lib/algebra/polynomial.h 36 to 67): the powers
+   --  of an element, then the four bits as sums of the coefficients
+   --  times the powers.
+   -------------------------------------------------------------------
+
+   subtype Pow_Index is Natural range 0 .. 15;
+   subtype Pow_Step is Natural range 2 .. 15;
+   subtype Pow_Upto is Natural range 0 .. 16;
+
+   type Pow_Values is array (Pow_Index) of CVG.Value;
+   type Pow_Times is array (Pow_Step) of CE.Times_Rec;
+
+   --  powers_of_x, polynomial.h 36 to 51: the powers Xi of X, x^0 = 1,
+   --  x^1 = x, and x^J = x^(J - J / 2) x^(J / 2), product J as Times
+   --  ran it (T (J)). Read on its cells, so that the proofs can hide
+   --  And_Ok and keep the products as they are.
+   function Pow_Step_Ok
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Cx : CE.Context)
+      return Boolean
+   is (And_Ok (T (J), Xi (J - J / 2), Xi (J / 2), Xi (J), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  One product at V.
+   procedure Lemma_Pow_Step_At
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Pow_Step_Ok (T, Xi, J, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (CVG.EvalV (Xi (J), V),
+                         GF2_128.Mul (CVG.EvalV (Xi (J - J / 2), V),
+                                      CVG.EvalV (Xi (J / 2), V)));
+
+   --  The products below J kept when product J is added: each reads
+   --  only cells at or below its own index.
+   function Pow_Below_Ok
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Upto; Fresh : Boolean;
+      Cx : CE.Context) return Boolean
+   is (for all I in Pow_Step =>
+         (if I < J and then (Fresh or else (I /= 2 and then I /= 4)) then
+            Pow_Step_Ok (T, Xi, I, Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Product J and power J put in place. The proofs read the updates
+   --  through these functions, one term for the lemma and the code.
+   function Times_Put
+     (T : Pow_Times; J : Pow_Step; Tr : CE.Times_Rec) return Pow_Times
+   is ([for I in Pow_Step => (if I = J then Tr else T (I))])
+   with Ghost => Proof_Only, Global => null;
+
+   function Values_Put
+     (Xi : Pow_Values; J : Pow_Index; R : CVG.Value) return Pow_Values
+   is ([for I in Pow_Index => (if I = J then R else Xi (I))])
+   with Global => null;
+
+   procedure Lemma_Pow_Frame
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Tr : CE.Times_Rec;
+      R : CVG.Value; Fresh : Boolean; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Pow_Below_Ok (T, Xi, J, Fresh, Cx)
+                   and then And_Ok (Tr, Xi (J - J / 2), Xi (J / 2), R, Cx)
+                 then
+                   Pow_Below_Ok (Times_Put (T, J, Tr), Values_Put (Xi, J, R),
+                                 J + 1, Fresh, Cx));
+
+   --  No product below the first one computed.
+   procedure Lemma_Pow_Empty
+     (T : Pow_Times; Xi : Pow_Values; Fresh : Boolean; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => Pow_Below_Ok (T, Xi, 2, Fresh, Cx)
+                and then
+                (if not Fresh then Pow_Below_Ok (T, Xi, 3, Fresh, Cx));
+
+   --  With Fresh False, products 2 and 4 are given: J passes them.
+   procedure Lemma_Pow_Skip
+     (T : Pow_Times; Xi : Pow_Values; J : Pow_Step; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then (J = 2 or else J = 4),
+        Post => (if Pow_Below_Ok (T, Xi, J, False, Cx) then
+                   Pow_Below_Ok (T, Xi, J + 1, False, Cx));
+
+   --  The powers of X. With Fresh False, x^2 and x^4 are given (the
+   --  terms the first plucking of the element kept, read again by
+   --  unpack), and only the other products are this instance's.
+   function Powers_Ok
+     (T : Pow_Times; Xi : Pow_Values; X : CVG.Value; Fresh : Boolean;
+      Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (Xi (0), CVG.Const (SA.One))
+       and then CVG.Same_Value (Xi (1), X)
+       and then Pow_Below_Ok (T, Xi, 16, Fresh, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  e^A e^B = e^(A + B), the powers of Gadgets.Bits.
+   procedure Lemma_Power_Mul (E : GF2_128.Element; A, B : Pow_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => A + B <= Pow_Index'Last,
+        Post => SA.Same (GF2_128.Mul (Gadgets.Bits.Power (E, A),
+                                      Gadgets.Bits.Power (E, B)),
+                         Gadgets.Bits.Power (E, A + B)),
+        Subprogram_Variant => (Decreases => B);
+
+   --  At V, power J of the record is Power (e, J), e the value of X;
+   --  with Fresh False, given so for x^2 and x^4.
+   procedure Lemma_Powers_At
+     (T : Pow_Times; Xi : Pow_Values; X : CVG.Value; Fresh : Boolean;
+      Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Powers_Ok (T, Xi, X, Fresh, Cx)
+                and then Facts_At (Cx, V)
+                and then
+                (Fresh
+                 or else
+                 (CVG.Model_Fits
+                  and then SA.Same (CVG.EvalV (Xi (2), V),
+                                    Gadgets.Bits.Power
+                                      (CVG.EvalV (X, V), 2))
+                  and then SA.Same (CVG.EvalV (Xi (4), V),
+                                    Gadgets.Bits.Power
+                                      (CVG.EvalV (X, V), 4)))),
+        Post => CVG.Model_Fits
+                and then
+                (for all J in Pow_Index =>
+                   SA.Same (CVG.EvalV (Xi (J), V),
+                            Gadgets.Bits.Power (CVG.EvalV (X, V), J)));
+
+   --  The four bits, P.eval (plucker_[k], e) for k < 4, bit_plucker.h
+   --  140 to 151: from zero, add C (K, I) x^I for I from 0 to 15, each
+   --  term as Scale ran it and each sum as Add ran it.
+   type Pluck_Terms is array (Pow_Index) of CVG.Value;
+
+   --  The terms of one bit.
+   type Pluck_Row is record
+      Pr  : Pluck_Terms;  --  the sum before term I
+      Sc  : Pluck_Terms;  --  C (K, I) x^I
+      Acc : Pluck_Terms;  --  the sum after term I
+   end record;
+
+   type Pluck_Rec is array (Gadgets.Bits.Pluck_Index) of Pluck_Row;
+
+   No_Pluck_Row : constant Pluck_Row :=
+     (Pr | Sc | Acc => [others => CVG.Zero_Value])
+   with Ghost => Proof_Only;
+
+   --  One term: Sc = C X, as Scale ran it, and Acc = Pr + Sc, as Add
+   --  ran it. The proofs hide it and read it at V with the lemma below.
+   function Pluck_Cell_Ok
+     (Sc, Acc, Pr : CVG.Value; C : GF2_128.Element; X : CVG.Value)
+      return Boolean
+   is (CVG.Model_Fits
+       and then CVG.Is_Scaled (Sc, C, X)
+       and then CVG.Is_Sum (Acc, Pr, Sc))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Pluck_Cell_At
+     (Sc, Acc, Pr : CVG.Value; C : GF2_128.Element; X : CVG.Value;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Pluck_Cell_Ok (Sc, Acc, Pr, C, X),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (CVG.EvalV (Acc, V),
+                         GF2_128.Add (CVG.EvalV (Pr, V),
+                                      GF2_128.Mul (C, CVG.EvalV (X, V))));
+
+   --  Term I of bit K: the cell, and its sum before it is the sum after
+   --  the term before, or zero.
+   function Pluck_Term_Ok
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; I : Pow_Index) return Boolean
+   is (Pluck_Cell_Ok (Rw.Sc (I), Rw.Acc (I), Rw.Pr (I), C (K, I), Xi (I))
+       and then
+       CVG.Same_Value (Rw.Pr (I),
+                       (if I = 0 then CVG.Const (SA.Zero)
+                        else Rw.Acc (I - 1))))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The row of bit K. The proofs that only carry it hide it.
+   function Pluck_Row_Ok
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index) return Boolean
+   is (CVG.Model_Fits
+       and then (for all I in Pow_Index => Pluck_Term_Ok (Rw, C, Xi, K, I)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The terms below I of the row of bit K.
+   function Row_Below_Ok
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; I : Pow_Upto) return Boolean
+   is (for all I2 in Pow_Index =>
+         (if I2 < I then Pluck_Term_Ok (Rw, C, Xi, K, I2)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The terms below I kept when term I is added: each reads only
+   --  cells at or below its own index.
+   --  Term I of a row put in place.
+   function Row_Put
+     (Rw : Pluck_Row; I : Pow_Index; P, S, A : CVG.Value) return Pluck_Row
+   is ((Pr  => [for I2 in Pow_Index => (if I2 = I then P else Rw.Pr (I2))],
+        Sc  => [for I2 in Pow_Index => (if I2 = I then S else Rw.Sc (I2))],
+        Acc => [for I2 in Pow_Index =>
+                  (if I2 = I then A else Rw.Acc (I2))]))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Row_Frame
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; I : Pow_Index; P, S, A : CVG.Value)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if Row_Below_Ok (Rw, C, Xi, K, I)
+                   and then Pluck_Cell_Ok (S, A, P, C (K, I), Xi (I))
+                   and then
+                   CVG.Same_Value (P, (if I = 0 then CVG.Const (SA.Zero)
+                                       else Rw.Acc (I - 1)))
+                 then
+                   Row_Below_Ok (Row_Put (Rw, I, P, S, A), C, Xi, K, I + 1));
+
+   procedure Lemma_Row_Empty
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index)
+   with Ghost => Proof_Only, Global => null,
+        Post => Row_Below_Ok (Rw, C, Xi, K, 0);
+
+   procedure Lemma_Row_Full
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if CVG.Model_Fits and then Row_Below_Ok (Rw, C, Xi, K, 16)
+                 then Pluck_Row_Ok (Rw, C, Xi, K));
+
+   function Pluck_Ok
+     (Q : Pluck_Rec; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      Out_Bits : Bit_Vector) return Boolean
+   is (CVG.Model_Fits
+       and then Out_Bits'First = 0 and then Out_Bits'Last = 3
+       and then
+       (for all K in Gadgets.Bits.Pluck_Index =>
+          Pluck_Row_Ok (Q (K), C, Xi, K)
+          and then CVG.Same_Value (Out_Bits (K), Q (K).Acc (15))))
+   with Ghost => Proof_Only, Global => null;
+
+   --  At V, the row's last sum is the plucking polynomial K at e.
+   --  Term I of a row, read from the row's predicate.
+   procedure Lemma_Pluck_Term_Of
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; I : Pow_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Pluck_Row_Ok (Rw, C, Xi, K),
+        Post => CVG.Model_Fits
+                and then Pluck_Term_Ok (Rw, C, Xi, K, I);
+
+   procedure Lemma_Pluck_Row_At
+     (Rw : Pluck_Row; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      K : Gadgets.Bits.Pluck_Index; E : GF2_128.Element;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Pluck_Row_Ok (Rw, C, Xi, K)
+                and then
+                (for all J in Pow_Index =>
+                   SA.Same (CVG.EvalV (Xi (J), V),
+                            Gadgets.Bits.Power (E, J))),
+        Post => SA.Same (CVG.EvalV (Rw.Acc (15), V),
+                         Gadgets.Bits.Pluck (C, K, E));
+
+   --  An element plucked: its powers, their products, its four bits.
+   type Elem_Rec is record
+      Xi : Pow_Values;
+      T  : Pow_Times;
+      Q  : Pluck_Rec;
+   end record;
+
+   function Elem_Ok
+     (R : Elem_Rec; X : CVG.Value; Fresh : Boolean;
+      C : Gadgets.Bits.Coefficients; Out_Bits : Bit_Vector;
+      Cx : CE.Context) return Boolean
+   is (Powers_Ok (R.T, R.Xi, X, Fresh, Cx)
+       and then Pluck_Ok (R.Q, C, R.Xi, Out_Bits))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  At V, the bits are the plucking polynomials at e:
+   --  Gadgets.Bits.Pluck (C, K, e).
+   procedure Lemma_Pluck_At
+     (Q : Pluck_Rec; C : Gadgets.Bits.Coefficients; Xi : Pow_Values;
+      Out_Bits : Bit_Vector; E : GF2_128.Element; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Pluck_Ok (Q, C, Xi, Out_Bits)
+                and then
+                (for all J in Pow_Index =>
+                   SA.Same (CVG.EvalV (Xi (J), V),
+                            Gadgets.Bits.Power (E, J))),
+        Post => (for all K in Gadgets.Bits.Pluck_Index =>
+                   SA.Same (CVG.EvalV (Out_Bits (K), V),
+                            Gadgets.Bits.Pluck (C, K, E)));
+
+   --  A product of values of at most one term has at most one term: a
+   --  scaling or a product of single terms is a single term or zero,
+   --  and a binding point replaces a value by its variable or keeps it.
+   --  So the term the first plucking kept of x^2 and x^4 is the whole
+   --  value, which unpack reads again.
+   procedure Lemma_Times_Single (Tr : CE.Times_Rec; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then CE.Times_Ok (Tr, Cx)
+                and then Tr.X.N <= 1 and then Tr.Y.N <= 1,
+        Post => Tr.R.N <= 1;
+
+   --  The positions of the bits of a word, 0 to 32, and an element at
+   --  each.
+   subtype Fac_Pos is Natural range 0 .. 32;
+   type Factor_Array is array (Fac_Pos) of GF2_128.Element;
+
+   -------------------------------------------------------------------
+   --  as_field_element, bit_adder.h 107 to 113: the product over the
+   --  bits I0 .. I1 - 1 of a word of the factors mux (v_i, x^(2^i), 1)
+   --  = x^(2^i) v_i + (1 - v_i), by halves, as eq_reduce: a table of
+   --  cells by range, row I1, column I0.
+   -------------------------------------------------------------------
+
+   function Fmid (I0, I1 : Fac_Pos) return Fac_Pos is (I0 + (I1 - I0) / 2)
+   with Ghost => Proof_Only, Global => null, Pre => I0 <= I1;
+
+   --  A range of bits of the word, not empty.
+   function Port_Ok (A : Bit_Vector; I0, I1 : Fac_Pos) return Boolean
+   is (I0 < I1 and then I0 >= A'First and then I1 - 1 <= A'Last)
+   with Ghost => Proof_Only, Global => null;
+
+   --  A leaf: Cif = x^(2^i) v, Ng = -1 v and Ciff = 1 + Ng (Sub), R =
+   --  Cif + Ciff. A node: the product of the halves.
+   type Afe_Cell is record
+      Cif, Ng, Ciff : CVG.Value;
+      T             : CE.Times_Rec;
+      L, H          : CVG.Value;
+      R             : CVG.Value;
+   end record;
+
+   No_Afe_Cell : constant Afe_Cell :=
+     (Cif | Ng | Ciff | L | H | R => CVG.Zero_Value, T => CE.No_Times)
+   with Ghost => Proof_Only;
+
+   type Afe_Row is array (Fac_Pos) of Afe_Cell;
+   type Afe_Table is array (Fac_Pos) of Afe_Row;
+
+   function Afe_Set (R : Afe_Row; I : Fac_Pos; C : Afe_Cell) return Afe_Row
+   is ([for J in Fac_Pos => (if J = I then C else R (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of the leaf of bit I, on the bit B.
+   function Afe_Leaf_Ok (C : Afe_Cell; I : Fac_Pos; B : CVG.Value)
+     return Boolean
+   is (CVG.Model_Fits and then I < 32
+       and then CVG.Is_Scaled (C.Cif, Gadgets.Words.Alpha_2 (I), B)
+       and then CVG.Is_Scaled (C.Ng, SA.Neg (SA.One), B)
+       and then CVG.Is_Sum (C.Ciff, CVG.Const (SA.One), C.Ng)
+       and then CVG.Is_Sum (C.R, C.Cif, C.Ciff))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of a node, on the cells Lo and Hi of its halves: the
+   --  product of their values (And_Ok reads a product, as land).
+   function Afe_Node_Ok
+     (C, Lo, Hi : Afe_Cell; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (Lo.R, C.L) and then CVG.Same_Value (Hi.R, C.H)
+       and then And_Ok (C.T, C.L, C.H, C.R, Cx))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   function Afe_Ok
+     (Tb : Afe_Table; I0, I1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+      return Boolean
+   is (if I1 = I0 + 1 then
+         Afe_Leaf_Ok (Tb (I1) (I0), I0, A (I0))
+       else
+         Afe_Ok (Tb, I0, Fmid (I0, I1), A, Cx)
+         and then Afe_Ok (Tb, Fmid (I0, I1), I1, A, Cx)
+         and then Afe_Node_Ok (Tb (I1) (I0), Tb (Fmid (I0, I1)) (I0),
+                              Tb (I1) (Fmid (I0, I1)), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Port_Ok (A, I0, I1),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  One step of Afe_Ok. The proofs that join two halves hide the body
+   --  of Afe_Ok, which the provers would otherwise unfold without end,
+   --  and take the steps they need from this lemma.
+   procedure Lemma_Afe_Step
+     (Tb : Afe_Table; I0, I1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Port_Ok (A, I0, I1),
+        Post =>
+          Afe_Ok (Tb, I0, I1, A, Cx)
+          = (if I1 = I0 + 1 then
+               Afe_Leaf_Ok (Tb (I1) (I0), I0, A (I0))
+             else
+               Afe_Ok (Tb, I0, Fmid (I0, I1), A, Cx)
+               and then Afe_Ok (Tb, Fmid (I0, I1), I1, A, Cx)
+               and then Afe_Node_Ok (Tb (I1) (I0), Tb (Fmid (I0, I1)) (I0),
+                                    Tb (I1) (Fmid (I0, I1)), Cx));
+
+   --  The table of a node: the rows up to Im from the first half's
+   --  table Lo, the others from the second's, Hi, with the node's cell C.
+   function Afe_Merge
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell) return Afe_Table
+   is ([for J in Fac_Pos =>
+          (if J <= Im then Lo (J)
+           elsif J = I1 then Afe_Set (Hi (J), I0, C)
+           else Hi (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Afe_Lo
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      J0, J1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Port_Ok (A, J0, J1)
+                and then J1 <= Im and then Im < I1,
+        Post => (if Afe_Ok (Lo, J0, J1, A, Cx) then
+                   Afe_Ok (Afe_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   procedure Lemma_Afe_Hi
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      J0, J1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Port_Ok (A, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post => (if Afe_Ok (Hi, J0, J1, A, Cx) then
+                   Afe_Ok (Afe_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   --  The cells of the merged table that the proofs read, one lemma
+   --  each, in a context without the recursion: in the second half's
+   --  ranges the cells are those of Hi (row I1 changes only at column
+   --  I0, below them); at the node, its cell is C and its halves' cells
+   --  are those of Lo and Hi.
+   procedure Lemma_Afe_Hi_Cells
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      J0, J1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Port_Ok (A, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post =>
+          (if J1 = J0 + 1 then
+             Afe_Leaf_Ok (Afe_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                         J0, A (J0))
+             = Afe_Leaf_Ok (Hi (J1) (J0), J0, A (J0))
+           else
+             Afe_Node_Ok
+               (Afe_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                Afe_Merge (Lo, Hi, I0, Im, I1, C) (Fmid (J0, J1)) (J0),
+                Afe_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Fmid (J0, J1)), Cx)
+             = Afe_Node_Ok (Hi (J1) (J0), Hi (Fmid (J0, J1)) (J0),
+                           Hi (J1) (Fmid (J0, J1)), Cx));
+
+   procedure Lemma_Afe_Node_Cells
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Afe_Node_Ok
+            (Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+             Afe_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+             Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+          = Afe_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+          and then CVG.Same_Value
+                     (Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                      C.R);
+
+   --  The table of a leaf: Tb with the cell C at (I0, I1).
+   function Afe_Put
+     (Tb : Afe_Table; I0, I1 : Fac_Pos; C : Afe_Cell) return Afe_Table
+   is ([for J in Fac_Pos =>
+          (if J = I1 then Afe_Set (Tb (J), I0, C) else Tb (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The templates' last steps, out of the context of Run: a leaf, and
+   --  a node from its halves.
+   procedure Lemma_Afe_Leaf
+     (Tb : Afe_Table; I0 : Fac_Pos; C : Afe_Cell; A : Bit_Vector;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Fac_Pos'Last
+                and then Port_Ok (A, I0, I0 + 1),
+        Post => (if Afe_Leaf_Ok (C, I0, A (I0)) then
+                   Afe_Ok (Afe_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A,
+                          Cx))
+                and then CVG.Same_Value
+                           (Afe_Put (Tb, I0, I0 + 1, C) (I0 + 1) (I0).R, C.R);
+
+   procedure Lemma_Afe_Node
+     (Lo, Hi : Afe_Table; I0, Im, I1 : Fac_Pos; C : Afe_Cell;
+      A : Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Port_Ok (A, I0, I1)
+                and then I1 > I0 + 1 and then Im = Fmid (I0, I1),
+        Post => (if Afe_Ok (Lo, I0, Im, A, Cx)
+                   and then Afe_Ok (Hi, Im, I1, A, Cx)
+                   and then Afe_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+                 then
+                   Afe_Ok (Afe_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A,
+                          Cx))
+                and then CVG.Same_Value
+                           (Afe_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                            C.R);
+
+   -------------------------------------------------------------------
+   --  add (vector), bit_adder.h 121 to 124: the product of the words'
+   --  elements, by halves. A leaf is as_field_element of one word, with
+   --  its table; a node is the product of the halves.
+   -------------------------------------------------------------------
+
+   --  A range of words of the list, not empty.
+   function Words_Ok (L : Word_Array; I0, I1 : Red_Pos) return Boolean
+   is (I0 < I1 and then I0 >= L'First and then I1 - 1 <= L'Last)
+   with Ghost => Proof_Only, Global => null;
+
+   type Add_Cell is record
+      Afe  : Afe_Table;
+      T    : CE.Times_Rec;
+      L, H : CVG.Value;
+      R    : CVG.Value;
+   end record;
+
+   No_Add_Cell : constant Add_Cell :=
+     (Afe => [others => [others => No_Afe_Cell]], T => CE.No_Times,
+      L | H | R => CVG.Zero_Value)
+   with Ghost => Proof_Only;
+
+   type Add_Row is array (Red_Pos) of Add_Cell;
+   type Add_Table is array (Red_Pos) of Add_Row;
+
+   function Add_Set (R : Add_Row; I : Red_Pos; C : Add_Cell) return Add_Row
+   is ([for J in Red_Pos => (if J = I then C else R (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of the leaf of the word W.
+   function Add_Leaf_Ok
+     (C : Add_Cell; W : Word; Cx : CE.Context) return Boolean
+   is (Afe_Ok (C.Afe, 0, 32, W, Cx)
+       and then CVG.Same_Value (C.Afe (32) (0).R, C.R))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   --  The cell C of a node, on the cells Lo and Hi of its halves: the
+   --  product of their values (And_Ok reads a product, as land).
+   function Add_Node_Ok
+     (C, Lo, Hi : Add_Cell; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (Lo.R, C.L) and then CVG.Same_Value (Hi.R, C.H)
+       and then And_Ok (C.T, C.L, C.H, C.R, Cx))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   function Add_Ok
+     (Tb : Add_Table; I0, I1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+      return Boolean
+   is (if I1 = I0 + 1 then
+         Add_Leaf_Ok (Tb (I1) (I0), L (I0), Cx)
+       else
+         Add_Ok (Tb, I0, Mid (I0, I1), L, Cx)
+         and then Add_Ok (Tb, Mid (I0, I1), I1, L, Cx)
+         and then Add_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                              Tb (I1) (Mid (I0, I1)), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Words_Ok (L, I0, I1),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  One step of Add_Ok. The proofs that join two halves hide the body
+   --  of Add_Ok, which the provers would otherwise unfold without end,
+   --  and take the steps they need from this lemma.
+   procedure Lemma_Add_Step
+     (Tb : Add_Table; I0, I1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Words_Ok (L, I0, I1),
+        Post =>
+          Add_Ok (Tb, I0, I1, L, Cx)
+          = (if I1 = I0 + 1 then
+               Add_Leaf_Ok (Tb (I1) (I0), L (I0), Cx)
+             else
+               Add_Ok (Tb, I0, Mid (I0, I1), L, Cx)
+               and then Add_Ok (Tb, Mid (I0, I1), I1, L, Cx)
+               and then Add_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                                    Tb (I1) (Mid (I0, I1)), Cx));
+
+   --  The table of a node: the rows up to Im from the first half's
+   --  table Lo, the others from the second's, Hi, with the node's cell C.
+   function Add_Merge
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell) return Add_Table
+   is ([for J in Red_Pos =>
+          (if J <= Im then Lo (J)
+           elsif J = I1 then Add_Set (Hi (J), I0, C)
+           else Hi (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Add_Lo
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      J0, J1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Words_Ok (L, J0, J1)
+                and then J1 <= Im and then Im < I1,
+        Post => (if Add_Ok (Lo, J0, J1, L, Cx) then
+                   Add_Ok (Add_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, L,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   procedure Lemma_Add_Hi
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      J0, J1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Words_Ok (L, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post => (if Add_Ok (Hi, J0, J1, L, Cx) then
+                   Add_Ok (Add_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, L,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   --  The cells of the merged table that the proofs read, one lemma
+   --  each, in a context without the recursion: in the second half's
+   --  ranges the cells are those of Hi (row I1 changes only at column
+   --  I0, below them); at the node, its cell is C and its halves' cells
+   --  are those of Lo and Hi.
+   procedure Lemma_Add_Hi_Cells
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      J0, J1 : Red_Pos; L : Word_Array; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Words_Ok (L, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post =>
+          (if J1 = J0 + 1 then
+             Add_Leaf_Ok (Add_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                         L (J0), Cx)
+             = Add_Leaf_Ok (Hi (J1) (J0), L (J0), Cx)
+           else
+             Add_Node_Ok
+               (Add_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                Add_Merge (Lo, Hi, I0, Im, I1, C) (Mid (J0, J1)) (J0),
+                Add_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Mid (J0, J1)), Cx)
+             = Add_Node_Ok (Hi (J1) (J0), Hi (Mid (J0, J1)) (J0),
+                           Hi (J1) (Mid (J0, J1)), Cx));
+
+   procedure Lemma_Add_Node_Cells
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Add_Node_Ok
+            (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+             Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+             Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+          = Add_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+          and then CVG.Same_Value
+                     (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                      C.R);
+
+   --  The table of a leaf: Tb with the cell C at (I0, I1).
+   function Add_Put
+     (Tb : Add_Table; I0, I1 : Red_Pos; C : Add_Cell) return Add_Table
+   is ([for J in Red_Pos =>
+          (if J = I1 then Add_Set (Tb (J), I0, C) else Tb (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The templates' last steps, out of the context of Run: a leaf, and
+   --  a node from its halves.
+   procedure Lemma_Add_Leaf
+     (Tb : Add_Table; I0 : Red_Pos; C : Add_Cell; L : Word_Array;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Red_Pos'Last
+                and then Words_Ok (L, I0, I0 + 1),
+        Post => (if Add_Leaf_Ok (C, L (I0), Cx) then
+                   Add_Ok (Add_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, L,
+                          Cx))
+                and then CVG.Same_Value
+                           (Add_Put (Tb, I0, I0 + 1, C) (I0 + 1) (I0).R, C.R);
+
+   procedure Lemma_Add_Node
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
+      L : Word_Array; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Words_Ok (L, I0, I1)
+                and then I1 > I0 + 1 and then Im = Mid (I0, I1),
+        Post => (if Add_Ok (Lo, I0, Im, L, Cx)
+                   and then Add_Ok (Hi, Im, I1, L, Cx)
+                   and then Add_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+                 then
+                   Add_Ok (Add_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, L,
+                          Cx))
+                and then CVG.Same_Value
+                           (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                            C.R);
+
+   -------------------------------------------------------------------
+   --  The factors of assert_eqmod, bit_adder.h 127 to 140: over I0 ..
+   --  I1 - 1 the product of b - p_i aa, p_i = (x^(2^32))^i, by halves.
+   --  A leaf: T = p_i aa, Ng = -1 T and R = b + Ng (Sub); a node: the
+   --  product of the halves.
+   -------------------------------------------------------------------
+
+   --  A range of factors, not empty: at most 7 (Gadgets.Words).
+   function Terms_Ok (I0, I1 : Red_Pos) return Boolean
+   is (I0 < I1 and then I1 <= Gadgets.Words.Max_Terms)
+   with Ghost => Proof_Only, Global => null;
+
+   type Eqm_Cell is record
+      T, Ng : CVG.Value;
+      P     : CE.Times_Rec;
+      L, H  : CVG.Value;
+      R     : CVG.Value;
+   end record;
+
+   No_Eqm_Cell : constant Eqm_Cell :=
+     (T | Ng | L | H | R => CVG.Zero_Value, P => CE.No_Times)
+   with Ghost => Proof_Only;
+
+   type Eqm_Row is array (Red_Pos) of Eqm_Cell;
+   type Eqm_Table is array (Red_Pos) of Eqm_Row;
+
+   function Eqm_Set (R : Eqm_Row; I : Red_Pos; C : Eqm_Cell) return Eqm_Row
+   is ([for J in Red_Pos => (if J = I then C else R (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of the leaf of factor I, on b and aa.
+   function Eqm_Leaf_Ok
+     (C : Eqm_Cell; I : Red_Pos; B, AA : CVG.Value) return Boolean
+   is (CVG.Model_Fits and then I < Gadgets.Words.Max_Terms
+       and then CVG.Is_Scaled (C.T, Gadgets.Words.Shift (I), AA)
+       and then CVG.Is_Scaled (C.Ng, SA.Neg (SA.One), C.T)
+       and then CVG.Is_Sum (C.R, B, C.Ng))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The cell C of a node, on the cells Lo and Hi of its halves: the
+   --  product of their values (And_Ok reads a product, as land).
+   function Eqm_Node_Ok
+     (C, Lo, Hi : Eqm_Cell; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (Lo.R, C.L) and then CVG.Same_Value (Hi.R, C.H)
+       and then And_Ok (C.P, C.L, C.H, C.R, Cx))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   function Eqm_Ok
+     (Tb : Eqm_Table; I0, I1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+      return Boolean
+   is (if I1 = I0 + 1 then
+         Eqm_Leaf_Ok (Tb (I1) (I0), I0, B, AA)
+       else
+         Eqm_Ok (Tb, I0, Mid (I0, I1), B, AA, Cx)
+         and then Eqm_Ok (Tb, Mid (I0, I1), I1, B, AA, Cx)
+         and then Eqm_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                              Tb (I1) (Mid (I0, I1)), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Terms_Ok (I0, I1),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  One step of Eqm_Ok. The proofs that join two halves hide the body
+   --  of Eqm_Ok, which the provers would otherwise unfold without end,
+   --  and take the steps they need from this lemma.
+   procedure Lemma_Eqm_Step
+     (Tb : Eqm_Table; I0, I1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Terms_Ok (I0, I1),
+        Post =>
+          Eqm_Ok (Tb, I0, I1, B, AA, Cx)
+          = (if I1 = I0 + 1 then
+               Eqm_Leaf_Ok (Tb (I1) (I0), I0, B, AA)
+             else
+               Eqm_Ok (Tb, I0, Mid (I0, I1), B, AA, Cx)
+               and then Eqm_Ok (Tb, Mid (I0, I1), I1, B, AA, Cx)
+               and then Eqm_Node_Ok (Tb (I1) (I0), Tb (Mid (I0, I1)) (I0),
+                                    Tb (I1) (Mid (I0, I1)), Cx));
+
+   --  The table of a node: the rows up to Im from the first half's
+   --  table Lo, the others from the second's, Hi, with the node's cell C.
+   function Eqm_Merge
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell) return Eqm_Table
+   is ([for J in Red_Pos =>
+          (if J <= Im then Lo (J)
+           elsif J = I1 then Eqm_Set (Hi (J), I0, C)
+           else Hi (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Eqm_Lo
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      J0, J1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Terms_Ok (J0, J1)
+                and then J1 <= Im and then Im < I1,
+        Post => (if Eqm_Ok (Lo, J0, J1, B, AA, Cx) then
+                   Eqm_Ok (Eqm_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, B, AA,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   procedure Lemma_Eqm_Hi
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      J0, J1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Terms_Ok (J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post => (if Eqm_Ok (Hi, J0, J1, B, AA, Cx) then
+                   Eqm_Ok (Eqm_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, B, AA,
+                          Cx)),
+        Subprogram_Variant => (Decreases => J1 - J0);
+
+   --  The cells of the merged table that the proofs read, one lemma
+   --  each, in a context without the recursion: in the second half's
+   --  ranges the cells are those of Hi (row I1 changes only at column
+   --  I0, below them); at the node, its cell is C and its halves' cells
+   --  are those of Lo and Hi.
+   procedure Lemma_Eqm_Hi_Cells
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      J0, J1 : Red_Pos; B, AA : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Terms_Ok (J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+        Post =>
+          (if J1 = J0 + 1 then
+             Eqm_Leaf_Ok (Eqm_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                         J0, B, AA)
+             = Eqm_Leaf_Ok (Hi (J1) (J0), J0, B, AA)
+           else
+             Eqm_Node_Ok
+               (Eqm_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+                Eqm_Merge (Lo, Hi, I0, Im, I1, C) (Mid (J0, J1)) (J0),
+                Eqm_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Mid (J0, J1)), Cx)
+             = Eqm_Node_Ok (Hi (J1) (J0), Hi (Mid (J0, J1)) (J0),
+                           Hi (J1) (Mid (J0, J1)), Cx));
+
+   procedure Lemma_Eqm_Node_Cells
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Eqm_Node_Ok
+            (Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
+             Eqm_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
+             Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
+          = Eqm_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+          and then CVG.Same_Value
+                     (Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                      C.R);
+
+   --  The table of a leaf: Tb with the cell C at (I0, I1).
+   function Eqm_Put
+     (Tb : Eqm_Table; I0, I1 : Red_Pos; C : Eqm_Cell) return Eqm_Table
+   is ([for J in Red_Pos =>
+          (if J = I1 then Eqm_Set (Tb (J), I0, C) else Tb (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The templates' last steps, out of the context of Run: a leaf, and
+   --  a node from its halves.
+   procedure Lemma_Eqm_Leaf
+     (Tb : Eqm_Table; I0 : Red_Pos; C : Eqm_Cell; B, AA : CVG.Value;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Red_Pos'Last
+                and then Terms_Ok (I0, I0 + 1),
+        Post => (if Eqm_Leaf_Ok (C, I0, B, AA) then
+                   Eqm_Ok (Eqm_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, B, AA,
+                          Cx))
+                and then CVG.Same_Value
+                           (Eqm_Put (Tb, I0, I0 + 1, C) (I0 + 1) (I0).R, C.R);
+
+   procedure Lemma_Eqm_Node
+     (Lo, Hi : Eqm_Table; I0, Im, I1 : Red_Pos; C : Eqm_Cell;
+      B, AA : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Terms_Ok (I0, I1)
+                and then I1 > I0 + 1 and then Im = Mid (I0, I1),
+        Post => (if Eqm_Ok (Lo, I0, Im, B, AA, Cx)
+                   and then Eqm_Ok (Hi, Im, I1, B, AA, Cx)
+                   and then Eqm_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx)
+                 then
+                   Eqm_Ok (Eqm_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, B, AA,
+                          Cx))
+                and then CVG.Same_Value
+                           (Eqm_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                            C.R);
+
+   -------------------------------------------------------------------
+   --  Products by halves and in a row. The templates multiply by halves
+   --  (as_field_element, add, the factors of assert_eqmod, bit_adder.h
+   --  107 to 140); the model of Gadgets.Words multiplies in a row. In a
+   --  commutative ring the two are the same element.
+   -------------------------------------------------------------------
+
+   --  The product of F (I0) .. F (I1 - 1), one factor at a time.
+   function Row_Prod (F : Factor_Array; I0, I1 : Fac_Pos)
+     return GF2_128.Element
+   is (if I1 <= I0 then GF2_128.One
+       else GF2_128.Mul (Row_Prod (F, I0, I1 - 1), F (I1 - 1)))
+   with Ghost => Proof_Only, Global => null,
+        Subprogram_Variant => (Decreases => I1);
+
+   --  The same product by halves, as the templates take it.
+   function Tree_Prod (F : Factor_Array; I0, I1 : Fac_Pos)
+     return GF2_128.Element
+   is (if I1 <= I0 then GF2_128.One
+       elsif I1 = I0 + 1 then F (I0)
+       else GF2_128.Mul (Tree_Prod (F, I0, I0 + (I1 - I0) / 2),
+                         Tree_Prod (F, I0 + (I1 - I0) / 2, I1)))
+   with Ghost => Proof_Only, Global => null,
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  A row splits at any point between its ends.
+   procedure Lemma_Row_Split (F : Factor_Array; I0, Im, I1 : Fac_Pos)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => I0 <= Im and then Im <= I1,
+        Post => SA.Same (Row_Prod (F, I0, I1),
+                         GF2_128.Mul (Row_Prod (F, I0, Im),
+                                      Row_Prod (F, Im, I1))),
+        Subprogram_Variant => (Decreases => I1);
+
+   --  By halves is in a row.
+   procedure Lemma_Tree_Row (F : Factor_Array; I0, I1 : Fac_Pos)
+   with Ghost => Proof_Only, Global => null,
+        Post => SA.Same (Tree_Prod (F, I0, I1), Row_Prod (F, I0, I1)),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  The values of a word's bits at V, and the factors of
+   --  as_field_element on them (Gadgets.Words.Factor), 1 past bit 31.
+   function Word_At (W : Bit_Vector; V : SA.Element_Array)
+     return Gadgets.Word_Bits
+   is ([for I in Gadgets.Bit_Index =>
+          (if I in W'Range then CVG.EvalV (W (I), V) else GF2_128.Zero)])
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits;
+
+   function Factors_Of (Wb : Gadgets.Word_Bits) return Factor_Array
+   is ([for I in Fac_Pos =>
+          (if I < 32 then Gadgets.Words.Factor (I, Wb (I))
+           else GF2_128.One)])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The leaf of bit I at V: x^(2^I) b + (1 - b) is the factor of b.
+   procedure Lemma_Afe_Leaf_At
+     (C : Afe_Cell; I : Fac_Pos; B : CVG.Value; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Afe_Leaf_Ok (C, I, B),
+        Post => SA.Same (CVG.EvalV (C.R, V),
+                         Gadgets.Words.Factor (I, CVG.EvalV (B, V)));
+
+   --  A cell at V is the product by halves of the factors of its range.
+   procedure Lemma_Afe_At
+     (Tb : Afe_Table; I0, I1 : Fac_Pos; A : Bit_Vector; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Port_Ok (A, I0, I1)
+                and then A'First = 0 and then A'Last = 31
+                and then Afe_Ok (Tb, I0, I1, A, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (CVG.EvalV (Tb (I1) (I0).R, V),
+                         Tree_Prod (Factors_Of (Word_At (A, V)), I0, I1)),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  The element of the first N bits is the row of their factors.
+   procedure Lemma_Encode_Row (Wb : Gadgets.Word_Bits; N : Gadgets.Bit_Count)
+   with Ghost => Proof_Only, Global => null,
+        Post => SA.Same (Gadgets.Words.Encode_Upto (Wb, N),
+                         Row_Prod (Factors_Of (Wb), 0, N)),
+        Subprogram_Variant => (Decreases => N);
+
+   --  as_field_element of a word at V is Encode of its bits' values.
+   procedure Lemma_Afe_Word
+     (Tb : Afe_Table; A : Bit_Vector; Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then A'First = 0 and then A'Last = 31
+                and then Afe_Ok (Tb, 0, 32, A, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (CVG.EvalV (Tb (32) (0).R, V),
+                         Gadgets.Words.Encode (Word_At (A, V)));
+
+   --  The elements of the words of L at V, and the words as the model
+   --  takes them, in the same order.
+   function Encodes_Of (L : Word_Array; V : SA.Element_Array)
+     return Factor_Array
+   is ([for I in Fac_Pos =>
+          (if I in L'Range then Gadgets.Words.Encode (Word_At (L (I), V))
+           else GF2_128.One)])
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits;
+
+   function List_At (L : Word_Array; V : SA.Element_Array)
+     return Gadgets.Words.Word_List
+   is ([for J in Gadgets.Words.Term_Index =>
+          (if J in L'Range then Word_At (L (J), V)
+           else [others => GF2_128.Zero])])
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits;
+
+   --  A cell of add at V is the product by halves of its words'
+   --  elements.
+   procedure Lemma_Add_At
+     (Tb : Add_Table; I0, I1 : Red_Pos; L : Word_Array; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Words_Ok (L, I0, I1)
+                and then Add_Ok (Tb, I0, I1, L, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (CVG.EvalV (Tb (I1) (I0).R, V),
+                         Tree_Prod (Encodes_Of (L, V), I0, I1)),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  The row of the first N words' elements is Product_Upto.
+   procedure Lemma_Product_Row
+     (L : Word_Array; V : SA.Element_Array; N : Gadgets.Words.Term_Upto)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CVG.Model_Fits and then L'First = 0
+                and then N - 1 <= L'Last,
+        Post => SA.Same (Gadgets.Words.Product_Upto (List_At (L, V), N),
+                         Row_Prod (Encodes_Of (L, V), 0, N)),
+        Subprogram_Variant => (Decreases => N);
+
+   --  The factors b - p_i aa at V, for the values Bv of b and Av of aa;
+   --  1 past the last term.
+   function Diffs_Of (Bv, Av : GF2_128.Element) return Factor_Array
+   is ([for I in Fac_Pos =>
+          (if I < Gadgets.Words.Max_Terms then
+             GF2_128.Add (Bv, GF2_128.Mul (Gadgets.Words.Shift (I), Av))
+           else GF2_128.One)])
+   with Ghost => Proof_Only, Global => null;
+
+   --  The leaf of factor I at V.
+   procedure Lemma_Eqm_Leaf_At
+     (C : Eqm_Cell; I : Red_Pos; B, AA : CVG.Value; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Eqm_Leaf_Ok (C, I, B, AA),
+        Post => SA.Same (CVG.EvalV (C.R, V),
+                         Diffs_Of (CVG.EvalV (B, V), CVG.EvalV (AA, V))
+                           (I));
+
+   --  A cell of the factors at V is their product by halves.
+   procedure Lemma_Eqm_At
+     (Tb : Eqm_Table; I0, I1 : Red_Pos; B, AA : CVG.Value;
+      Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Terms_Ok (I0, I1)
+                and then Eqm_Ok (Tb, I0, I1, B, AA, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (CVG.EvalV (Tb (I1) (I0).R, V),
+                         Tree_Prod (Diffs_Of (CVG.EvalV (B, V),
+                                              CVG.EvalV (AA, V)),
+                                    I0, I1)),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  The row of the first N factors is Assertion_Upto, when b is the
+   --  product of the K words of Ls and aa the element of the word A.
+   procedure Lemma_Diffs_Row
+     (Bv, Av : GF2_128.Element; Ls : Gadgets.Words.Word_List;
+      K : Gadgets.Words.Term_Count; A : Gadgets.Word_Bits;
+      N : Gadgets.Words.Term_Upto)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => SA.Same (Bv, Gadgets.Words.Product_Upto (Ls, K))
+                and then SA.Same (Av, Gadgets.Words.Encode (A)),
+        Post => SA.Same (Row_Prod (Diffs_Of (Bv, Av), 0, N),
+                         Gadgets.Words.Assertion_Upto (Ls, K, A, N)),
+        Subprogram_Variant => (Decreases => N);
+
+   --  What assert_eqmod (A, B, N) keeps: the table of as_field_element
+   --  of A, its value AA, the factors' table, and the assertion.
+   type Eqmod_Rec is record
+      Afe  : Afe_Table;
+      AA   : CVG.Value;
+      Eqm  : Eqm_Table;
+      Prod : CVG.Value;
+      Ad   : CE.Assert_Done;
+   end record;
+
+   function Eqmod_Ok
+     (Q : Eqmod_Rec; A : Word; B : CVG.Value; N : Gadgets.Words.Term_Count;
+      Cx : CE.Context) return Boolean
+   is (Afe_Ok (Q.Afe, 0, 32, A, Cx)
+       and then CVG.Same_Value (Q.Afe (32) (0).R, Q.AA)
+       and then Eqm_Ok (Q.Eqm, 0, N, B, Q.AA, Cx)
+       and then CVG.Same_Value (Q.Eqm (N) (0).R, Q.Prod)
+       and then CE.Done_Ok (Q.Ad, Q.Prod, Cx))
+   with Ghost => Proof_Only, Global => null, Pre => CE.Context_Ok (Cx);
+
+   --  assert_eqmod at V: when b is the product of the N words of Ls, in
+   --  any grouping that gives the same element, the assertion is the
+   --  model's, Gadgets.Words.Assertion, and it is zero.
+   procedure Lemma_Eqmod_Grouping
+     (Q : Eqmod_Rec; A : Word; B : CVG.Value; N : Gadgets.Words.Term_Count;
+      Ls : Gadgets.Words.Word_List; Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Eqmod_Ok (Q, A, B, N, Cx)
+                and then Facts_At (Cx, V)
+                and then SA.Same (CVG.EvalV (B, V),
+                                  Gadgets.Words.Product_Upto (Ls, N)),
+        Post => CVG.Model_Fits
+                and then
+                SA.Same (Gadgets.Words.Assertion (Ls, N, Word_At (A, V)),
+                         GF2_128.Zero);
 
    --  An evaluation of the circuit that is OK, with its inputs laid out
    --  as X followed by W: the premise of Circuit_Checker.Lemma_Accepts
