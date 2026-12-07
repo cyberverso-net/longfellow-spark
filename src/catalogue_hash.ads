@@ -86,6 +86,7 @@ package Catalogue_Hash is
    W_Pads       : constant := 84_160;
    Max_Blocks   : constant := 40;
    Trace_Size   : constant := 1_472;    --  one block's packed elements
+   Elements     : constant := Max_Blocks * Trace_Size;
    Prefix_Length : constant := 18;
    Input_Count  : constant := Public_Count + 84_166;
 
@@ -155,98 +156,6 @@ package Catalogue_Hash is
                    .. Public_Count + W_Item_Blocks - 1
       or else I in Public_Count + W_Digest_Index .. Public_Count + W_Pads - 1)
    with Global => null;
-
-   type Bit_Recs is array (Bit_Var) of Is_Bit_Rec;
-
-   type Shape_State is record
-      Bits : Bit_Recs;
-   end record;
-
-   No_Bit : constant Is_Bit_Rec :=
-     (V | P | Ng | T => CVG.Zero_Value, VV => CE.No_Times,
-      A => CE.No_Done)
-   with Ghost => Proof_Only;
-
-   --  The records the run keeps (ghost state at the level Proof_Only).
-   Shape : Shape_State := (Bits => [others => No_Bit])
-   with Ghost => Proof_Only;
-
-   --  Bits: each bit input asserted a bit (Logic::input, logic.h 976
-   --  to 980), the port V the input's variable.
-   function Shape_Bits (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (for all I in Bit_Var =>
-         (if Is_Bit_Input (I) then
-            CVG.Same_Value (Sh.Bits (I).V, CVG.Var (I))
-            and then Is_Bit_Ok (Sh.Bits (I), Cx)))
-   with Ghost => Proof_Only, Global => null,
-        Pre => CE.Context_Ok (Cx);
-
-   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (Shape_Bits (Sh, Cx))
-   with Ghost => Proof_Only, Global => null,
-        Pre => CE.Context_Ok (Cx);
-
-   --  The required set, run on the engine. When the run is not refused,
-   --  the records of its instances are those of Run_Shape.
-   procedure Run
-     (Cx : CE.Context;
-      K  : CC.Certificate;
-      E  : in out CE.Engine)
-   with
-     Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
-     Pre    =>
-       (Proof_Only =>
-          CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx)
-          and then CE.Run_Ok (CE.Run, E, Cx, K)),
-     Post   =>
-       (Proof_Only =>
-          CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K)
-          and then (if E.St = CE.Running then Run_Shape (Shape, Cx)));
-
-   --  What an acceptance gives (ADR 0095, the theorem): the forms and
-   --  the assertion table are Build's; every binding and every term of
-   --  the section was read, each bound point and each required
-   --  assertion closing under the forms; and the plucker's constant
-   --  terms are not 0 or 1. No quantifier over the values V.
-   function Witness_Valid
-     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
-      Wt : CE.Witness; Sh : Shape_State) return Boolean
-   is (Forms_Of (P, K, Cx)
-       and then CE.Points_Valid (Wt, Cx, K)
-       and then CE.Asserts_Valid (Wt, Cx, K)
-       and then Run_Shape (Sh, Cx)
-       and then Plucker_Ok (Gadgets.Bits.Interpolate))
-   with Ghost => Proof_Only, Global => null,
-        Pre => CE.Context_Ok (Cx);
-
-   --  A valid witness, at values V where the facts of the walk hold
-   --  and the constant is one, gives each bound point's equality, the
-   --  bound variable has the value of the template's expression there,
-   --  and each required assertion's zero.
-   procedure Lemma_Witness_At
-     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
-      Wt : CE.Witness; Sh : Shape_State; V : SA.Element_Array)
-   with
-     Ghost  => Proof_Only,
-     Global => null,
-     Pre    =>
-       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
-       and then CK.Accepts (P, K)
-       and then CE.Context_Ok (Cx)
-       and then Witness_Valid (P, K, Cx, Wt, Sh)
-       and then CK.Facts_Hold (P, K, V)
-       and then SA.Same (CPG.V_At (V, 0), SA.One),
-     Post   =>
-       (for all I in 1 .. Wt.NB =>
-          (if Wt.Points (I).Var /= 0 then
-             CVG.Model_Fits
-             and then
-             SA.Same (CPG.V_At (V, Wt.Points (I).Var),
-                      CVG.EvalV (Wt.Points (I).Expr, V))))
-       and then
-       (for all I in 1 .. Wt.NA =>
-          CVG.Model_Fits
-          and then SA.Same (CVG.EvalV (Wt.Asserts (I).X, V), SA.Zero));
 
    --  At values V where the forms hold, the constant is one and each
    --  entry of the assertion table has the product zero, an instance of
@@ -2260,6 +2169,325 @@ package Catalogue_Hash is
                    GF2_128."=" (Wr (0) (G), GF2_128.Zero)))
    with Ghost => Proof_Only, Global => null,
         Pre => PC.Valid (P) and then SA.Well_Formed (PC.Expand (P));
+
+   -------------------------------------------------------------------
+   --  The run's records (Run_Shape) and the required set
+   -------------------------------------------------------------------
+
+   type Bit_Recs is array (Bit_Var) of Is_Bit_Rec;
+
+   No_Bit : constant Is_Bit_Rec :=
+     (V | P | Ng | T => CVG.Zero_Value, VV => CE.No_Times,
+      A => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   --  The term kept of a value of at most one term, and the value of a
+   --  term: the square and the fourth power of a trace element are kept
+   --  so (Run's Pows) for the unpacks, which read them again.
+   function Kept_Term (X : CVG.Value) return CPG.Term is
+     (if X.N = 1 then X.T (1)
+      else (M => CPG.Unit, C => GF2_128.Zero))
+   with Global => null;
+
+   function Term_Value (T : CPG.Term) return CVG.Value is
+     (if GF2_128."=" (T.C, GF2_128.Zero) or else not CPG.Valid (T.M)
+      then CVG.Zero_Value
+      else (N => 1,
+            T => [1 => T, others => (M => CPG.Unit, C => GF2_128.Zero)]))
+   with Global => null, Post => CVG.Valid (Term_Value'Result);
+
+   --  A valid value of at most one term is the value of its kept term.
+   procedure Lemma_Kept_Term (X : CVG.Value)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CVG.Valid (X) and then X.N <= 1,
+        Post => CVG.Same_Value (Term_Value (Kept_Term (X)), X);
+
+   --  The powers of a variable: x^2 and x^4 have at most one term (a
+   --  product of values of at most one term has at most one term).
+   procedure Lemma_Pows_Single
+     (T : Pow_Times; Xi : Pow_Values; X : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx)
+                and then Powers_Ok (T, Xi, X, True, Cx) and then X.N = 1,
+        Post => Xi (2).N <= 1 and then Xi (4).N <= 1;
+
+   --  G1, the first plucking of trace element El (bit_plucker.h 140 to
+   --  151, the loop over the traces in Run): its powers and its four
+   --  bits, each asserted a bit (logic.h 218 to 221).
+   type Bit_Asserts is array (Gadgets.Bits.Pluck_Index) of Is_Bit_Rec;
+
+   type G1_Rec is record
+      E    : Elem_Rec;
+      Bits : Bit_Vector (0 .. 3);
+      B    : Bit_Asserts;
+   end record;
+
+   subtype Elem_Index is Natural range 0 .. Elements - 1;
+   type G1_Recs is array (Elem_Index) of G1_Rec;
+
+   --  The element's variable, after the witness's words.
+   function Elem_Var (El : Elem_Index) return CVG.Value is
+     (CVG.Var (Public_Count + W_Blocks + El))
+   with Global => null;
+
+   function G1_Ok (G : G1_Rec; El : Elem_Index; Cx : CE.Context)
+     return Boolean
+   is (Elem_Ok (G.E, Elem_Var (El), True, Gadgets.Bits.Interpolate, G.Bits,
+                Cx)
+       and then
+       (for all J in Gadgets.Bits.Pluck_Index =>
+          CVG.Same_Value (G.B (J).V, G.Bits (J))
+          and then Is_Bit_Ok (G.B (J), Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The proofs that only carry it hide it; this lemma gives it.
+   procedure Lemma_G1_Intro (G : G1_Rec; El : Elem_Index; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Elem_Ok (G.E, Elem_Var (El), True,
+                             Gadgets.Bits.Interpolate, G.Bits, Cx)
+                   and then
+                   (for all J in Gadgets.Bits.Pluck_Index =>
+                      CVG.Same_Value (G.B (J).V, G.Bits (J))
+                      and then Is_Bit_Ok (G.B (J), Cx))
+                 then G1_Ok (G, El, Cx));
+
+   --  The terms kept for element El are its first plucking's x^2 and
+   --  x^4.
+   function Kept_Ok (X2, X4 : CPG.Term; V2, V4 : CVG.Value) return Boolean
+   is (CVG.Same_Value (Term_Value (X2), V2)
+       and then CVG.Same_Value (Term_Value (X4), V4))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Kept_Intro (X2, X4 : CPG.Term; V2, V4 : CVG.Value)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if CVG.Same_Value (Term_Value (X2), V2)
+                   and then CVG.Same_Value (Term_Value (X4), V4)
+                 then Kept_Ok (X2, X4, V2, V4));
+
+   No_G1 : constant G1_Rec :=
+     (E    => (Xi => [others => CVG.Zero_Value],
+               T  => [others => CE.No_Times],
+               Q  => [others => No_Pluck_Row]),
+      Bits => [others => CVG.Zero_Value],
+      B    => [others => No_Bit])
+   with Ghost => Proof_Only;
+
+   --  unpack, bit_plucker.h 157 to 170: the word of the 8 elements from
+   --  El, bit 4 I + J of the word bit J of element El + I, plucked
+   --  again from the powers G1 kept: x^2 and x^4 are G1's, the other
+   --  products this instance's (one pluck per element, ADR 0095).
+   type Unpack_Elem is record
+      E    : Elem_Rec;
+      Bits : Bit_Vector (0 .. 3);
+   end record;
+
+   type Unpack_Rec is array (Gadgets.Bits.Packed_Index) of Unpack_Elem;
+
+   No_Unpack : constant Unpack_Rec :=
+     [others => (E => No_G1.E, Bits => [others => CVG.Zero_Value])]
+   with Ghost => Proof_Only;
+
+   --  Element El plucked again, its x^2 and x^4 those of G1's record G.
+   function Unpack_Elem_Ok
+     (U : Unpack_Elem; El : Elem_Index; G : G1_Rec; Cx : CE.Context)
+      return Boolean
+   is (Elem_Ok (U.E, Elem_Var (El), False, Gadgets.Bits.Interpolate,
+                U.Bits, Cx)
+       and then CVG.Same_Value (U.E.Xi (2), G.E.Xi (2))
+       and then CVG.Same_Value (U.E.Xi (4), G.E.Xi (4)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Unpack_Elem_Intro
+     (U : Unpack_Elem; El : Elem_Index; G : G1_Rec; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Elem_Ok (U.E, Elem_Var (El), False,
+                             Gadgets.Bits.Interpolate, U.Bits, Cx)
+                   and then CVG.Same_Value (U.E.Xi (2), G.E.Xi (2))
+                   and then CVG.Same_Value (U.E.Xi (4), G.E.Xi (4))
+                 then Unpack_Elem_Ok (U, El, G, Cx));
+
+   --  The terms kept, read.
+   procedure Lemma_Kept_Open (X2, X4 : CPG.Term; V2, V4 : CVG.Value)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if Kept_Ok (X2, X4, V2, V4) then
+                   CVG.Same_Value (Term_Value (X2), V2)
+                   and then CVG.Same_Value (Term_Value (X4), V4));
+
+   --  The second plucking's x^2 and x^4, equal to the terms kept, are
+   --  G1's.
+   procedure Lemma_Kept_Link
+     (L2, L4 : CVG.Value; X2, X4 : CPG.Term; V2, V4 : CVG.Value)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if CVG.Same_Value (L2, Term_Value (X2))
+                   and then CVG.Same_Value (L4, Term_Value (X4))
+                   and then Kept_Ok (X2, X4, V2, V4)
+                 then CVG.Same_Value (L2, V2)
+                      and then CVG.Same_Value (L4, V4));
+
+   subtype Word_Start is Natural range 0 .. Elements - 8;
+
+   --  The word W unpacked from the 8 elements from El, G G1's records.
+   function Word_Ok
+     (U : Unpack_Rec; El : Word_Start; W : Word; G : G1_Recs;
+      Cx : CE.Context) return Boolean
+   is (for all I in Gadgets.Bits.Packed_Index =>
+         Unpack_Elem_Ok (U (I), El + I, G (El + I), Cx)
+         and then
+         (for all J in Gadgets.Bits.Pluck_Index =>
+            CVG.Same_Value (W (4 * I + J), U (I).Bits (J))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The packed word at V: the values of the 8 elements from El.
+   function Packed_At
+     (El : Word_Start; V : SA.Element_Array)
+      return Gadgets.Bits.Packed_Word
+   is ([for I in Gadgets.Bits.Packed_Index =>
+          CVG.EvalV (Elem_Var (El + I), V)])
+   with Ghost => Proof_Only, Global => null,
+        Pre => CVG.Model_Fits;
+
+   --  At V, an element plucked again gives the plucking polynomials at
+   --  its value, and these are bits: G1 asserted them.
+   procedure Lemma_Unpack_Elem_At
+     (U : Unpack_Elem; El : Elem_Index; G : G1_Rec; Cx : CE.Context;
+      V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx)
+                and then Unpack_Elem_Ok (U, El, G, Cx)
+                and then G1_Ok (G, El, Cx)
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                (for all K in Gadgets.Bits.Pluck_Index =>
+                   SA.Same (CVG.EvalV (U.Bits (K), V),
+                            Gadgets.Bits.Pluck
+                              (Gadgets.Bits.Interpolate, K,
+                               CVG.EvalV (Elem_Var (El), V)))
+                   and then
+                   Gadgets.Is_Bit
+                     (Gadgets.Bits.Pluck
+                        (Gadgets.Bits.Interpolate, K,
+                         CVG.EvalV (Elem_Var (El), V))));
+
+   --  Lemma_Unpack at V: the word is the plucker's unpacking of the 8
+   --  elements' values, and its 32 outputs are bits.
+   procedure Lemma_Unpack_At
+     (U : Unpack_Rec; El : Word_Start; W : Word; G : G1_Recs;
+      Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx)
+                and then Word_Ok (U, El, W, G, Cx)
+                and then
+                (for all I in Gadgets.Bits.Packed_Index =>
+                   G1_Ok (G (El + I), El + I, Cx))
+                and then Facts_At (Cx, V),
+        Post => CVG.Model_Fits
+                and then
+                (for all J in Gadgets.Bit_Index =>
+                   SA.Same (CVG.EvalV (W (J), V),
+                            Gadgets.Bits.Unpack
+                              (Gadgets.Bits.Interpolate,
+                               Packed_At (El, V)) (J))
+                   and then Gadgets.Is_Bit (CVG.EvalV (W (J), V)));
+
+   type Shape_State is record
+      Bits : Bit_Recs;
+      G1   : G1_Recs;
+   end record;
+
+   --  The records the run keeps (ghost state at the level Proof_Only).
+   Shape : Shape_State :=
+     (Bits => [others => No_Bit], G1 => [others => No_G1])
+   with Ghost => Proof_Only;
+
+   --  Bits: each bit input asserted a bit (Logic::input, logic.h 976
+   --  to 980), the port V the input's variable.
+   function Shape_Bits (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (for all I in Bit_Var =>
+         (if Is_Bit_Input (I) then
+            CVG.Same_Value (Sh.Bits (I).V, CVG.Var (I))
+            and then Is_Bit_Ok (Sh.Bits (I), Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  G1: every element of the traces plucked once, its bits asserted
+   --  bits.
+   function Shape_G1 (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (for all El in Elem_Index => G1_Ok (Sh.G1 (El), El, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Shape_Bits (Sh, Cx) and then Shape_G1 (Sh, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The required set, run on the engine. When the run is not refused,
+   --  the records of its instances are those of Run_Shape.
+   procedure Run
+     (Cx : CE.Context;
+      K  : CC.Certificate;
+      E  : in out CE.Engine)
+   with
+     Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
+     Pre    =>
+       (Proof_Only =>
+          CE.Engine_Ok (E, K) and then CE.Context_Ok (Cx)
+          and then CE.Run_Ok (CE.Run, E, Cx, K)),
+     Post   =>
+       (Proof_Only =>
+          CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K)
+          and then (if E.St = CE.Running then Run_Shape (Shape, Cx)));
+
+   --  What an acceptance gives (ADR 0095, the theorem): the forms and
+   --  the assertion table are Build's; every binding and every term of
+   --  the section was read, each bound point and each required
+   --  assertion closing under the forms; and the plucker's constant
+   --  terms are not 0 or 1. No quantifier over the values V.
+   function Witness_Valid
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; Sh : Shape_State) return Boolean
+   is (Forms_Of (P, K, Cx)
+       and then CE.Points_Valid (Wt, Cx, K)
+       and then CE.Asserts_Valid (Wt, Cx, K)
+       and then Run_Shape (Sh, Cx)
+       and then Plucker_Ok (Gadgets.Bits.Interpolate))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  A valid witness, at values V where the facts of the walk hold
+   --  and the constant is one, gives each bound point's equality, the
+   --  bound variable has the value of the template's expression there,
+   --  and each required assertion's zero.
+   procedure Lemma_Witness_At
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; Sh : Shape_State; V : SA.Element_Array)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    =>
+       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+       and then CK.Accepts (P, K)
+       and then CE.Context_Ok (Cx)
+       and then Witness_Valid (P, K, Cx, Wt, Sh)
+       and then CK.Facts_Hold (P, K, V)
+       and then SA.Same (CPG.V_At (V, 0), SA.One),
+     Post   =>
+       (for all I in 1 .. Wt.NB =>
+          (if Wt.Points (I).Var /= 0 then
+             CVG.Model_Fits
+             and then
+             SA.Same (CPG.V_At (V, Wt.Points (I).Var),
+                      CVG.EvalV (Wt.Points (I).Expr, V))))
+       and then
+       (for all I in 1 .. Wt.NA =>
+          CVG.Model_Fits
+          and then SA.Same (CVG.EvalV (Wt.Asserts (I).X, V), SA.Zero));
 
    --  The clause Bits of the theorem (ADR 0095): with a valid witness,
    --  every bit input of an evaluation that is OK is 0 or 1.

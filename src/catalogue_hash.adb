@@ -49,7 +49,6 @@ package body Catalogue_Hash is
    --  after their binding points: one term each, since the element is a
    --  variable. The four bits of an element are computed again from
    --  them, with no binding point (ADR 0095, one pluck per element).
-   Elements : constant := Max_Blocks * Trace_Size;
    type Power_Pair is record
       X2, X4 : CP.Term;
    end record;
@@ -67,6 +66,12 @@ package body Catalogue_Hash is
       K  : CC.Certificate;
       E  : in out CE.Engine)
    is
+      --  G1's records are carried, not read, in the run: their bodies are
+      --  hidden, given by Lemma_G1_Intro and Lemma_Kept_Intro.
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", G1_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Kept_Ok);
       Coef : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
 
       --  The run's state, and the context, which a nested subprogram
@@ -156,6 +161,17 @@ package body Catalogue_Hash is
       --  Every bit input recorded, while the run is not refused.
       function Bits_Kept return Boolean is
         (if E.St = CE.Running then Bits_Upto (Last_Bit_Var + 1))
+      with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
+
+      --  The record of the element being plucked in G1, and of the last
+      --  word unpacked.
+      Last_G1     : G1_Rec := No_G1 with Ghost => Proof_Only;
+      Last_Unpack : Unpack_Rec := No_Unpack with Ghost => Proof_Only;
+
+      --  The elements below N are recorded (G1).
+      function G1_Upto (N : Natural) return Boolean is
+        (for all El in Elem_Index =>
+           (if El < N then G1_Ok (Shape.G1 (El), El, Cx)))
       with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
 
       function Bit (B : Boolean) return Value is
@@ -1282,10 +1298,91 @@ package body Catalogue_Hash is
       Pows : Power_Ptr := new Power_Table'
         (others => (X2 | X4 => (M => CP.Unit, C => Zero)));
 
-      function Term_Value (T : CP.Term) return Value is
-        (if T.C = Zero or else not CP.Valid (T.M) then CV.Zero_Value
-         else (N => 1, T => [1 => T, others => (M => CP.Unit, C => Zero)]))
-      with Post => CV.Valid (Term_Value'Result);
+      --  The terms kept for the elements below N are their first
+      --  plucking's.
+      function Pows_Upto (N : Natural) return Boolean is
+        (Pows /= null
+         and then
+         (for all El in Elem_Index =>
+            (if El < N then
+               Kept_Ok (Pows (El).X2, Pows (El).X4,
+                        Shape.G1 (El).E.Xi (2), Shape.G1 (El).E.Xi (4)))))
+      with Ghost => Proof_Only;
+
+      --  After G1, while the run is not refused: the bit inputs, every
+      --  element's first plucking, and the terms kept.
+      function Shape_Kept return Boolean is
+        (if E.St = CE.Running then
+           Bits_Upto (Last_Bit_Var + 1) and then G1_Upto (Elements)
+           and then Pows_Upto (Elements))
+      with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
+
+      --  G1 for element El: plucked once, each bit asserted a bit, its
+      --  square and fourth power kept. Apart from Run's body, so that the
+      --  provers of the rest of Run do not see the pluck's facts.
+      procedure Pluck_Element (El : Natural)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then El < Elements and then Pows /= null
+                 and then
+                 (if E.St = CE.Running then
+                    Bits_Upto (Last_Bit_Var + 1) and then G1_Upto (El)
+                    and then Pows_Upto (El))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then Pows /= null
+                 and then
+                 (if E.St = CE.Running then
+                    Bits_Upto (Last_Bit_Var + 1) and then G1_Upto (El + 1)
+                    and then Pows_Upto (El + 1)))
+      is
+         Xi : Power_Values;
+         B4 : Four_Bits;
+      begin
+         Powers_Of_X (Var (NX + W_Blocks + El), Xi, True);
+         Pows (El) :=
+           (X2 => Kept_Term (Xi (2)), X4 => Kept_Term (Xi (4)));
+         Last_G1.E.Xi := Xi;
+         Last_G1.E.T := Last_Powers;
+         if E.St = CE.Running then
+            Lemma_Pows_Single (Last_Powers, Xi, Elem_Var (El), Cx);
+            Lemma_Kept_Term (Xi (2));
+            Lemma_Kept_Term (Xi (4));
+         end if;
+         Lemma_Kept_Intro
+           (Pows (El).X2, Pows (El).X4, Last_G1.E.Xi (2),
+            Last_G1.E.Xi (4));
+         Bits_Of_Powers (Xi, B4);
+         Last_G1.E.Q := Last_Pluck;
+         Last_G1.Bits := B4;
+         for J in 0 .. 3 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null
+               and then (for all I in B4'Range => CV.Valid (B4 (I))));
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Bits_Upto (Last_Bit_Var + 1) and then G1_Upto (El)
+                    and then Pows_Upto (El)
+                    and then
+                    Kept_Ok (Pows (El).X2, Pows (El).X4,
+                             Last_G1.E.Xi (2), Last_G1.E.Xi (4))
+                    and then
+                    Elem_Ok (Last_G1.E, Elem_Var (El), True, Coef,
+                             Last_G1.Bits, Cx)
+                    and then
+                    (for all J2 in 0 .. J - 1 =>
+                       CV.Same_Value (Last_G1.B (J2).V, Last_G1.Bits (J2))
+                       and then Is_Bit_Ok (Last_G1.B (J2), Cx))));
+            Assert_Is_Bit (B4 (J));
+            Last_G1.B (J) := Bit_Done;
+         end loop;
+         Lemma_G1_Intro (Last_G1, El, Cx);
+         Shape.G1 (El) := Last_G1;
+      end Pluck_Element;
 
       --  The bits of the trace element El (an index into the traces),
       --  computed again from its stored powers.
@@ -1374,8 +1471,14 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
-                 and then Pows /= null and then All_Valid (W))
+                 and then Pows /= null and then All_Valid (W)
+                 and then
+                 (if E.St = CE.Running and then Shape_Kept then
+                    Word_Ok (Last_Unpack, El, W, Shape.G1, Cx)))
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body",
+            Unpack_Elem_Ok);
          B : Four_Bits;
       begin
          W := [others => CV.Zero_Value];
@@ -1384,17 +1487,62 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then All_Valid (W));
             pragma Loop_Invariant
               (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running and then Shape_Kept then
+                    (for all I2 in 0 .. I - 1 =>
+                       Unpack_Elem_Ok (Last_Unpack (I2), El + I2,
+                                       Shape.G1 (El + I2), Cx)
+                       and then
+                       (for all J in 0 .. 3 =>
+                          CV.Same_Value (W (4 * I2 + J),
+                                         Last_Unpack (I2).Bits (J))))));
             Element_Bits (El + I, B);
+            Lemma_Kept_Link
+              (Last_Elem.Xi (2), Last_Elem.Xi (4),
+               Pows (El + I).X2, Pows (El + I).X4,
+               Shape.G1 (El + I).E.Xi (2), Shape.G1 (El + I).E.Xi (4));
+            Last_Unpack (I) := (E => Last_Elem, Bits => B);
+            Lemma_Unpack_Elem_Intro
+              (Last_Unpack (I), El + I, Shape.G1 (El + I), Cx);
             for J in 0 .. 3 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then All_Valid (W)
                   and then (for all I2 in B'Range => CV.Valid (B (I2))));
                pragma Loop_Invariant
                  (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    (if E.St = CE.Running and then Shape_Kept then
+                       (for all I2 in 0 .. I =>
+                          Unpack_Elem_Ok (Last_Unpack (I2), El + I2,
+                                          Shape.G1 (El + I2), Cx))
+                       and then
+                       (for all I2 in 0 .. I - 1 =>
+                          (for all J2 in 0 .. 3 =>
+                             CV.Same_Value (W (4 * I2 + J2),
+                                            Last_Unpack (I2).Bits (J2))))
+                       and then
+                       (for all J2 in 0 .. J - 1 =>
+                          CV.Same_Value (W (4 * I + J2),
+                                         Last_Unpack (I).Bits (J2)))));
                W (4 * I + J) := B (J);
             end loop;
          end loop;
       end Word_Of;
+
+      --  The 8 bits of the count of blocks, nb, inputs of the witness.
+      --  Apart from Run's body, so that the provers see only this loop.
+      procedure Count_Bits (B : out Byte_Bits)
+      with Post => All_Valid (B)
+      is
+      begin
+         B := [others => CV.Zero_Value];
+         for T in 0 .. 7 loop
+            B (T) := Var (NX + W_Count + T);
+            pragma Loop_Invariant (for all J in 0 .. T => CV.Valid (B (J)));
+         end loop;
+      end Count_Bits;
 
       --  The byte of the preimage at P, mdoc_hash.h 287 to 297: the
       --  prefix's constants, then the message's bits.
@@ -1441,13 +1589,13 @@ package body Catalogue_Hash is
         (Bt : Value; Bk, I : Natural; Sel : in out Bit_Vector)
       with Pre  =>
               (Proof_Only =>
-                 Ok and then Wit and then Bits_Kept and then CV.Valid (Bt)
+                 Ok and then Wit and then Shape_Kept and then CV.Valid (Bt)
                  and then Sel'First = 0 and then Sel'Last = 63
                  and then All_Valid (Sel)
                  and then Bk < Max_Blocks and then I < 8),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Bits_Kept and then Kept (E.St'Old)
+                 Ok and then Wit and then Shape_Kept and then Kept (E.St'Old)
                  and then All_Valid (Sel))
       is
          M, S : Value;
@@ -1456,7 +1604,7 @@ package body Catalogue_Hash is
             pragma Loop_Invariant (Ok and then All_Valid (Sel));
             pragma Loop_Invariant
               (Proof_Only =>
-                 Wit and then Bits_Kept and then Kept (E.St'Loop_Entry));
+                 Wit and then Shape_Kept and then Kept (E.St'Loop_Entry));
             Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * I)
                             + Q),
                    M);
@@ -1476,14 +1624,14 @@ package body Catalogue_Hash is
         (I : Natural; Nb : Bit_Vector; Ln : in out Bit_Vector)
       with Pre  =>
               (Proof_Only =>
-                 Ok and then Wit and then Bits_Kept
+                 Ok and then Wit and then Shape_Kept
                  and then Nb'First = 0 and then Nb'Last = 7
                  and then All_Valid (Nb)
                  and then Ln'First = 0 and then Ln'Last = 63
                  and then All_Valid (Ln) and then I < Max_Blocks),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Bits_Kept and then Kept (E.St'Old)
+                 Ok and then Wit and then Shape_Kept and then Kept (E.St'Old)
                  and then All_Valid (Ln))
       is
          BB   : Byte_Bits;
@@ -1495,7 +1643,7 @@ package body Catalogue_Hash is
               (Ok and then All_Valid (Ln) and then CV.Valid (Isblk));
             pragma Loop_Invariant
               (Proof_Only =>
-                 Wit and then Bits_Kept and then Kept (E.St'Loop_Entry));
+                 Wit and then Shape_Kept and then Kept (E.St'Loop_Entry));
             Byte_At (64 * I + 63 - J / 8, BB);
             Land (Isblk, BB (J mod 8), T);
             Lor_Exclusive (Ln (J), T, S);
@@ -1507,17 +1655,17 @@ package body Catalogue_Hash is
       procedure Length_Bits (Ln : Bit_Vector)
       with Pre  =>
               (Proof_Only =>
-                 Ok and then Wit and then Bits_Kept and then All_Valid (Ln)),
+                 Ok and then Wit and then Shape_Kept and then All_Valid (Ln)),
            Post =>
               (Proof_Only =>
-                 Ok and then Wit and then Bits_Kept and then Kept (E.St'Old))
+                 Ok and then Wit and then Shape_Kept and then Kept (E.St'Old))
       is
       begin
          for J in Ln'Range loop
             pragma Loop_Invariant (Ok);
             pragma Loop_Invariant
               (Proof_Only =>
-                 Wit and then Bits_Kept and then Kept (E.St'Loop_Entry));
+                 Wit and then Shape_Kept and then Kept (E.St'Loop_Entry));
             Assert_Is_Bit (Ln (J));
          end loop;
       end Length_Bits;
@@ -1719,25 +1867,12 @@ package body Catalogue_Hash is
       for El in 0 .. Elements - 1 loop
          pragma Loop_Invariant (Ok and then Pows /= null);
          pragma Loop_Invariant (Proof_Only => Wit);
-         pragma Loop_Invariant (Proof_Only => Bits_Kept);
-         declare
-            Xi : Power_Values;
-         begin
-            Powers_Of_X (Var (NX + W_Blocks + El), Xi, True);
-            Pows (El) := (X2 => (if Xi (2).N = 1 then Xi (2).T (1)
-                                 else (M => CP.Unit, C => Zero)),
-                          X4 => (if Xi (4).N = 1 then Xi (4).T (1)
-                                 else (M => CP.Unit, C => Zero)));
-            Bits_Of_Powers (Xi, B4);
-            for J in 0 .. 3 loop
-               pragma Loop_Invariant
-                 (Ok and then Pows /= null
-                  and then (for all I in B4'Range => CV.Valid (B4 (I))));
-               pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
-               Assert_Is_Bit (B4 (J));
-            end loop;
-         end;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 Bits_Upto (Last_Bit_Var + 1) and then G1_Upto (El)
+                 and then Pows_Upto (El)));
+         Pluck_Element (El);
       end loop;
 
       --  Chain: assert_message, flatsha256_circuit.h 192 to 221, the
@@ -1750,24 +1885,24 @@ package body Catalogue_Hash is
          pragma Loop_Invariant
            (Ok and then Pows /= null and then Block_Ok (Bl));
          pragma Loop_Invariant (Proof_Only => Wit);
-         pragma Loop_Invariant (Proof_Only => Bits_Kept);
+         pragma Loop_Invariant (Proof_Only => Shape_Kept);
          for I in 0 .. 15 loop
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             for Q in 0 .. 3 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then Block_Ok (Bl));
                pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
+               pragma Loop_Invariant (Proof_Only => Shape_Kept);
                Byte_At (64 * Bk + 4 * I + 3 - Q, BB);
                for T in 0 .. 7 loop
                   pragma Loop_Invariant
                     (Ok and then Pows /= null and then Block_Ok (Bl)
                      and then All_Valid (BB));
                   pragma Loop_Invariant (Proof_Only => Wit);
-                  pragma Loop_Invariant (Proof_Only => Bits_Kept);
+                  pragma Loop_Invariant (Proof_Only => Shape_Kept);
                   Bl.W (I) (8 * Q + T) := BB (T);
                end loop;
             end loop;
@@ -1776,7 +1911,7 @@ package body Catalogue_Hash is
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             if Bk = 0 then
                Vbit (Unsigned_64
                        (Sha256.Initial_State (Sha256.Word_Index (I))),
@@ -1791,10 +1926,7 @@ package body Catalogue_Hash is
       --  Chain: assert_hash, flatsha256_circuit.h 236 to 262. The bits of
       --  the selected state are those of pluck, without the assertions
       --  that each is a bit (ADR 0095).
-      for T in 0 .. 7 loop
-         Nb (T) := Var (NX + W_Count + T);
-         pragma Loop_Invariant (for all J in 0 .. T => CV.Valid (Nb (J)));
-      end loop;
+      Count_Bits (Nb);
       declare
          Sel : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
          Bt : Value;
@@ -1805,7 +1937,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Sel) and then All_Valid (Nb));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             Veq (Nb, Unsigned_64 (Bk + 1), Bt);
             for I in 0 .. 7 loop
                pragma Loop_Invariant
@@ -1813,7 +1945,7 @@ package body Catalogue_Hash is
                   and then All_Valid (Sel) and then All_Valid (Nb)
                   and then CV.Valid (Bt));
                pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
+               pragma Loop_Invariant (Proof_Only => Shape_Kept);
                Select_Word (Bt, Bk, I, Sel);
             end loop;
          end loop;
@@ -1822,7 +1954,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Sel) and then All_Valid (Nb));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             Hj := [others => CV.Zero_Value];
             for Q in 0 .. 7 loop
                pragma Loop_Invariant
@@ -1830,7 +1962,7 @@ package body Catalogue_Hash is
                   and then All_Valid (Sel) and then All_Valid (Nb)
                   and then All_Valid (Hj));
                pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
+               pragma Loop_Invariant (Proof_Only => Shape_Kept);
                Plucker_Bits (Sel (8 * J + Q), B4);
                for R in 0 .. 3 loop
                   pragma Loop_Invariant
@@ -1839,7 +1971,7 @@ package body Catalogue_Hash is
                      and then All_Valid (Hj)
                      and then (for all I in B4'Range => CV.Valid (B4 (I))));
                   pragma Loop_Invariant (Proof_Only => Wit);
-                  pragma Loop_Invariant (Proof_Only => Bits_Kept);
+                  pragma Loop_Invariant (Proof_Only => Shape_Kept);
                   Hj (4 * Q + R) := B4 (R);
                end loop;
             end loop;
@@ -1849,7 +1981,7 @@ package body Catalogue_Hash is
                   and then All_Valid (Sel) and then All_Valid (Nb)
                   and then All_Valid (Hj));
                pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
+               pragma Loop_Invariant (Proof_Only => Shape_Kept);
                Assert_Eq (Hj (Q), Var (NX + W_E + (7 - J) * 32 + Q));
             end loop;
          end loop;
@@ -1864,14 +1996,14 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Nb));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             Vleq (Nb, Unsigned_64 (I), Want);
             for J in 0 .. 63 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then Block_Ok (Bl)
                   and then All_Valid (Nb) and then CV.Valid (Want));
                pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Bits_Kept);
+               pragma Loop_Invariant (Proof_Only => Shape_Kept);
                Byte_At (64 * I + J, BB);
                Veq (BB, 0, Zr);
                Assert_Implies (Want, Zr);
@@ -1889,7 +2021,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Nb) and then All_Valid (Ln));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             Length_Block (I, Nb, Ln);
          end loop;
          Length_Bits (Ln);
@@ -1898,7 +2030,7 @@ package body Catalogue_Hash is
               (Ok and then Pows /= null and then Block_Ok (Bl)
                and then All_Valid (Ln));
             pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Bits_Kept);
+            pragma Loop_Invariant (Proof_Only => Shape_Kept);
             if J < 3 or else J >= 15 then
                Assert0 (Ln (J));
             end if;
@@ -2900,6 +3032,128 @@ package body Catalogue_Hash is
          CV.Lemma_EvalV_Cong (Out_Bits (K), Q (K).Acc (15), V);
       end loop;
    end Lemma_Pluck_At;
+
+   procedure Lemma_Kept_Term (X : CVG.Value) is
+   begin
+      pragma Assert
+        (if X.N = 1 then
+           CPG.Valid (X.T (1).M)
+           and then not GF2_128."=" (X.T (1).C, GF2_128.Zero));
+   end Lemma_Kept_Term;
+
+   procedure Lemma_Pows_Single
+     (T : Pow_Times; Xi : Pow_Values; X : CVG.Value; Cx : CE.Context)
+   is
+   begin
+      --  x^2 = x x and x^4 = x^2 x^2, products 2 and 4.
+      pragma Assert (Pow_Step_Ok (T, Xi, 2, Cx));
+      pragma Assert (Pow_Step_Ok (T, Xi, 4, Cx));
+      pragma Assert (Xi (1).N = 1);
+      pragma Assert (T (2).X.N = 1 and then T (2).Y.N = 1);
+      Lemma_Times_Single (T (2), Cx);
+      pragma Assert (Xi (2).N <= 1);
+      pragma Assert (T (4).X.N <= 1 and then T (4).Y.N <= 1);
+      Lemma_Times_Single (T (4), Cx);
+   end Lemma_Pows_Single;
+
+   procedure Lemma_Unpack_Elem_Intro
+     (U : Unpack_Elem; El : Elem_Index; G : G1_Rec; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Unpack_Elem_Intro;
+
+   procedure Lemma_Kept_Open (X2, X4 : CPG.Term; V2, V4 : CVG.Value) is
+   begin
+      null;
+   end Lemma_Kept_Open;
+
+   procedure Lemma_Kept_Link
+     (L2, L4 : CVG.Value; X2, X4 : CPG.Term; V2, V4 : CVG.Value)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Kept_Ok);
+   begin
+      if CVG.Same_Value (L2, Term_Value (X2))
+        and then CVG.Same_Value (L4, Term_Value (X4))
+        and then Kept_Ok (X2, X4, V2, V4)
+      then
+         Lemma_Kept_Open (X2, X4, V2, V4);
+         CVG.Lemma_Same_Value_Trans (L2, Term_Value (X2), V2);
+         CVG.Lemma_Same_Value_Trans (L4, Term_Value (X4), V4);
+      end if;
+   end Lemma_Kept_Link;
+
+   procedure Lemma_Unpack_Elem_At
+     (U : Unpack_Elem; El : Elem_Index; G : G1_Rec; Cx : CE.Context;
+      V : SA.Element_Array)
+   is
+      C : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
+      X : constant GF2_128.Element := CVG.EvalV (Elem_Var (El), V);
+   begin
+      --  G1 at V: the powers of x, and its four bits.
+      Lemma_Powers_At (G.E.T, G.E.Xi, Elem_Var (El), True, Cx, V);
+      Lemma_Pluck_At (G.E.Q, C, G.E.Xi, G.Bits, X, V);
+      --  The second plucking: x^2 and x^4 are G1's, so all its powers
+      --  are the powers of x, and its bits are the same polynomials.
+      CVG.Lemma_EvalV_Cong (U.E.Xi (2), G.E.Xi (2), V);
+      CVG.Lemma_EvalV_Cong (U.E.Xi (4), G.E.Xi (4), V);
+      Lemma_Powers_At (U.E.T, U.E.Xi, Elem_Var (El), False, Cx, V);
+      Lemma_Pluck_At (U.E.Q, C, U.E.Xi, U.Bits, X, V);
+      --  G1 asserted each of its bits a bit.
+      for K in Gadgets.Bits.Pluck_Index loop
+         pragma Loop_Invariant
+           (for all K2 in 0 .. K - 1 =>
+              Gadgets.Is_Bit (Gadgets.Bits.Pluck (C, K2, X)));
+         Lemma_Is_Bit_At (G.B (K), Cx, V);
+         CVG.Lemma_EvalV_Cong (G.B (K).V, G.Bits (K), V);
+         pragma Assert (Gadgets.Is_Bit (Gadgets.Bits.Pluck (C, K, X)));
+      end loop;
+   end Lemma_Unpack_Elem_At;
+
+   procedure Lemma_Unpack_At
+     (U : Unpack_Rec; El : Word_Start; W : Word; G : G1_Recs;
+      Cx : CE.Context; V : SA.Element_Array)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", G1_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Unpack_Elem_Ok);
+      C : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
+   begin
+      pragma Assert (CVG.Model_Fits);
+      for I in Gadgets.Bits.Packed_Index loop
+         pragma Loop_Invariant
+           (for all J in 0 .. 4 * I - 1 =>
+              SA.Same (CVG.EvalV (W (J), V),
+                       Gadgets.Bits.Unpack (C, Packed_At (El, V)) (J))
+              and then Gadgets.Is_Bit (CVG.EvalV (W (J), V)));
+         Lemma_Unpack_Elem_At (U (I), El + I, G (El + I), Cx, V);
+         for K in Gadgets.Bits.Pluck_Index loop
+            pragma Loop_Invariant
+              (for all J in 0 .. 4 * I + K - 1 =>
+                 SA.Same (CVG.EvalV (W (J), V),
+                          Gadgets.Bits.Unpack (C, Packed_At (El, V)) (J))
+                 and then Gadgets.Is_Bit (CVG.EvalV (W (J), V)));
+            CVG.Lemma_EvalV_Cong (W (4 * I + K), U (I).Bits (K), V);
+            pragma Assert ((4 * I + K) mod 4 = K and then (4 * I + K) / 4 = I);
+            pragma Assert
+              (SA.Same (Packed_At (El, V) (I),
+                        CVG.EvalV (Elem_Var (El + I), V)));
+         end loop;
+      end loop;
+   end Lemma_Unpack_At;
+
+   procedure Lemma_G1_Intro (G : G1_Rec; El : Elem_Index; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_G1_Intro;
+
+   procedure Lemma_Kept_Intro (X2, X4 : CPG.Term; V2, V4 : CVG.Value) is
+   begin
+      null;
+   end Lemma_Kept_Intro;
 
    procedure Lemma_Times_Single (Tr : CE.Times_Rec; Cx : CE.Context) is
    begin
