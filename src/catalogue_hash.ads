@@ -42,6 +42,7 @@ with Packed_Circuits_GF2_128;
 with Sumcheck_Algebra_GF2_128;
 with Proof_Levels;
 with Interfaces;
+with Sha256;
 
 package Catalogue_Hash is
 
@@ -463,6 +464,30 @@ package Catalogue_Hash is
    --  A word of 32 bits, and a list of words.
    subtype Word is Bit_Vector (0 .. 31);
    type Word_Array is array (Natural range <>) of Word;
+
+   --  xor3 of rotations or shifts of X (vxor3, flatsha256_circuit.h 306
+   --  to 328). The third operand of bit I: X rotated by R, or shifted
+   --  (Shr), the constant 0 past bit 31.
+   function Xor3_C
+     (X : Word; R : Natural; Shr : Boolean; I : Gadgets.Bit_Index)
+      return CVG.Value
+   is (if Shr then
+         (if I + R < 32 then X (I + R) else CVG.Const (SA.Zero))
+       else X ((I + R) mod 32))
+   with Ghost => Proof_Only, Global => null, Pre => R < 32;
+
+   --  The first sum of each bit.
+   type Xor3_Rec is array (Gadgets.Bit_Index) of CVG.Value;
+
+   function Xor3_Ok
+     (Q : Xor3_Rec; X : Word; R1, R2, R3 : Natural; Shr : Boolean;
+      W : Word) return Boolean
+   is (for all I in Gadgets.Bit_Index =>
+         Xor_Ok (X ((I + R1) mod 32), X ((I + R2) mod 32), Q (I))
+         and then Xor_Ok (Q (I), Xor3_C (X, R3, Shr, I), W (I)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => R1 < 32 and then R2 < 32 and then R3 < 32;
+
    subtype Bit8 is Bit_Vector (0 .. 7);
 
    --  eq_reduce and lt_reduce, logic.h 1182 to 1237: a comparison of the
@@ -930,6 +955,22 @@ package Catalogue_Hash is
    function Const_Bits (B : Bit8; N : Interfaces.Unsigned_64) return Boolean
    is (for all I in 0 .. 7 => CVG.Same_Value (B (I), VBit_Of (N, I)))
    with Ghost => Proof_Only, Global => null;
+
+   --  The prefix of the preimage (mdoc_hash.h 287 to 297), and bit T of
+   --  byte P of the preimage: the prefix's constants, then the message's
+   --  inputs.
+   Prefix_Bytes : constant array (0 .. Prefix_Length - 1)
+     of Interfaces.Unsigned_64 :=
+     [16#84#, 16#6A#, 16#53#, 16#69#, 16#67#, 16#6E#, 16#61#,
+      16#74#, 16#75#, 16#72#, 16#65#, 16#31#,
+      16#43#, 16#A1#, 16#01#, 16#26#, 16#40#, 16#59#];
+
+   function Byte_Val (P, T : Natural) return CVG.Value
+   is (if P < Prefix_Length then VBit_Of (Prefix_Bytes (P), T)
+       else CVG.Var (Public_Count + W_Message + 8 * (P - Prefix_Length)
+                     + T))
+   with Ghost => Proof_Only, Global => null,
+        Pre => P < 64 * Max_Blocks and then T < 8;
 
    procedure Lemma_Const_Bits
      (B : Bit8; N : Interfaces.Unsigned_64; V : SA.Element_Array)
@@ -2395,14 +2436,224 @@ package Catalogue_Hash is
                                Packed_At (El, V)) (J))
                    and then Gadgets.Is_Bit (CVG.EvalV (W (J), V)));
 
+   --  The words of the traces. Word K of block Bk is unpacked from the 8
+   --  elements from Trace_Size Bk + 8 K (BlockWitness::input,
+   --  flatsha256_circuit.h 69 to 87): the schedule words 16 to 63 at K
+   --  = 0 to 47, the e and the a of round T at 48 + 2 T and 49 + 2 T,
+   --  the state after the block at 176 to 183.
+   Trace_Words : constant := Trace_Size / 8;
+   subtype Block_Index is Natural range 0 .. Max_Blocks - 1;
+   subtype Trace_Word is Natural range 0 .. Trace_Words - 1;
+   subtype State_Word is Natural range 0 .. 7;
+
+   function Word_El (Bk : Block_Index; K : Trace_Word) return Word_Start is
+     (Trace_Size * Bk + 8 * K);
+
+   --  The state after block Bk, word I: the packed elements of h1
+   --  (BlockWitness::h1). Block Bk's final instance asserts its word
+   --  there, and block Bk + 1 reads its state there: upstream passes
+   --  bw[b].h1 to the next block, which unpacks it
+   --  (flatsha256_circuit.h 181, 213).
+   function H1_El (Bk : Block_Index; I : State_Word) return Word_Start is
+     (Word_El (Bk, 176 + I));
+
+   --  One unpack: its record and the word it gives.
+   type Word_Rec is record
+      U : Unpack_Rec;
+      W : Word;
+   end record;
+
+   No_Word_Rec : constant Word_Rec :=
+     (U => No_Unpack, W => [others => CVG.Zero_Value])
+   with Ghost => Proof_Only;
+
+   function Word_Rec_Ok
+     (R : Word_Rec; El : Word_Start; G : G1_Recs; Cx : CE.Context)
+      return Boolean
+   is (Word_Ok (R.U, El, R.W, G, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Word_Rec_Ok where its body is hidden.
+   procedure Lemma_Word_Rec_Intro
+     (R : Word_Rec; El : Word_Start; G : G1_Recs; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Word_Ok (R.U, El, R.W, G, Cx)
+                 then Word_Rec_Ok (R, El, G, Cx));
+
+   --  The unpacks of the trace words, and those of the state before
+   --  each block after the first (the state after the block before).
+   type Trace_Recs is array (Block_Index, Trace_Word) of Word_Rec;
+   type H0_Recs is array (Block_Index, State_Word) of Word_Rec;
+
+   --  The trace words recorded: those of the blocks below Bk, and those
+   --  of block Bk below K.
+   function Tw_Upto
+     (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk, K : Natural)
+      return Boolean
+   is (for all B2 in Block_Index =>
+         (for all K2 in Trace_Word =>
+            (if B2 < Bk or else (B2 = Bk and then K2 < K) then
+               Word_Rec_Ok (Tw (B2, K2), Word_El (B2, K2), G, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The states before the blocks recorded: those of the blocks from 1
+   --  below Bk, and those of block Bk below I.
+   function Hw_Upto
+     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk, I : Natural)
+      return Boolean
+   is (for all B2 in 1 .. Max_Blocks - 1 =>
+         (for all I2 in State_Word =>
+            (if B2 < Bk or else (B2 = Bk and then I2 < I) then
+               Word_Rec_Ok (Hw (B2, I2), H1_El (B2 - 1, I2), G,
+                            Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The records with one more word. 'Update, not a delta aggregate:
+   --  the arrays have two dimensions.
+   function Tw_Put
+     (Tw : Trace_Recs; Bk : Block_Index; K : Trace_Word; R : Word_Rec)
+      return Trace_Recs
+   is (Tw'Update ((Bk, K) => R))
+   with Ghost => Proof_Only, Global => null;
+
+   function Hw_Put
+     (Hw : H0_Recs; Bk : Block_Index; I : State_Word; R : Word_Rec)
+      return H0_Recs
+   is (Hw'Update ((Bk, I) => R))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The steps of Tw_Upto and Hw_Upto, apart from the run's body. Each
+   --  is stated as an implication, so that it holds unconditionally.
+   procedure Lemma_Tw_Put
+     (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk : Block_Index;
+      K  : Trace_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Tw_Upto (Tw, G, Cx, Bk, K)
+                   and then Word_Rec_Ok (R, Word_El (Bk, K), G, Cx)
+                 then Tw_Upto (Tw_Put (Tw, Bk, K, R), G, Cx, Bk, K + 1));
+
+   procedure Lemma_Hw_Put
+     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Block_Index;
+      I  : State_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Bk >= 1,
+        Post => (if Hw_Upto (Hw, G, Cx, Bk, I)
+                   and then Word_Rec_Ok (R, H1_El (Bk - 1, I), G, Cx)
+                 then Hw_Upto (Hw_Put (Hw, Bk, I, R), G, Cx, Bk, I + 1));
+
+   --  Nothing is recorded yet, and block 0 has no state to record.
+   procedure Lemma_Words_Start
+     (Tw : Trace_Recs; Hw : H0_Recs; G : G1_Recs; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => Tw_Upto (Tw, G, Cx, 0, 0)
+                and then (for all I in 0 .. 8 => Hw_Upto (Hw, G, Cx, 0, I));
+
+   --  The end of a block is the start of the next.
+   procedure Lemma_Words_Next
+     (Tw : Trace_Recs; Hw : H0_Recs; G : G1_Recs; Cx : CE.Context;
+      Bk : Block_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Tw_Upto (Tw, G, Cx, Bk, Trace_Words)
+                 then Tw_Upto (Tw, G, Cx, Bk + 1, 0))
+                and then
+                (if Hw_Upto (Hw, G, Cx, Bk, 8)
+                 then Hw_Upto (Hw, G, Cx, Bk + 1, 0));
+
    type Shape_State is record
       Bits : Bit_Recs;
       G1   : G1_Recs;
+      Tw   : Trace_Recs;
+      Hw   : H0_Recs;
    end record;
+
+   --  The ports of a block's words, fixed by the layout: the word of 32
+   --  values given by each.
+   function Same_Word (A, B : Word) return Boolean
+   is (for all J in Gadgets.Bit_Index => CVG.Same_Value (A (J), B (J)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  Same_Word where its body is hidden.
+   procedure Lemma_Same_Word_Refl (A : Word)
+   with Ghost => Proof_Only, Global => null, Post => Same_Word (A, A);
+
+   procedure Lemma_Same_Word_Intro (A, B : Word)
+   with Ghost => Proof_Only, Global => null,
+        Post => (if (for all J in Gadgets.Bit_Index =>
+                       CVG.Same_Value (A (J), B (J)))
+                 then Same_Word (A, B));
+
+   --  Message word I of block Bk: big-endian, bit 8 q + t of the word is
+   --  bit t of byte 64 Bk + 4 I + 3 - q of the preimage
+   --  (flatsha256_circuit.h 200 to 210).
+   function Msg_Port (Bk : Block_Index; I : Natural) return Word
+   is ([for J in Gadgets.Bit_Index =>
+          Byte_Val (64 * Bk + 4 * I + 3 - J / 8, J mod 8)])
+   with Ghost => Proof_Only, Global => null, Pre => I < 16;
+
+   --  The state before block Bk: SHA-256's initial state for the first,
+   --  then the unpack of the state after the block before.
+   function H0_Port (Sh : Shape_State; Bk : Block_Index; I : State_Word)
+     return Word
+   is (if Bk = 0 then
+         [for J in Gadgets.Bit_Index =>
+            VBit_Of (Interfaces.Unsigned_64
+                       (Sha256.Initial_State (Sha256.Word_Index (I))), J)]
+       else Sh.Hw (Bk, I).W)
+   with Ghost => Proof_Only, Global => null;
+
+   --  Schedule word I: a message word, or the unpack of word I - 16.
+   function W_Port (Sh : Shape_State; Bk : Block_Index; I : Natural)
+     return Word
+   is (if I < 16 then Msg_Port (Bk, I) else Sh.Tw (Bk, I - 16).W)
+   with Ghost => Proof_Only, Global => null, Pre => I < 64;
+
+   --  Working variable P (a to h as 0 to 7) before round T, as Var_Bits
+   --  of Sha256.Trace.Netlist.Gadget: the a or the e of an earlier
+   --  round, or the state before the block.
+   function S_Port
+     (Sh : Shape_State; Bk : Block_Index; T : Natural; P : State_Word)
+      return Word
+   is (if P <= 3 then
+         (if T > P then Sh.Tw (Bk, 49 + 2 * (T - 1 - P)).W
+          else H0_Port (Sh, Bk, P - T))
+       else
+         (if T > P - 4 then Sh.Tw (Bk, 48 + 2 * (T - 1 - (P - 4))).W
+          else H0_Port (Sh, Bk, 4 + (P - 4) - T)))
+   with Ghost => Proof_Only, Global => null, Pre => T <= 64;
+
+   --  The records with one more state word, and the ports of the state
+   --  kept across it, apart from the run's body.
+   function Hw_Shape_Put
+     (Sh : Shape_State; Bk : Block_Index; I : State_Word; R : Word_Rec)
+      return Shape_State
+   is ((Sh with delta Hw => Hw_Put (Sh.Hw, Bk, I, R)))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_H0_Port_Put
+     (H : Word_Array; Sh : Shape_State; Bk : Block_Index; I : State_Word;
+      R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => H'First = 0 and then H'Last = 7 and then Bk >= 1,
+        Post => (if (for all I2 in 0 .. I - 1 =>
+                       Same_Word (H (I2), H0_Port (Sh, Bk, I2)))
+                   and then Same_Word (H (I), R.W)
+                 then (for all I2 in 0 .. I =>
+                         Same_Word
+                           (H (I2),
+                            H0_Port (Hw_Shape_Put (Sh, Bk, I, R), Bk, I2))));
 
    --  The records the run keeps (ghost state at the level Proof_Only).
    Shape : Shape_State :=
-     (Bits => [others => No_Bit], G1 => [others => No_G1])
+     (Bits => [others => No_Bit], G1 => [others => No_G1],
+      Tw   => [others => [others => No_Word_Rec]],
+      Hw   => [others => [others => No_Word_Rec]])
    with Ghost => Proof_Only;
 
    --  Bits: each bit input asserted a bit (Logic::input, logic.h 976
@@ -2422,10 +2673,34 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
-   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (Shape_Bits (Sh, Cx) and then Shape_G1 (Sh, Cx))
+   --  The words: every word of every trace unpacked, and the state
+   --  before each block after the first unpacked from the state after
+   --  the block before.
+   function Shape_Words (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is ((for all Bk in Block_Index =>
+          (for all K in Trace_Word =>
+             Word_Rec_Ok (Sh.Tw (Bk, K), Word_El (Bk, K), Sh.G1, Cx)))
+       and then
+       (for all Bk in 1 .. Max_Blocks - 1 =>
+          (for all I in State_Word =>
+             Word_Rec_Ok (Sh.Hw (Bk, I), H1_El (Bk - 1, I), Sh.G1,
+                          Cx))))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
+
+   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Shape_Bits (Sh, Cx) and then Shape_G1 (Sh, Cx)
+       and then Shape_Words (Sh, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Every word recorded gives Shape_Words.
+   procedure Lemma_Words_Done (Sh : Shape_State; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Tw_Upto (Sh.Tw, Sh.G1, Cx, Max_Blocks, 0)
+                   and then Hw_Upto (Sh.Hw, Sh.G1, Cx, Max_Blocks, 0)
+                 then Shape_Words (Sh, Cx));
 
    --  The required set, run on the engine. When the run is not refused,
    --  the records of its instances are those of Run_Shape.
