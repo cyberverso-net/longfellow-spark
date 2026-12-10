@@ -218,6 +218,47 @@ package Sha256.Trace.Netlist.Gadget is
        Holds (Decoded (M, H0, X), S, Block)
        and then Output (Decoded (M, H0, X)) = Compress_Spec (S, Block);
 
+   --  The words of E_Words and A_Words, as a unit outside this one sees
+   --  them: K_t through Sha256.Round_Constant, which reads the private
+   --  constant. The catalogue's proof of its rounds (Catalogue_Hash and
+   --  its child units) meets Assertions_Hold with these words.
+   procedure Lemma_E_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   =>
+       Gadgets.Words."="
+         (E_Words (M, H0, X, T),
+          Gadgets.Words.Word_List'
+            [0 => Var_Bits (H0, X, T, 7),
+             1 => Sigma_1_Form (Var_Bits (H0, X, T, 4)),
+             2 => Ch_Form (Var_Bits (H0, X, T, 4), Var_Bits (H0, X, T, 5),
+                           Var_Bits (H0, X, T, 6)),
+             3 => Bits_Of (Sha256.Round_Constant (T)),
+             4 => W_Bits (M, X, T),
+             5 => Var_Bits (H0, X, T, 3),
+             others => [others => Zero]]);
+
+   procedure Lemma_A_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   =>
+       Gadgets.Words."="
+         (A_Words (M, H0, X, T),
+          Gadgets.Words.Word_List'
+            [0 => Var_Bits (H0, X, T, 7),
+             1 => Sigma_1_Form (Var_Bits (H0, X, T, 4)),
+             2 => Ch_Form (Var_Bits (H0, X, T, 4), Var_Bits (H0, X, T, 5),
+                           Var_Bits (H0, X, T, 6)),
+             3 => Bits_Of (Sha256.Round_Constant (T)),
+             4 => W_Bits (M, X, T),
+             5 => Sigma_0_Form (Var_Bits (H0, X, T, 0)),
+             6 => Maj_Form (Var_Bits (H0, X, T, 0), Var_Bits (H0, X, T, 1),
+                            Var_Bits (H0, X, T, 2))]);
+
 private
 
    function E_Words

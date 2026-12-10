@@ -30,3 +30,4 @@ mdoc       mdoc_status cbor_encode mdoc_mac mdoc_proof device_auth mdoc_spec mdo
 local-check local_check_gf2_128
 checker    circuit_certificates circuit_checker_gf2_128 circuit_check_gf2_128
 catalogue  catalogue_polynomials_gf2_128 catalogue_unfolding_gf2_128 catalogue_forms_gf2_128 catalogue_values_gf2_128 catalogue_engine_gf2_128 catalogue_hash
+catalogue-clauses catalogue_hash-blocks

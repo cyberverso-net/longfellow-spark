@@ -73,7 +73,9 @@ package body Catalogue_Hash is
       --  Lemma_Tw_Put, Lemma_Hw_Put, Lemma_Words_Start and
       --  Lemma_Words_Next. The ports are carried too: Same_Word's body
       --  is hidden, given by Lemma_Same_Word_Intro and
-      --  Lemma_Same_Word_Refl.
+      --  Lemma_Same_Word_Refl. So are the schedule records, given by
+      --  Lemma_Sched_Intro and the steps of Sc_Upto, and the records of
+      --  the rounds and of the new state.
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", G1_Ok);
       pragma Annotate
@@ -88,6 +90,18 @@ package body Catalogue_Hash is
         (GNATprove, Hide_Info, "Expression_Function_Body", Hw_Upto);
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Same_Word);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sc_Upto);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Rd_Upto);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
       Coef : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
 
       --  The run's state, and the context, which a nested subprogram
@@ -118,6 +132,9 @@ package body Catalogue_Hash is
       with Ghost => Proof_Only;
       Last_Maj : Maj_Rec :=
         (G | T => CE.No_Times, VP | VG | VT => CV.Zero_Value)
+      with Ghost => Proof_Only;
+      Last_Chs  : Ch_Recs := [others => No_Ch_Rec] with Ghost => Proof_Only;
+      Last_Majs : Maj_Recs := [others => No_Maj_Rec]
       with Ghost => Proof_Only;
       Last_A1  : A1_Rec := No_A1 with Ghost => Proof_Only;
       Last_AEq : AEq_Rec := (VT => CV.Zero_Value, A => CE.No_Done)
@@ -195,12 +212,20 @@ package body Catalogue_Hash is
       --  The record of the last word unpacked, with the word.
       Last_Word : Word_Rec := No_Word_Rec with Ghost => Proof_Only;
 
-      --  The words recorded (Tw_Upto and Hw_Upto), while the run is not
-      --  refused.
+      --  The words recorded (Tw_Upto and Hw_Upto), and the records of
+      --  the schedule, the rounds and the new state up to the one that
+      --  word K of block Bk follows, while the run is not refused.
       function Words_Upto (Bk, K, I : Natural) return Boolean is
         (if E.St = CE.Running then
            Tw_Upto (Shape.Tw, Shape.G1, Cx, Bk, K)
-           and then Hw_Upto (Shape.Hw, Shape.G1, Cx, Bk, I))
+           and then Hw_Upto (Shape.Hw, Shape.G1, Cx, Bk, I)
+           and then Sc_Upto (Shape.Sc, Shape.Tw, Cx, Bk,
+                             Natural'Min (K, 48) + 16)
+           and then Rd_Upto (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk,
+                             (if K < 48 then 0
+                              else Natural'Min ((K - 48) / 2, 64)))
+           and then Fn_Upto (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk,
+                             (if K < 176 then 0 else K - 176)))
       with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
 
       function Bit (B : Boolean) return Value is
@@ -490,6 +515,73 @@ package body Catalogue_Hash is
          Lor_Exclusive (G, T, R);
          Last_Maj := M;
       end LMaj;
+
+      --  lCh and lMaj on the 32 bits of three words (the loops of
+      --  flatsha256_circuit.h 118 to 120 and 124 to 126), each keeping
+      --  the records of its 32 instances.
+      procedure Ch_Word (X, Y, Z : Word; R : out Word)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then All_Valid (X)
+                 and then All_Valid (Y) and then All_Valid (Z)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then All_Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    (for all I in Gadgets.Bit_Index =>
+                       Ch_Ok (Last_Chs (I), X (I), Y (I), Z (I), R (I),
+                              Cx))))
+      is
+      begin
+         R := [others => CV.Zero_Value];
+         for I in 0 .. 31 loop
+            pragma Loop_Invariant (Ok and then All_Valid (R));
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all I2 in 0 .. I - 1 =>
+                       Ch_Ok (Last_Chs (I2), X (I2), Y (I2), Z (I2), R (I2),
+                              Cx))));
+            LCh (X (I), Y (I), Z (I), R (I));
+            Last_Chs (I) := Last_Ch;
+         end loop;
+      end Ch_Word;
+
+      procedure Maj_Word (X, Y, Z : Word; R : out Word)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then All_Valid (X)
+                 and then All_Valid (Y) and then All_Valid (Z)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then All_Valid (R)
+                 and then
+                 (if E.St = CE.Running then
+                    (for all I in Gadgets.Bit_Index =>
+                       Maj_Ok (Last_Majs (I), X (I), Y (I), Z (I), R (I),
+                               Cx))))
+      is
+      begin
+         R := [others => CV.Zero_Value];
+         for I in 0 .. 31 loop
+            pragma Loop_Invariant (Ok and then All_Valid (R));
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all I2 in 0 .. I - 1 =>
+                       Maj_Ok (Last_Majs (I2), X (I2), Y (I2), Z (I2),
+                               R (I2), Cx))));
+            LMaj (X (I), Y (I), Z (I), R (I));
+            Last_Majs (I) := Last_Maj;
+         end loop;
+      end Maj_Word;
 
       --  vbit, 778 to 784: the low N bits of V as constants.
       procedure Vbit (V : Unsigned_64; A : out Bit_Vector)
@@ -1777,26 +1869,6 @@ package body Catalogue_Hash is
          and then All_Valid (Bl.T0) and then All_Valid (Bl.T1)
          and then All_Valid (Bl.T2));
 
-      --  The block's words at their ports: the schedule words below N,
-      --  the state before the block, and the working variables before
-      --  round T.
-      function W_Ports (Bl : Block_Ptr; Bk : Block_Index; N : Natural)
-        return Boolean
-      is (for all I in 0 .. 63 =>
-            (if I < N then Same_Word (Bl.W (I), W_Port (Shape, Bk, I))))
-      with Ghost => Proof_Only, Pre => Bl /= null;
-
-      function H0_Ports (Bl : Block_Ptr; Bk : Block_Index) return Boolean
-      is (for all I in State_Word =>
-            Same_Word (Bl.H0 (I), H0_Port (Shape, Bk, I)))
-      with Ghost => Proof_Only, Pre => Bl /= null;
-
-      function S_Ports (Bl : Block_Ptr; Bk : Block_Index; T : Natural)
-        return Boolean
-      is (for all P in State_Word =>
-            Same_Word (Bl.S (P), S_Port (Shape, Bk, T, P)))
-      with Ghost => Proof_Only, Pre => Bl /= null and then T <= 64;
-
       --  assert_transform_block, 91 to 150, for block Bk: the message
       --  words already in Bl.W (0 .. 15), the initial state in Bl.H0.
       procedure Transform (Bk : Natural; Bl : Block_Ptr)
@@ -1805,68 +1877,63 @@ package body Catalogue_Hash is
                  Ok and then Wit and then Bk < Max_Blocks
                  and then Block_Ok (Bl) and then Pows /= null
                  and then Shape_Kept and then Words_Upto (Bk, 0, 8)
-                 and then W_Ports (Bl, Bk, 16) and then H0_Ports (Bl, Bk)),
+                 and then W_Ports (Bl.W, Shape.Tw, Bk, 16)
+                 and then H0_Ports (Bl.H0, Shape.Hw, Bk)),
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Kept (E.St'Old)
                  and then Block_Ok (Bl) and then Pows /= null
                  and then Shape_Kept and then Words_Upto (Bk + 1, 0, 0))
       is
-         V1, V2, Ed, T1v, T2v, Sig0, Vmaj, Sum : Value;
-         Kt : Unsigned_64;
 
-         --  Word I of the final state, apart from Transform's body so
-         --  that its context stays small. Its word is recorded at H1_El,
-         --  where block Bk + 1 reads its state.
-         procedure Final_Word (I : Natural)
+         --  Schedule word I and its record, apart from Transform's body.
+         procedure Sched_Word (I : Natural)
          with Pre  =>
                  (Proof_Only =>
-                    Ok and then Wit and then Bk < Max_Blocks and then I < 8
+                    Ok and then Wit and then Bk < Max_Blocks
+                    and then I in Sched_Index
                     and then Block_Ok (Bl) and then Pows /= null
                     and then Shape_Kept
-                    and then Words_Upto (Bk, 176 + I, 8)),
+                    and then Words_Upto (Bk, I - 16, 8)
+                    and then W_Ports (Bl.W, Shape.Tw, Bk, I)
+                    and then H0_Ports (Bl.H0, Shape.Hw, Bk)),
               Post =>
                  (Proof_Only =>
                     Ok and then Wit and then Kept (E.St'Old)
                     and then Block_Ok (Bl) and then Pows /= null
                     and then Shape_Kept
-                    and then Words_Upto (Bk, 177 + I, 8)
-                    and then
-                    (if E.St = CE.Running then
-                       Word_Rec_Ok (Shape.Tw (Bk, 176 + I), H1_El (Bk, I),
-                                    Shape.G1, Cx)))
+                    and then Words_Upto (Bk, I - 15, 8)
+                    and then W_Ports (Bl.W, Shape.Tw, Bk, I + 1)
+                    and then H0_Ports (Bl.H0, Shape.Hw, Bk))
          is
-            H, S, Sm : Value;
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Tw_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Hw_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Same_Word);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Sc_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Rd_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
+            Sm : Value;
+            R  : Sched_Rec := No_Sched_Rec with Ghost => Proof_Only;
          begin
-            As_Field_Element (Bl.H0 (I), H);
-            As_Field_Element (Bl.S (I), S);
-            Times (H, S, Sm);
-            Word_Of (Trace_El (Bk, 1408 + 8 * I), Bl.T2);
-            pragma Assert
-              (Proof_Only =>
-                 Word_El (Bk, 176 + I) =
-                 Trace_El (Bk, 1408 + 8 * I));
-            Last_Word := (U => Last_Unpack, W => Bl.T2);
-            Lemma_Word_Rec_Intro
-              (Last_Word, Word_El (Bk, 176 + I), Shape.G1, Cx);
-            Lemma_Tw_Put (Shape.Tw, Shape.G1, Cx, Bk, 176 + I, Last_Word);
-            Shape.Tw := Tw_Put (Shape.Tw, Bk, 176 + I, Last_Word);
-            Assert_Eqmod (Bl.T2, Sm, 2);
-         end Final_Word;
-      begin
-         --  The schedule, 101 to 107.
-         for I in 16 .. 63 loop
-            pragma Loop_Invariant
-              (Ok and then Block_Ok (Bl) and then Pows /= null);
-            pragma Loop_Invariant
-              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-            pragma Loop_Invariant
-              (Proof_Only => Shape_Kept and then Words_Upto (Bk, I - 16, 8));
-            pragma Loop_Invariant
-              (Proof_Only => W_Ports (Bl, Bk, I) and then H0_Ports (Bl, Bk));
+            R.In2 := Bl.W (I - 2);
             Xor3_Rot (Bl.W (I - 2), 17, 19, 10, True, Bl.Terms (0));
+            R.Q1 := Last_Xor3;
             Bl.Terms (1) := Bl.W (I - 7);
+            R.In15 := Bl.W (I - 15);
             Xor3_Rot (Bl.W (I - 15), 7, 18, 3, True, Bl.Terms (2));
+            R.Q2 := Last_Xor3;
             Bl.Terms (3) := Bl.W (I - 16);
             Word_Of (Trace_El (Bk, 8 * (I - 16)), Bl.W (I));
             pragma Assert
@@ -1877,67 +1944,185 @@ package body Catalogue_Hash is
             Lemma_Word_Rec_Intro
               (Last_Word, Word_El (Bk, I - 16), Shape.G1, Cx);
             Lemma_Tw_Put (Shape.Tw, Shape.G1, Cx, Bk, I - 16, Last_Word);
+            Lemma_Sc_Tw_Put
+              (Shape.Sc, Shape.Tw, Cx, Bk, I, I - 16, Last_Word);
+            Lemma_Rd_Tw_Put
+              (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, 0, I - 16, Last_Word);
+            Lemma_Fn_Tw_Put
+              (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, 0, I - 16, Last_Word);
             Shape.Tw := Tw_Put (Shape.Tw, Bk, I - 16, Last_Word);
             Lemma_Same_Word_Refl (Last_Word.W);
-            Add_List_Range (0, 4, Bl.Terms, Sum);
-            Assert_Eqmod (Bl.W (I), Sum, 4);
-         end loop;
-         --  The rounds, 109 to 138.
-         Bl.S := Bl.H0;
-         for T in 0 .. 63 loop
-            pragma Loop_Invariant
-              (Ok and then Block_Ok (Bl) and then Pows /= null);
-            pragma Loop_Invariant
-              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-            pragma Loop_Invariant
+            pragma Assert
               (Proof_Only =>
-                 Shape_Kept and then Words_Upto (Bk, 48 + 2 * T, 8));
-            pragma Loop_Invariant
+                 (if E.St = CE.Running then
+                    Sc_Upto (Shape.Sc, Shape.Tw, Cx, Bk, I)));
+            Add_List_Range (0, 4, Bl.Terms, Sm);
+            R.L := Bl.Terms;
+            R.Ad := Last_Add;
+            R.Sm := Sm;
+            Assert_Eqmod (Bl.W (I), Sm, 4);
+            R.Eq := Last_Eqmod;
+            R.Outw := Bl.W (I);
+            pragma Assert
               (Proof_Only =>
-                 W_Ports (Bl, Bk, 64) and then H0_Ports (Bl, Bk)
-                 and then S_Ports (Bl, Bk, T));
+                 (if E.St = CE.Running then
+                   Xor3_Ok (R.Q1, R.In2, 17, 19, 10, True, R.L (0))));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Xor3_Ok (R.Q2, R.In15, 7, 18, 3, True, R.L (2))));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Add_Ok (R.Ad, 0, 4, R.L, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   CVG.Same_Value (R.Ad (4) (0).R, R.Sm)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Eqmod_Ok (R.Eq, R.Outw, R.Sm, 4, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Sched_Inst (R, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 Sched_Ports (R, Shape.Tw, Bk, I));
+            Lemma_Sched_Intro (R, Shape.Tw, Bk, I, Cx);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Sched_Ok (R, Shape.Tw, Bk, I, Cx)));
+            Lemma_Sc_Put (Shape.Sc, Shape.Tw, Cx, Bk, I, R);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Sc_Upto (Sc_Put (Shape.Sc, Bk, I, R), Shape.Tw, Cx, Bk,
+                             I + 1)));
+            Shape.Sc := Sc_Put (Shape.Sc, Bk, I, R);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Sc_Upto (Shape.Sc, Shape.Tw, Cx, Bk, I + 1)));
+            pragma Assert
+              (Proof_Only => Natural'Min (I - 15, 48) + 16 = I + 1);
+         end Sched_Word;
+
+         --  The round record stored: its intro and the step of Rd_Upto,
+         --  apart from Round_Step. Only Rd changes, as a parameter, so
+         --  that Round_Step's checks keep the rest of Shape without
+         --  carrying the record's instances.
+         procedure Close_Round
+           (Rd : in out Round_Recs; Tw : Trace_Recs; Hw : H0_Recs;
+            R  : Round_Rec; T : Round_Index)
+         with Ghost => Proof_Only,
+              Pre  =>
+                 CE.Context_Ok (Cx) and then Bk < Max_Blocks
+                 and then Round_Ports (R, Tw, Hw, Bk, T)
+                 and then
+                 (if E.St = CE.Running then
+                    Rd_Upto (Rd, Tw, Hw, Cx, Bk, T)
+                    and then Round_Inst (R, Cx)),
+              Post =>
+                 (if E.St = CE.Running then
+                    Rd_Upto (Rd, Tw, Hw, Cx, Bk, T + 1))
+         is
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Rd_Upto);
+         begin
+            Lemma_Round_Intro (R, Tw, Hw, Bk, T, Cx);
+            Lemma_Rd_Put (Rd, Tw, Hw, Cx, Bk, T, R);
+            Rd := Rd_Put (Rd, Bk, T, R);
+         end Close_Round;
+
+         --  Round T and its record, apart from Transform's body.
+         procedure Round_Step (T : Natural)
+         with Pre  =>
+                 (Proof_Only =>
+                    Ok and then Wit and then Bk < Max_Blocks
+                    and then T in Round_Index
+                    and then Block_Ok (Bl) and then Pows /= null
+                    and then Shape_Kept
+                    and then Words_Upto (Bk, 48 + 2 * T, 8)
+                    and then W_Ports (Bl.W, Shape.Tw, Bk, 64)
+                    and then H0_Ports (Bl.H0, Shape.Hw, Bk)
+                    and then S_Ports (Bl.S, Shape.Tw, Shape.Hw, Bk, T)),
+              Post =>
+                 (Proof_Only =>
+                    Ok and then Wit and then Kept (E.St'Old)
+                    and then Block_Ok (Bl) and then Pows /= null
+                    and then Shape_Kept
+                    and then Words_Upto (Bk, 50 + 2 * T, 8)
+                    and then W_Ports (Bl.W, Shape.Tw, Bk, 64)
+                    and then H0_Ports (Bl.H0, Shape.Hw, Bk)
+                    and then S_Ports (Bl.S, Shape.Tw, Shape.Hw, Bk, T + 1))
+         is
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Tw_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Hw_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Same_Word);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Sc_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Rd_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
+            V1, V2, Ed, T1v, T2v, Sig0, Vmaj : Value;
+            Kt : Unsigned_64;
+            R  : Round_Rec := No_Round_Rec with Ghost => Proof_Only;
+         begin
             --  t1 = h + Sigma1 (e) + Ch (e, f, g) + K_t + w_t.
             Bl.Terms (0) := Bl.S (7);
             Xor3_Rot (Bl.S (4), 6, 11, 25, False, Bl.Terms (1));
-            for I in 0 .. 31 loop
-               pragma Loop_Invariant
-                 (Ok and then Block_Ok (Bl) and then Pows /= null);
-               pragma Loop_Invariant
-                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-               pragma Loop_Invariant
-                 (Proof_Only =>
-                    Shape_Kept and then Words_Upto (Bk, 48 + 2 * T, 8));
-               pragma Loop_Invariant
-                 (Proof_Only =>
-                    W_Ports (Bl, Bk, 64) and then H0_Ports (Bl, Bk)
-                    and then S_Ports (Bl, Bk, T));
-               LCh (Bl.S (4) (I), Bl.S (5) (I), Bl.S (6) (I),
-                    Bl.Terms (2) (I));
-            end loop;
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Q1 := Last_Xor3;
+            Ch_Word (Bl.S (4), Bl.S (5), Bl.S (6), Bl.Terms (2));
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Chs := Last_Chs;
             Kt := Unsigned_64 (Sha256.Round_Constant (T));
             Vbit (Kt, Bl.Terms (3));
+            pragma Assert (Proof_Only => Shape_Kept);
+            Lemma_Same_Word_Intro (Bl.Terms (3), K_Port (T));
             Bl.Terms (4) := Bl.W (T);
             Add_List_Range (0, 5, Bl.Terms, T1v);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.L := Bl.Terms;
+            R.Ad := Last_Add;
+            R.T1 := T1v;
             --  t2 = Sigma0 (a) + Maj (a, b, c).
             Xor3_Rot (Bl.S (0), 2, 13, 22, False, Bl.T0);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Q0 := Last_Xor3;
+            R.S0 := Bl.T0;
             As_Field_Element (Bl.T0, Sig0);
-            for I in 0 .. 31 loop
-               pragma Loop_Invariant
-                 (Ok and then Block_Ok (Bl) and then Pows /= null
-                  and then CV.Valid (T1v) and then CV.Valid (Sig0));
-               pragma Loop_Invariant
-                 (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
-               pragma Loop_Invariant
-                 (Proof_Only =>
-                    Shape_Kept and then Words_Upto (Bk, 48 + 2 * T, 8));
-               pragma Loop_Invariant
-                 (Proof_Only =>
-                    W_Ports (Bl, Bk, 64) and then H0_Ports (Bl, Bk)
-                    and then S_Ports (Bl, Bk, T));
-               LMaj (Bl.S (0) (I), Bl.S (1) (I), Bl.S (2) (I), Bl.T1 (I));
-            end loop;
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Af0 := Last_Afe;
+            R.V0 := Sig0;
+            Maj_Word (Bl.S (0), Bl.S (1), Bl.S (2), Bl.T1);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Mjs := Last_Majs;
+            R.Mj := Bl.T1;
             As_Field_Element (Bl.T1, Vmaj);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Afm := Last_Afe;
+            R.Vm := Vmaj;
             Times (Sig0, Vmaj, T2v);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Tm2 := CE.Last_Times;
+            R.T2 := T2v;
+            R.Sv := Bl.S;
             --  h, g, f := g, f, e; e := oute_t, asserted d + t1.
             Bl.S (7) := Bl.S (6);
             Bl.S (6) := Bl.S (5);
@@ -1951,16 +2136,35 @@ package body Catalogue_Hash is
             Lemma_Word_Rec_Intro
               (Last_Word, Word_El (Bk, 48 + 2 * T), Shape.G1, Cx);
             Lemma_Tw_Put (Shape.Tw, Shape.G1, Cx, Bk, 48 + 2 * T, Last_Word);
+            Lemma_Sc_Tw_Put
+              (Shape.Sc, Shape.Tw, Cx, Bk, 64, 48 + 2 * T, Last_Word);
+            Lemma_Rd_Tw_Put
+              (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, T, 48 + 2 * T,
+               Last_Word);
+            Lemma_Fn_Tw_Put
+              (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, 0, 48 + 2 * T,
+               Last_Word);
             Shape.Tw := Tw_Put (Shape.Tw, Bk, 48 + 2 * T, Last_Word);
             Lemma_Same_Word_Refl (Last_Word.W);
+            R.Oe := Bl.S (4);
             As_Field_Element (Bl.S (3), Ed);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Afd := Last_Afe;
+            R.Vd := Ed;
             Times (T1v, Ed, V1);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Tme := CE.Last_Times;
+            R.Pe := V1;
             Assert_Eqmod (Bl.S (4), V1, 6);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Eqe := Last_Eqmod;
             --  d, c, b := c, b, a; a := outa_t, asserted t1 + t2.
             Bl.S (3) := Bl.S (2);
             Bl.S (2) := Bl.S (1);
             Bl.S (1) := Bl.S (0);
             Word_Of (Trace_El (Bk, 392 + 16 * T), Bl.S (0));
+            pragma Assert (Proof_Only => Block_Ok (Bl));
+            pragma Assert (Proof_Only => Shape_Kept);
             pragma Assert
               (Proof_Only =>
                  Word_El (Bk, 49 + 2 * T) =
@@ -1969,10 +2173,236 @@ package body Catalogue_Hash is
             Lemma_Word_Rec_Intro
               (Last_Word, Word_El (Bk, 49 + 2 * T), Shape.G1, Cx);
             Lemma_Tw_Put (Shape.Tw, Shape.G1, Cx, Bk, 49 + 2 * T, Last_Word);
+            Lemma_Sc_Tw_Put
+              (Shape.Sc, Shape.Tw, Cx, Bk, 64, 49 + 2 * T, Last_Word);
+            Lemma_Rd_Tw_Put
+              (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, T, 49 + 2 * T,
+               Last_Word);
+            Lemma_Fn_Tw_Put
+              (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, 0, 49 + 2 * T,
+               Last_Word);
             Shape.Tw := Tw_Put (Shape.Tw, Bk, 49 + 2 * T, Last_Word);
             Lemma_Same_Word_Refl (Last_Word.W);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Rd_Upto (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, T)));
+            R.Oa := Bl.S (0);
             Times (T1v, T2v, V2);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Tma := CE.Last_Times;
+            R.Pa := V2;
             Assert_Eqmod (Bl.S (0), V2, 7);
+            pragma Assert (Proof_Only => Shape_Kept);
+            R.Eqa := Last_Eqmod;
+            pragma Assert (Proof_Only => CE.Context_Ok (Cx));
+            pragma Assert (Proof_Only => Shape_Kept);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Xor3_Ok (R.Q1, R.Sv (4), 6, 11, 25, False, R.L (1))));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   (for all J in Gadgets.Bit_Index =>
+                          Ch_Ok (R.Chs (J), R.Sv (4) (J), R.Sv (5) (J),
+                                 R.Sv (6) (J), R.L (2) (J), Cx))));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Add_Ok (R.Ad, 0, 5, R.L, Cx)
+                       and then CVG.Same_Value (R.Ad (5) (0).R, R.T1)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Xor3_Ok (R.Q0, R.Sv (0), 2, 13, 22, False, R.S0)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Afe_Ok (R.Af0, 0, 32, R.S0, Cx)
+                       and then CVG.Same_Value (R.Af0 (32) (0).R, R.V0)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   (for all J in Gadgets.Bit_Index =>
+                          Maj_Ok (R.Mjs (J), R.Sv (0) (J), R.Sv (1) (J),
+                                  R.Sv (2) (J), R.Mj (J), Cx))));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Afe_Ok (R.Afm, 0, 32, R.Mj, Cx)
+                       and then CVG.Same_Value (R.Afm (32) (0).R, R.Vm)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   CE.Times_Ok (R.Tm2, Cx)
+                       and then CVG.Same_Value (R.Tm2.X, R.V0)
+                       and then CVG.Same_Value (R.Tm2.Y, R.Vm)
+                       and then CVG.Same_Value (R.Tm2.R, R.T2)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Afe_Ok (R.Afd, 0, 32, R.Sv (3), Cx)
+                       and then CVG.Same_Value (R.Afd (32) (0).R, R.Vd)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   CE.Times_Ok (R.Tme, Cx)
+                       and then CVG.Same_Value (R.Tme.X, R.T1)
+                       and then CVG.Same_Value (R.Tme.Y, R.Vd)
+                       and then CVG.Same_Value (R.Tme.R, R.Pe)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Eqmod_Ok (R.Eqe, R.Oe, R.Pe, 6, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   CE.Times_Ok (R.Tma, Cx)
+                       and then CVG.Same_Value (R.Tma.X, R.T1)
+                       and then CVG.Same_Value (R.Tma.Y, R.T2)
+                       and then CVG.Same_Value (R.Tma.R, R.Pa)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Eqmod_Ok (R.Eqa, R.Oa, R.Pa, 7, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                   Round_Inst (R, Cx)));
+            pragma Assert
+              (Proof_Only =>
+                 Round_Ports (R, Shape.Tw, Shape.Hw, Bk, T));
+            Lemma_S_Ports_Next (Bl.S, R, Shape.Tw, Shape.Hw, Bk, T);
+            Close_Round (Shape.Rd, Shape.Tw, Shape.Hw, R, T);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Rd_Upto (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, T + 1)));
+            pragma Assert
+              (Proof_Only => Natural'Min ((50 + 2 * T - 48) / 2, 64) = T + 1);
+         end Round_Step;
+
+         --  Word I of the final state, apart from Transform's body so
+         --  that its context stays small. Its word is recorded at H1_El,
+         --  where block Bk + 1 reads its state.
+         procedure Final_Word (I : Natural)
+         with Pre  =>
+                 (Proof_Only =>
+                    Ok and then Wit and then Bk < Max_Blocks and then I < 8
+                    and then Block_Ok (Bl) and then Pows /= null
+                    and then Shape_Kept
+                    and then Words_Upto (Bk, 176 + I, 8)
+                    and then H0_Ports (Bl.H0, Shape.Hw, Bk)
+                    and then S_Ports (Bl.S, Shape.Tw, Shape.Hw, Bk, 64)),
+              Post =>
+                 (Proof_Only =>
+                    Ok and then Wit and then Kept (E.St'Old)
+                    and then Block_Ok (Bl) and then Pows /= null
+                    and then Shape_Kept
+                    and then Words_Upto (Bk, 177 + I, 8)
+                    and then H0_Ports (Bl.H0, Shape.Hw, Bk)
+                    and then S_Ports (Bl.S, Shape.Tw, Shape.Hw, Bk, 64)
+                    and then
+                    (if E.St = CE.Running then
+                       Word_Rec_Ok (Shape.Tw (Bk, 176 + I), H1_El (Bk, I),
+                                    Shape.G1, Cx)))
+         is
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Tw_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Hw_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Same_Word);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Sc_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Rd_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
+            H, S, Sm : Value;
+            R : Final_Rec := No_Final_Rec with Ghost => Proof_Only;
+         begin
+            R.Hi := Bl.H0 (I);
+            R.Si := Bl.S (I);
+            As_Field_Element (Bl.H0 (I), H);
+            R.AfH := Last_Afe;
+            R.Vh := H;
+            As_Field_Element (Bl.S (I), S);
+            R.AfS := Last_Afe;
+            R.Vs := S;
+            Times (H, S, Sm);
+            R.Tm := CE.Last_Times;
+            R.P := Sm;
+            Word_Of (Trace_El (Bk, 1408 + 8 * I), Bl.T2);
+            pragma Assert
+              (Proof_Only =>
+                 Word_El (Bk, 176 + I) =
+                 Trace_El (Bk, 1408 + 8 * I));
+            Last_Word := (U => Last_Unpack, W => Bl.T2);
+            Lemma_Word_Rec_Intro
+              (Last_Word, Word_El (Bk, 176 + I), Shape.G1, Cx);
+            Lemma_Tw_Put (Shape.Tw, Shape.G1, Cx, Bk, 176 + I, Last_Word);
+            Lemma_Sc_Tw_Put
+              (Shape.Sc, Shape.Tw, Cx, Bk, 64, 176 + I, Last_Word);
+            Lemma_Rd_Tw_Put
+              (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, 64, 176 + I, Last_Word);
+            Lemma_Fn_Tw_Put
+              (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I, 176 + I, Last_Word);
+            Shape.Tw := Tw_Put (Shape.Tw, Bk, 176 + I, Last_Word);
+            Lemma_Same_Word_Refl (Last_Word.W);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Fn_Upto (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I)));
+            R.Outw := Bl.T2;
+            Assert_Eqmod (Bl.T2, Sm, 2);
+            R.Eq := Last_Eqmod;
+            Lemma_Final_Intro (R, Shape.Tw, Shape.Hw, Bk, I, Cx);
+            Lemma_Fn_Put (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I, R);
+            Shape.Fn := Fn_Put (Shape.Fn, Bk, I, R);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Fn_Upto (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I + 1)));
+         end Final_Word;
+      begin
+         --  The schedule, 101 to 107.
+         for I in 16 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then Block_Ok (Bl) and then Pows /= null);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only => Shape_Kept and then Words_Upto (Bk, I - 16, 8));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 W_Ports (Bl.W, Shape.Tw, Bk, I)
+                 and then H0_Ports (Bl.H0, Shape.Hw, Bk));
+            Sched_Word (I);
+         end loop;
+         --  The rounds, 109 to 138.
+         Bl.S := Bl.H0;
+         for T in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then Block_Ok (Bl) and then Pows /= null);
+            pragma Loop_Invariant
+              (Proof_Only => Wit and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Shape_Kept and then Words_Upto (Bk, 48 + 2 * T, 8));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 W_Ports (Bl.W, Shape.Tw, Bk, 64)
+                 and then H0_Ports (Bl.H0, Shape.Hw, Bk)
+                 and then S_Ports (Bl.S, Shape.Tw, Shape.Hw, Bk, T));
+            Round_Step (T);
          end loop;
          --  The final state, 142 to 149: h1_i = h0_i + the state's word i.
          for I in 0 .. 7 loop
@@ -1983,9 +2413,16 @@ package body Catalogue_Hash is
             pragma Loop_Invariant
               (Proof_Only =>
                  Shape_Kept and then Words_Upto (Bk, 176 + I, 8));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 H0_Ports (Bl.H0, Shape.Hw, Bk)
+                 and then S_Ports (Bl.S, Shape.Tw, Shape.Hw, Bk, 64));
             Final_Word (I);
          end loop;
          Lemma_Words_Next (Shape.Tw, Shape.Hw, Shape.G1, Cx, Bk);
+         Lemma_Sc_Next (Shape.Sc, Shape.Tw, Cx, Bk);
+         Lemma_Rd_Next (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk);
+         Lemma_Fn_Next (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk);
       end Transform;
 
       Bl : Block_Ptr;
@@ -2049,6 +2486,9 @@ package body Catalogue_Hash is
          Terms => [others => [others => CV.Zero_Value]],
          T0 | T1 | T2 => [others => CV.Zero_Value]);
       Lemma_Words_Start (Shape.Tw, Shape.Hw, Shape.G1, Cx);
+      Lemma_Sc_Start (Shape.Sc, Shape.Tw, Cx);
+      Lemma_Rd_Start (Shape.Rd, Shape.Tw, Shape.Hw, Cx);
+      Lemma_Fn_Start (Shape.Fn, Shape.Tw, Shape.Hw, Cx);
       for Bk in 0 .. Max_Blocks - 1 loop
          pragma Loop_Invariant
            (Ok and then Pows /= null and then Block_Ok (Bl));
@@ -2061,7 +2501,8 @@ package body Catalogue_Hash is
             pragma Loop_Invariant (Proof_Only => Wit);
             pragma Loop_Invariant
               (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, 0));
-            pragma Loop_Invariant (Proof_Only => W_Ports (Bl, Bk, I));
+            pragma Loop_Invariant
+              (Proof_Only => W_Ports (Bl.W, Shape.Tw, Bk, I));
             for Q in 0 .. 3 loop
                pragma Loop_Invariant
                  (Ok and then Pows /= null and then Block_Ok (Bl));
@@ -2070,7 +2511,7 @@ package body Catalogue_Hash is
                  (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, 0));
                pragma Loop_Invariant
                  (Proof_Only =>
-                    W_Ports (Bl, Bk, I)
+                    W_Ports (Bl.W, Shape.Tw, Bk, I)
                     and then
                     (for all J in 0 .. 8 * Q - 1 =>
                        CV.Same_Value (Bl.W (I) (J), Msg_Port (Bk, I) (J))));
@@ -2084,7 +2525,7 @@ package body Catalogue_Hash is
                     (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, 0));
                   pragma Loop_Invariant
                     (Proof_Only =>
-                       W_Ports (Bl, Bk, I)
+                       W_Ports (Bl.W, Shape.Tw, Bk, I)
                        and then
                        (for all J in 0 .. 7 =>
                           CV.Same_Value
@@ -2107,16 +2548,16 @@ package body Catalogue_Hash is
               (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, I));
             pragma Loop_Invariant
               (Proof_Only =>
-                 W_Ports (Bl, Bk, 16)
+                 W_Ports (Bl.W, Shape.Tw, Bk, 16)
                  and then
                  (for all I2 in 0 .. I - 1 =>
-                    Same_Word (Bl.H0 (I2), H0_Port (Shape, Bk, I2))));
+                    Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2))));
             if Bk = 0 then
                Lemma_Words_Start (Shape.Tw, Shape.Hw, Shape.G1, Cx);
                Vbit (Unsigned_64
                        (Sha256.Initial_State (Sha256.Word_Index (I))),
                      Bl.H0 (I));
-               Lemma_Same_Word_Intro (Bl.H0 (I), H0_Port (Shape, Bk, I));
+               Lemma_Same_Word_Intro (Bl.H0 (I), H0_Port (Shape.Hw, Bk, I));
             else
                Word_Of (Trace_El (Bk - 1, 1408 + 8 * I), Bl.H0 (I));
                pragma Assert
@@ -2127,8 +2568,12 @@ package body Catalogue_Hash is
                  (Last_Word, H1_El (Bk - 1, I), Shape.G1, Cx);
                Lemma_Hw_Put (Shape.Hw, Shape.G1, Cx, Bk, I, Last_Word);
                Lemma_Same_Word_Refl (Last_Word.W);
-               Lemma_H0_Port_Put (Bl.H0, Shape, Bk, I, Last_Word);
-               Shape := Hw_Shape_Put (Shape, Bk, I, Last_Word);
+               Lemma_H0_Port_Put (Bl.H0, Shape.Hw, Bk, I, Last_Word);
+               Lemma_Rd_Hw_Put
+                 (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, I, Last_Word);
+               Lemma_Fn_Hw_Put
+                 (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I, Last_Word);
+               Shape.Hw := Hw_Put (Shape.Hw, Bk, I, Last_Word);
             end if;
          end loop;
          Transform (Bk, Bl);
@@ -3309,12 +3754,297 @@ package body Catalogue_Hash is
    -----------------------
 
    procedure Lemma_H0_Port_Put
-     (H : Word_Array; Sh : Shape_State; Bk : Block_Index; I : State_Word;
+     (H : Word_Array; Hw : H0_Recs; Bk : Block_Index; I : State_Word;
       R : Word_Rec)
    is
    begin
       null;
    end Lemma_H0_Port_Put;
+
+   -----------------------
+   -- Lemma_Sched_Intro --
+   -----------------------
+
+   procedure Lemma_Sched_Intro
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+      Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Sched_Intro;
+
+   ------------------
+   -- Lemma_Sc_Put --
+   ------------------
+
+   procedure Lemma_Sc_Put
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+      I  : Sched_Index; R : Sched_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Ok);
+   begin
+      null;
+   end Lemma_Sc_Put;
+
+   ---------------------
+   -- Lemma_Sc_Tw_Put --
+   ---------------------
+
+   procedure Lemma_Sc_Tw_Put
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+      N  : Natural; K : Trace_Word; R : Word_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Inst);
+   begin
+      null;
+   end Lemma_Sc_Tw_Put;
+
+   --------------------
+   -- Lemma_Sc_Start --
+   --------------------
+
+   procedure Lemma_Sc_Start (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Sc_Start;
+
+   -------------------
+   -- Lemma_Sc_Next --
+   -------------------
+
+   procedure Lemma_Sc_Next
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Inst);
+   begin
+      null;
+   end Lemma_Sc_Next;
+
+   ------------------------
+   -- Lemma_S_Ports_Next --
+   ------------------------
+
+   --  Equal values are Same_Value: "=" on the coefficients is not the
+   --  provers' equality (run 93), Lemma_Same bridges it term by term.
+   procedure Lemma_Eq_Same_Value (A, B : CVG.Value)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => A = B,
+        Post => CVG.Same_Value (A, B);
+
+   procedure Lemma_Eq_Same_Value (A, B : CVG.Value) is
+   begin
+      for I in 1 .. A.N loop
+         Field_GF2_128.Laws.Lemma_Same (A.T (I).C, B.T (I).C);
+         pragma Loop_Invariant
+           (for all K in 1 .. I =>
+              CPG."=" (A.T (K).M, B.T (K).M)
+              and then SA.Same (A.T (K).C, B.T (K).C));
+      end loop;
+   end Lemma_Eq_Same_Value;
+
+   --  Same_Word across "=" on either side.
+   procedure Lemma_Same_Word_Eq (A, B, C, D : Word)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => A = B and then Same_Word (B, C) and then C = D,
+        Post => Same_Word (A, D);
+
+   procedure Lemma_Same_Word_Eq (A, B, C, D : Word) is
+   begin
+      for J in Gadgets.Bit_Index loop
+         Lemma_Eq_Same_Value (A (J), B (J));
+         Lemma_Eq_Same_Value (C (J), D (J));
+         CVG.Lemma_Same_Value_Trans (A (J), B (J), C (J));
+         CVG.Lemma_Same_Value_Trans (A (J), C (J), D (J));
+         pragma Loop_Invariant
+           (for all K in 0 .. J => CVG.Same_Value (A (K), D (K)));
+      end loop;
+   end Lemma_Same_Word_Eq;
+
+   procedure Lemma_S_Ports_Next
+     (S  : Word_Array; R : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs;
+      Bk : Block_Index; T : Round_Index) is
+   begin
+      for P in State_Word loop
+         if P = 0 then
+            Lemma_Same_Word_Eq
+              (S (P), R.Oa, Tw (Bk, 49 + 2 * T).W,
+               S_Port (Tw, Hw, Bk, T + 1, P));
+         elsif P = 4 then
+            Lemma_Same_Word_Eq
+              (S (P), R.Oe, Tw (Bk, 48 + 2 * T).W,
+               S_Port (Tw, Hw, Bk, T + 1, P));
+         else
+            Lemma_Same_Word_Eq
+              (S (P), R.Sv (P - 1), S_Port (Tw, Hw, Bk, T, P - 1),
+               S_Port (Tw, Hw, Bk, T + 1, P));
+         end if;
+         pragma Loop_Invariant
+           (for all Q in 0 .. P =>
+              Same_Word (S (Q), S_Port (Tw, Hw, Bk, T + 1, Q)));
+      end loop;
+   end Lemma_S_Ports_Next;
+
+   -----------------------
+   -- Lemma_Round_Intro --
+   -----------------------
+
+   procedure Lemma_Round_Intro
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T  : Round_Index; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Round_Intro;
+
+   ------------------
+   -- Lemma_Rd_Put --
+   ------------------
+
+   procedure Lemma_Rd_Put
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; T : Round_Index; R : Round_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+   begin
+      null;
+   end Lemma_Rd_Put;
+
+   ---------------------
+   -- Lemma_Rd_Tw_Put --
+   ---------------------
+
+   procedure Lemma_Rd_Tw_Put
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Round_Inst);
+   begin
+      null;
+   end Lemma_Rd_Tw_Put;
+
+   ---------------------
+   -- Lemma_Rd_Hw_Put --
+   ---------------------
+
+   procedure Lemma_Rd_Hw_Put
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; I : State_Word; R : Word_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Round_Inst);
+   begin
+      null;
+   end Lemma_Rd_Hw_Put;
+
+   --------------------
+   -- Lemma_Rd_Start --
+   --------------------
+
+   procedure Lemma_Rd_Start
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Rd_Start;
+
+   -------------------
+   -- Lemma_Rd_Next --
+   -------------------
+
+   procedure Lemma_Rd_Next
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Round_Inst);
+   begin
+      null;
+   end Lemma_Rd_Next;
+
+   -----------------------
+   -- Lemma_Final_Intro --
+   -----------------------
+
+   procedure Lemma_Final_Intro
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      I  : State_Word; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Final_Intro;
+
+   ------------------
+   -- Lemma_Fn_Put --
+   ------------------
+
+   procedure Lemma_Fn_Put
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; I : State_Word; R : Final_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
+   begin
+      null;
+   end Lemma_Fn_Put;
+
+   ---------------------
+   -- Lemma_Fn_Tw_Put --
+   ---------------------
+
+   procedure Lemma_Fn_Tw_Put
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Final_Inst);
+   begin
+      null;
+   end Lemma_Fn_Tw_Put;
+
+   ---------------------
+   -- Lemma_Fn_Hw_Put --
+   ---------------------
+
+   procedure Lemma_Fn_Hw_Put
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; I : State_Word; R : Word_Rec)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Final_Inst);
+   begin
+      null;
+   end Lemma_Fn_Hw_Put;
+
+   --------------------
+   -- Lemma_Fn_Start --
+   --------------------
+
+   procedure Lemma_Fn_Start
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context)
+   is
+   begin
+      null;
+   end Lemma_Fn_Start;
+
+   -------------------
+   -- Lemma_Fn_Next --
+   -------------------
+
+   procedure Lemma_Fn_Next
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Final_Inst);
+   begin
+      null;
+   end Lemma_Fn_Next;
 
    ------------------
    -- Lemma_Tw_Put --

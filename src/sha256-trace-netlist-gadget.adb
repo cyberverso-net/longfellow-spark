@@ -877,4 +877,20 @@ package body Sha256.Trace.Netlist.Gadget is
       pragma Assert (V = Interpret (S, Block));
    end Lemma_Block;
 
+   -------------------
+   -- Lemma_E_Words --
+   -------------------
+
+   procedure Lemma_E_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
+   is null;
+
+   -------------------
+   -- Lemma_A_Words --
+   -------------------
+
+   procedure Lemma_A_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
+   is null;
+
 end Sha256.Trace.Netlist.Gadget;

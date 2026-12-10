@@ -2566,11 +2566,132 @@ package Catalogue_Hash is
                 (if Hw_Upto (Hw, G, Cx, Bk, 8)
                  then Hw_Upto (Hw, G, Cx, Bk + 1, 0));
 
+   --  The schedule, flatsha256_circuit.h 101 to 107: word I of a block,
+   --  16 to 63, asserted the sum of sigma1 (w (I - 2)), w (I - 7),
+   --  sigma0 (w (I - 15)) and w (I - 16). The record of one word: the
+   --  operands of the two xor3, their instances, the four words added,
+   --  add and its result, assert_eqmod, and the word asserted.
+   subtype Sched_Index is Natural range 16 .. 63;
+   subtype Terms_Array is Word_Array (0 .. 4);
+
+   type Sched_Rec is record
+      In2, In15 : Word;
+      Q1, Q2    : Xor3_Rec;
+      L         : Terms_Array;
+      Ad        : Add_Table;
+      Sm        : CVG.Value;
+      Eq        : Eqmod_Rec;
+      Outw      : Word;
+   end record;
+
+   No_Eqmod_Rec : constant Eqmod_Rec :=
+     (Afe  => [others => [others => No_Afe_Cell]], AA => CVG.Zero_Value,
+      Eqm  => [others => [others => No_Eqm_Cell]],
+      Prod => CVG.Zero_Value, Ad => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   No_Sched_Rec : constant Sched_Rec :=
+     (In2 | In15 | Outw => [others => CVG.Zero_Value],
+      Q1 | Q2 => [others => CVG.Zero_Value],
+      L  => [others => [others => CVG.Zero_Value]],
+      Ad => [others => [others => No_Add_Cell]],
+      Sm => CVG.Zero_Value, Eq => No_Eqmod_Rec)
+   with Ghost => Proof_Only;
+
+   type Sched_Recs is array (Block_Index, Sched_Index) of Sched_Rec;
+
+   --  A round, flatsha256_circuit.h 109 to 138. t1 is the sum of h,
+   --  Sigma1 (e), Ch (e, f, g), K_t and w_t (add of five words), t2 the
+   --  product of the elements of Sigma0 (a) and Maj (a, b, c); the new e
+   --  is asserted d + t1, the new a t1 + t2. The record of one round:
+   --  the working variables before it, the instances in the order of the
+   --  generator, the products and the two assertions with their words.
+   subtype Round_Index is Natural range 0 .. 63;
+   subtype State_Array is Word_Array (0 .. 7);
+   type Ch_Recs is array (Gadgets.Bit_Index) of Ch_Rec;
+   type Maj_Recs is array (Gadgets.Bit_Index) of Maj_Rec;
+
+   type Round_Rec is record
+      Sv       : State_Array;
+      Q1       : Xor3_Rec;
+      Chs      : Ch_Recs;
+      L        : Terms_Array;
+      Ad       : Add_Table;
+      T1       : CVG.Value;
+      Q0       : Xor3_Rec;
+      S0       : Word;
+      Af0      : Afe_Table;
+      V0       : CVG.Value;
+      Mjs      : Maj_Recs;
+      Mj       : Word;
+      Afm      : Afe_Table;
+      Vm       : CVG.Value;
+      Tm2      : CE.Times_Rec;
+      T2       : CVG.Value;
+      Afd      : Afe_Table;
+      Vd       : CVG.Value;
+      Tme, Tma : CE.Times_Rec;
+      Pe, Pa   : CVG.Value;
+      Eqe, Eqa : Eqmod_Rec;
+      Oe, Oa   : Word;
+   end record;
+
+   No_Ch_Rec : constant Ch_Rec :=
+     (XY | T => CE.No_Times, NX => No_Not,
+      VXY | VNX | VT => CVG.Zero_Value)
+   with Ghost => Proof_Only;
+
+   No_Maj_Rec : constant Maj_Rec :=
+     (G | T => CE.No_Times, VP | VG | VT => CVG.Zero_Value)
+   with Ghost => Proof_Only;
+
+   No_Round_Rec : constant Round_Rec :=
+     (Sv  => [others => [others => CVG.Zero_Value]],
+      Q1 | Q0 => [others => CVG.Zero_Value],
+      Chs => [others => No_Ch_Rec],
+      L   => [others => [others => CVG.Zero_Value]],
+      Ad  => [others => [others => No_Add_Cell]],
+      S0 | Mj | Oe | Oa => [others => CVG.Zero_Value],
+      Af0 | Afm | Afd => [others => [others => No_Afe_Cell]],
+      Mjs => [others => No_Maj_Rec],
+      Tm2 | Tme | Tma => CE.No_Times,
+      T1 | V0 | Vm | T2 | Vd | Pe | Pa => CVG.Zero_Value,
+      Eqe | Eqa => No_Eqmod_Rec)
+   with Ghost => Proof_Only;
+
+   type Round_Recs is array (Block_Index, Round_Index) of Round_Rec;
+
+   --  A word of the new state, 142 to 149: h1_i asserted h0_i + the
+   --  working variable i after the last round. The record: the two
+   --  words, their as_field_element, the product, the assertion and the
+   --  word asserted, kept at H1_El.
+   type Final_Rec is record
+      Hi, Si   : Word;
+      AfH, AfS : Afe_Table;
+      Vh, Vs   : CVG.Value;
+      Tm       : CE.Times_Rec;
+      P        : CVG.Value;
+      Eq       : Eqmod_Rec;
+      Outw     : Word;
+   end record;
+
+   No_Final_Rec : constant Final_Rec :=
+     (Hi | Si | Outw => [others => CVG.Zero_Value],
+      AfH | AfS => [others => [others => No_Afe_Cell]],
+      Vh | Vs | P => CVG.Zero_Value, Tm => CE.No_Times,
+      Eq => No_Eqmod_Rec)
+   with Ghost => Proof_Only;
+
+   type Final_Recs is array (Block_Index, State_Word) of Final_Rec;
+
    type Shape_State is record
       Bits : Bit_Recs;
       G1   : G1_Recs;
       Tw   : Trace_Recs;
       Hw   : H0_Recs;
+      Sc   : Sched_Recs;
+      Rd   : Round_Recs;
+      Fn   : Final_Recs;
    end record;
 
    --  The ports of a block's words, fixed by the layout: the word of 32
@@ -2598,62 +2719,420 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null, Pre => I < 16;
 
    --  The state before block Bk: SHA-256's initial state for the first,
-   --  then the unpack of the state after the block before.
-   function H0_Port (Sh : Shape_State; Bk : Block_Index; I : State_Word)
+   --  then the unpack of the state after the block before. The ports
+   --  read the records' arrays, not the whole Shape, so that a store into
+   --  one array leaves the ports of the others as they are.
+   function H0_Port (Hw : H0_Recs; Bk : Block_Index; I : State_Word)
      return Word
    is (if Bk = 0 then
          [for J in Gadgets.Bit_Index =>
             VBit_Of (Interfaces.Unsigned_64
                        (Sha256.Initial_State (Sha256.Word_Index (I))), J)]
-       else Sh.Hw (Bk, I).W)
+       else Hw (Bk, I).W)
    with Ghost => Proof_Only, Global => null;
 
    --  Schedule word I: a message word, or the unpack of word I - 16.
-   function W_Port (Sh : Shape_State; Bk : Block_Index; I : Natural)
+   function W_Port (Tw : Trace_Recs; Bk : Block_Index; I : Natural)
      return Word
-   is (if I < 16 then Msg_Port (Bk, I) else Sh.Tw (Bk, I - 16).W)
+   is (if I < 16 then Msg_Port (Bk, I) else Tw (Bk, I - 16).W)
    with Ghost => Proof_Only, Global => null, Pre => I < 64;
 
    --  Working variable P (a to h as 0 to 7) before round T, as Var_Bits
    --  of Sha256.Trace.Netlist.Gadget: the a or the e of an earlier
    --  round, or the state before the block.
    function S_Port
-     (Sh : Shape_State; Bk : Block_Index; T : Natural; P : State_Word)
-      return Word
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Natural;
+      P  : State_Word) return Word
    is (if P <= 3 then
-         (if T > P then Sh.Tw (Bk, 49 + 2 * (T - 1 - P)).W
-          else H0_Port (Sh, Bk, P - T))
+         (if T > P then Tw (Bk, 49 + 2 * (T - 1 - P)).W
+          else H0_Port (Hw, Bk, P - T))
        else
-         (if T > P - 4 then Sh.Tw (Bk, 48 + 2 * (T - 1 - (P - 4))).W
-          else H0_Port (Sh, Bk, 4 + (P - 4) - T)))
+         (if T > P - 4 then Tw (Bk, 48 + 2 * (T - 1 - (P - 4))).W
+          else H0_Port (Hw, Bk, 4 + (P - 4) - T)))
    with Ghost => Proof_Only, Global => null, Pre => T <= 64;
 
-   --  The records with one more state word, and the ports of the state
-   --  kept across it, apart from the run's body.
-   function Hw_Shape_Put
-     (Sh : Shape_State; Bk : Block_Index; I : State_Word; R : Word_Rec)
-      return Shape_State
-   is ((Sh with delta Hw => Hw_Put (Sh.Hw, Bk, I, R)))
-   with Ghost => Proof_Only, Global => null;
+   --  The block's words at their ports: the schedule words below N, the
+   --  state before the block, and the working variables before round T.
+   --  They are declared here, over the records' arrays, rather than
+   --  inside Run: inside Run, gnat2why took hours to translate each of
+   --  them (runs 80 and 81).
+   function W_Ports
+     (W : Word_Array; Tw : Trace_Recs; Bk : Block_Index; N : Natural)
+      return Boolean
+   is (for all I in 0 .. 63 =>
+         (if I < N then Same_Word (W (I), W_Port (Tw, Bk, I))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => W'First = 0 and then W'Last = 63;
 
+   function H0_Ports (H : Word_Array; Hw : H0_Recs; Bk : Block_Index)
+     return Boolean
+   is (for all I in State_Word => Same_Word (H (I), H0_Port (Hw, Bk, I)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => H'First = 0 and then H'Last = 7;
+
+   function S_Ports
+     (S : Word_Array; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T : Natural) return Boolean
+   is (for all P in State_Word =>
+         Same_Word (S (P), S_Port (Tw, Hw, Bk, T, P)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => S'First = 0 and then S'Last = 7 and then T <= 64;
+
+   --  The ports of the state kept across a store into Hw, apart from the
+   --  run's body.
    procedure Lemma_H0_Port_Put
-     (H : Word_Array; Sh : Shape_State; Bk : Block_Index; I : State_Word;
+     (H : Word_Array; Hw : H0_Recs; Bk : Block_Index; I : State_Word;
       R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => H'First = 0 and then H'Last = 7 and then Bk >= 1,
         Post => (if (for all I2 in 0 .. I - 1 =>
-                       Same_Word (H (I2), H0_Port (Sh, Bk, I2)))
+                       Same_Word (H (I2), H0_Port (Hw, Bk, I2)))
                    and then Same_Word (H (I), R.W)
                  then (for all I2 in 0 .. I =>
                          Same_Word
-                           (H (I2),
-                            H0_Port (Hw_Shape_Put (Sh, Bk, I, R), Bk, I2))));
+                           (H (I2), H0_Port (Hw_Put (Hw, Bk, I, R), Bk, I2))));
+
+   --  A schedule record: its instances, and its ports, fixed by the
+   --  layout (W_Port).
+   function Sched_Inst (R : Sched_Rec; Cx : CE.Context) return Boolean
+   is (Xor3_Ok (R.Q1, R.In2, 17, 19, 10, True, R.L (0))
+       and then Xor3_Ok (R.Q2, R.In15, 7, 18, 3, True, R.L (2))
+       and then Add_Ok (R.Ad, 0, 4, R.L, Cx)
+       and then CVG.Same_Value (R.Ad (4) (0).R, R.Sm)
+       and then Eqmod_Ok (R.Eq, R.Outw, R.Sm, 4, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Sched_Ports
+     (R : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index)
+      return Boolean
+   is (Same_Word (R.In2, W_Port (Tw, Bk, I - 2))
+       and then Same_Word (R.L (1), W_Port (Tw, Bk, I - 7))
+       and then Same_Word (R.In15, W_Port (Tw, Bk, I - 15))
+       and then Same_Word (R.L (3), W_Port (Tw, Bk, I - 16))
+       and then Same_Word (R.Outw, W_Port (Tw, Bk, I)))
+   with Ghost => Proof_Only, Global => null;
+
+   function Sched_Ok
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+      Cx : CE.Context) return Boolean
+   is (Sched_Inst (R, Cx) and then Sched_Ports (R, Tw, Bk, I))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Sched_Ok where its body is hidden.
+   procedure Lemma_Sched_Intro
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Sched_Inst (R, Cx) and then Sched_Ports (R, Tw, Bk, I)
+                 then Sched_Ok (R, Tw, Bk, I, Cx));
+
+   --  The schedule records kept: those of the blocks below Bk, and those
+   --  of block Bk below N.
+   function Sc_Upto
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk, N : Natural)
+      return Boolean
+   is (for all B2 in Block_Index =>
+         (for all I2 in Sched_Index =>
+            (if B2 < Bk or else (B2 = Bk and then I2 < N) then
+               Sched_Ok (Sc (B2, I2), Tw, B2, I2, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Sc_Put
+     (Sc : Sched_Recs; Bk : Block_Index; I : Sched_Index; R : Sched_Rec)
+      return Sched_Recs
+   is (Sc'Update ((Bk, I) => R))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The steps of Sc_Upto, apart from the run's body.
+   procedure Lemma_Sc_Put
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+      I  : Sched_Index; R : Sched_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Sc_Upto (Sc, Tw, Cx, Bk, I)
+                   and then Sched_Ok (R, Tw, Bk, I, Cx)
+                 then Sc_Upto (Sc_Put (Sc, Bk, I, R), Tw, Cx, Bk, I + 1));
+
+   --  A word stored at K of block Bk is read by no schedule record below
+   --  N when K + 16 >= N: the records read the words before their own.
+   procedure Lemma_Sc_Tw_Put
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+      N  : Natural; K : Trace_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then K + 16 >= N,
+        Post => (if Sc_Upto (Sc, Tw, Cx, Bk, N)
+                 then Sc_Upto (Sc, Tw_Put (Tw, Bk, K, R), Cx, Bk, N));
+
+   procedure Lemma_Sc_Start (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => Sc_Upto (Sc, Tw, Cx, 0, 16);
+
+   procedure Lemma_Sc_Next
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Sc_Upto (Sc, Tw, Cx, Bk, 64)
+                 then Sc_Upto (Sc, Tw, Cx, Bk + 1, 16));
+
+   --  The round constant K_t, the bits of a constant.
+   function K_Port (T : Round_Index) return Word
+   is ([for J in Gadgets.Bit_Index =>
+          VBit_Of (Interfaces.Unsigned_64 (Sha256.Round_Constant (T)), J)])
+   with Ghost => Proof_Only, Global => null;
+
+   --  A round record: its instances, and its ports (S_Port as Var_Bits,
+   --  K_Port, W_Port, and the words of the new e and a).
+   function Round_Inst (R : Round_Rec; Cx : CE.Context) return Boolean
+   is (Xor3_Ok (R.Q1, R.Sv (4), 6, 11, 25, False, R.L (1))
+       and then
+       (for all I in Gadgets.Bit_Index =>
+          Ch_Ok (R.Chs (I), R.Sv (4) (I), R.Sv (5) (I), R.Sv (6) (I),
+                 R.L (2) (I), Cx))
+       and then Add_Ok (R.Ad, 0, 5, R.L, Cx)
+       and then CVG.Same_Value (R.Ad (5) (0).R, R.T1)
+       and then Xor3_Ok (R.Q0, R.Sv (0), 2, 13, 22, False, R.S0)
+       and then Afe_Ok (R.Af0, 0, 32, R.S0, Cx)
+       and then CVG.Same_Value (R.Af0 (32) (0).R, R.V0)
+       and then
+       (for all I in Gadgets.Bit_Index =>
+          Maj_Ok (R.Mjs (I), R.Sv (0) (I), R.Sv (1) (I), R.Sv (2) (I),
+                  R.Mj (I), Cx))
+       and then Afe_Ok (R.Afm, 0, 32, R.Mj, Cx)
+       and then CVG.Same_Value (R.Afm (32) (0).R, R.Vm)
+       and then CE.Times_Ok (R.Tm2, Cx)
+       and then CVG.Same_Value (R.Tm2.X, R.V0)
+       and then CVG.Same_Value (R.Tm2.Y, R.Vm)
+       and then CVG.Same_Value (R.Tm2.R, R.T2)
+       and then Afe_Ok (R.Afd, 0, 32, R.Sv (3), Cx)
+       and then CVG.Same_Value (R.Afd (32) (0).R, R.Vd)
+       and then CE.Times_Ok (R.Tme, Cx)
+       and then CVG.Same_Value (R.Tme.X, R.T1)
+       and then CVG.Same_Value (R.Tme.Y, R.Vd)
+       and then CVG.Same_Value (R.Tme.R, R.Pe)
+       and then Eqmod_Ok (R.Eqe, R.Oe, R.Pe, 6, Cx)
+       and then CE.Times_Ok (R.Tma, Cx)
+       and then CVG.Same_Value (R.Tma.X, R.T1)
+       and then CVG.Same_Value (R.Tma.Y, R.T2)
+       and then CVG.Same_Value (R.Tma.R, R.Pa)
+       and then Eqmod_Ok (R.Eqa, R.Oa, R.Pa, 7, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Round_Ports
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T  : Round_Index) return Boolean
+   is ((for all P in State_Word =>
+          Same_Word (R.Sv (P), S_Port (Tw, Hw, Bk, T, P)))
+       and then Same_Word (R.L (0), S_Port (Tw, Hw, Bk, T, 7))
+       and then Same_Word (R.L (3), K_Port (T))
+       and then Same_Word (R.L (4), W_Port (Tw, Bk, T))
+       and then Same_Word (R.Oe, Tw (Bk, 48 + 2 * T).W)
+       and then Same_Word (R.Oa, Tw (Bk, 49 + 2 * T).W))
+   with Ghost => Proof_Only, Global => null;
+
+   --  The state after round T at its ports: the state before it shifted,
+   --  with the new e and the new a of the round's record. Apart from
+   --  Round_Step's body, where the provers did not reach it (run 83).
+   procedure Lemma_S_Ports_Next
+     (S  : Word_Array; R : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs;
+      Bk : Block_Index; T : Round_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => S'First = 0 and then S'Last = 7
+                and then Round_Ports (R, Tw, Hw, Bk, T)
+                and then S (1) = R.Sv (0) and then S (2) = R.Sv (1)
+                and then S (3) = R.Sv (2) and then S (5) = R.Sv (4)
+                and then S (6) = R.Sv (5) and then S (7) = R.Sv (6)
+                and then S (4) = R.Oe and then S (0) = R.Oa,
+        Post => S_Ports (S, Tw, Hw, Bk, T + 1);
+
+   function Round_Ok
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T  : Round_Index; Cx : CE.Context) return Boolean
+   is (Round_Inst (R, Cx) and then Round_Ports (R, Tw, Hw, Bk, T))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Round_Intro
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T  : Round_Index; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Round_Inst (R, Cx)
+                   and then Round_Ports (R, Tw, Hw, Bk, T)
+                 then Round_Ok (R, Tw, Hw, Bk, T, Cx));
+
+   --  The round records kept: those of the blocks below Bk, and those of
+   --  block Bk below N.
+   function Rd_Upto
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk, N : Natural) return Boolean
+   is (for all B2 in Block_Index =>
+         (for all T2 in Round_Index =>
+            (if B2 < Bk or else (B2 = Bk and then T2 < N) then
+               Round_Ok (Rd (B2, T2), Tw, Hw, B2, T2, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Rd_Put
+     (Rd : Round_Recs; Bk : Block_Index; T : Round_Index; R : Round_Rec)
+      return Round_Recs
+   is (Rd'Update ((Bk, T) => R))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Rd_Put
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; T : Round_Index; R : Round_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, T)
+                   and then Round_Ok (R, Tw, Hw, Bk, T, Cx)
+                 then Rd_Upto (Rd_Put (Rd, Bk, T, R), Tw, Hw, Cx, Bk, T + 1));
+
+   --  A round record reads the words of block Bk up to its own a: a word
+   --  stored at K >= 48 + 2 N is read by none below N.
+   procedure Lemma_Rd_Tw_Put
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then N <= 64
+                and then (if N > 0 then K >= 48 + 2 * N),
+        Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, N)
+                 then Rd_Upto (Rd, Tw_Put (Tw, Bk, K, R), Hw, Cx, Bk, N));
+
+   --  The state of block Bk is read by no round of the blocks before.
+   procedure Lemma_Rd_Hw_Put
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; I : State_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, 0)
+                 then Rd_Upto (Rd, Tw, Hw_Put (Hw, Bk, I, R), Cx, Bk, 0));
+
+   procedure Lemma_Rd_Start
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => Rd_Upto (Rd, Tw, Hw, Cx, 0, 0);
+
+   procedure Lemma_Rd_Next
+     (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, 64)
+                 then Rd_Upto (Rd, Tw, Hw, Cx, Bk + 1, 0));
+
+   --  A record of the new state: its instances, and its ports: the
+   --  state before the block, the working variable after the last round,
+   --  and the word of h1, the unpack kept at H1_El.
+   function Final_Inst (R : Final_Rec; Cx : CE.Context) return Boolean
+   is (Afe_Ok (R.AfH, 0, 32, R.Hi, Cx)
+       and then CVG.Same_Value (R.AfH (32) (0).R, R.Vh)
+       and then Afe_Ok (R.AfS, 0, 32, R.Si, Cx)
+       and then CVG.Same_Value (R.AfS (32) (0).R, R.Vs)
+       and then CE.Times_Ok (R.Tm, Cx)
+       and then CVG.Same_Value (R.Tm.X, R.Vh)
+       and then CVG.Same_Value (R.Tm.Y, R.Vs)
+       and then CVG.Same_Value (R.Tm.R, R.P)
+       and then Eqmod_Ok (R.Eq, R.Outw, R.P, 2, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Final_Ports
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      I  : State_Word) return Boolean
+   is (Same_Word (R.Hi, H0_Port (Hw, Bk, I))
+       and then Same_Word (R.Si, S_Port (Tw, Hw, Bk, 64, I))
+       and then Same_Word (R.Outw, Tw (Bk, 176 + I).W))
+   with Ghost => Proof_Only, Global => null;
+
+   function Final_Ok
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      I  : State_Word; Cx : CE.Context) return Boolean
+   is (Final_Inst (R, Cx) and then Final_Ports (R, Tw, Hw, Bk, I))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Final_Intro
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      I  : State_Word; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Final_Inst (R, Cx)
+                   and then Final_Ports (R, Tw, Hw, Bk, I)
+                 then Final_Ok (R, Tw, Hw, Bk, I, Cx));
+
+   function Fn_Upto
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk, N : Natural) return Boolean
+   is (for all B2 in Block_Index =>
+         (for all I2 in State_Word =>
+            (if B2 < Bk or else (B2 = Bk and then I2 < N) then
+               Final_Ok (Fn (B2, I2), Tw, Hw, B2, I2, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Fn_Put
+     (Fn : Final_Recs; Bk : Block_Index; I : State_Word; R : Final_Rec)
+      return Final_Recs
+   is (Fn'Update ((Bk, I) => R))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Fn_Put
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; I : State_Word; R : Final_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, I)
+                   and then Final_Ok (R, Tw, Hw, Bk, I, Cx)
+                 then Fn_Upto (Fn_Put (Fn, Bk, I, R), Tw, Hw, Cx, Bk, I + 1));
+
+   --  A final record reads the words of block Bk up to its own: a word
+   --  stored at K >= 176 + N is read by none below N.
+   procedure Lemma_Fn_Tw_Put
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then N <= 64
+                and then (if N > 0 then K >= 176 + N),
+        Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, N)
+                 then Fn_Upto (Fn, Tw_Put (Tw, Bk, K, R), Hw, Cx, Bk, N));
+
+   procedure Lemma_Fn_Hw_Put
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index; I : State_Word; R : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, 0)
+                 then Fn_Upto (Fn, Tw, Hw_Put (Hw, Bk, I, R), Cx, Bk, 0));
+
+   procedure Lemma_Fn_Start
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => Fn_Upto (Fn, Tw, Hw, Cx, 0, 0);
+
+   procedure Lemma_Fn_Next
+     (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
+      Bk : Block_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx),
+        Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, 8)
+                 then Fn_Upto (Fn, Tw, Hw, Cx, Bk + 1, 0));
 
    --  The records the run keeps (ghost state at the level Proof_Only).
    Shape : Shape_State :=
      (Bits => [others => No_Bit], G1 => [others => No_G1],
       Tw   => [others => [others => No_Word_Rec]],
-      Hw   => [others => [others => No_Word_Rec]])
+      Hw   => [others => [others => No_Word_Rec]],
+      Sc   => [others => [others => No_Sched_Rec]],
+      Rd   => [others => [others => No_Round_Rec]],
+      Fn   => [others => [others => No_Final_Rec]])
    with Ghost => Proof_Only;
 
    --  Bits: each bit input asserted a bit (Logic::input, logic.h 976
@@ -2688,19 +3167,54 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
-   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (Shape_Bits (Sh, Cx) and then Shape_G1 (Sh, Cx)
-       and then Shape_Words (Sh, Cx))
+   --  The schedule of every block, each word's record at its place.
+   function Shape_Sched (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (for all Bk in Block_Index =>
+         (for all I in Sched_Index =>
+            Sched_Ok (Sh.Sc (Bk, I), Sh.Tw, Bk, I, Cx)))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
-   --  Every word recorded gives Shape_Words.
+   --  The rounds and the new state of every block.
+   function Shape_Rounds (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (for all Bk in Block_Index =>
+         (for all T in Round_Index =>
+            Round_Ok (Sh.Rd (Bk, T), Sh.Tw, Sh.Hw, Bk, T, Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Shape_Final (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (for all Bk in Block_Index =>
+         (for all I in State_Word =>
+            Final_Ok (Sh.Fn (Bk, I), Sh.Tw, Sh.Hw, Bk, I, Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Shape_Bits (Sh, Cx) and then Shape_G1 (Sh, Cx)
+       and then Shape_Words (Sh, Cx) and then Shape_Sched (Sh, Cx)
+       and then Shape_Rounds (Sh, Cx) and then Shape_Final (Sh, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Every word recorded gives Shape_Words; every schedule record,
+   --  Shape_Sched; every round and final record, Shape_Rounds and
+   --  Shape_Final.
    procedure Lemma_Words_Done (Sh : Shape_State; Cx : CE.Context)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Tw_Upto (Sh.Tw, Sh.G1, Cx, Max_Blocks, 0)
                    and then Hw_Upto (Sh.Hw, Sh.G1, Cx, Max_Blocks, 0)
-                 then Shape_Words (Sh, Cx));
+                 then Shape_Words (Sh, Cx))
+                and then
+                (if Sc_Upto (Sh.Sc, Sh.Tw, Cx, Max_Blocks, 16)
+                 then Shape_Sched (Sh, Cx))
+                and then
+                (if Rd_Upto (Sh.Rd, Sh.Tw, Sh.Hw, Cx, Max_Blocks, 0)
+                 then Shape_Rounds (Sh, Cx))
+                and then
+                (if Fn_Upto (Sh.Fn, Sh.Tw, Sh.Hw, Cx, Max_Blocks, 0)
+                 then Shape_Final (Sh, Cx));
 
    --  The required set, run on the engine. When the run is not refused,
    --  the records of its instances are those of Run_Shape.
