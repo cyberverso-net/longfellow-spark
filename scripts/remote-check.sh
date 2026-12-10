@@ -67,6 +67,15 @@
 #     latest, or the one named (tree-<date>-<time>-<pid>, printed at the
 #     start of the run).
 #
+#  REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree [target...]
+#     The same, with the results cache of development runs: GNATprove
+#     keeps the result of each check in ~/proof-cache on the VM, keyed by
+#     the check's full text, the prover and its limits, and proves again
+#     only the checks that changed (scripts/check.sh, prove-partition
+#     only). The log says "proof cache: on". Not a proof that counts: a
+#     slice is proved by a run from scratch or by the gate. The commit
+#     modes never use the cache.
+#
 #  One run at a time: a run started while another is in progress on the
 #  VM is refused. The VM is stopped at the end unless REMOTE_CHECK_KEEP
 #  is set. The log is written to remote-check.log here.
@@ -773,6 +782,14 @@ echo "remote-check: copying the working tree"
 rsync -az --delete --exclude .git --exclude remote-check.log \
    --exclude-from=.gitignore -e "$SSH_STRING" ./ "$USER_NAME@$VM:remote-check/"
 TARGETS="${*:-check}"
+if [ -n "${REMOTE_CHECK_CACHE:-}" ]; then
+   #  Expanded on the VM, by the eval of the worker below.
+   # shellcheck disable=SC2016
+   CACHE_ENV='LONGFELLOW_PROOF_CACHE=$HOME/proof-cache'
+   echo "remote-check: proof cache on (development run; not a proof that counts)"
+else
+   CACHE_ENV=''
+fi
 echo "remote-check: make $TARGETS on $VM, detached, as $RUN"
 if [ -n "${REMOTE_CHECK_KEEP:-}" ]; then OFF=true; else OFF='echo $$ > ~/runs/off.pid; sleep 300 && sudo poweroff'; fi
 #  The targets travel on stdin, so that their quoting reaches the VM's
@@ -784,7 +801,7 @@ launched="$(remote "{ [ -n \"\$(find ~/runs/tree.reserved -maxdepth 1 -name $RUN
    echo $RUN > ~/runs/current
    echo $RUN > ~/runs/tree.last
    cd ~/remote-check
-   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); (time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream make \$(cat ~/runs/$RUN.targets)\") > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); (time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\") > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
    echo started" 2> /dev/null || echo unreachable)"
 case "$launched" in
    started)

@@ -152,8 +152,11 @@ scripts/remote-check.sh --collect     # picks up that run later, if the terminal
 scripts/remote-check.sh --digest      # the proof inputs of HEAD for each prover, the digests, the proved ancestor of each
 scripts/remote-check.sh --full        # the proof from scratch even when the inputs are unchanged
 scripts/remote-check.sh --tree prove  # the working tree as it is, any target, posts nothing
+REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree build prove-partition PARTITION=catalogue  # the same, with the results cache
 scripts/remote-check.sh --tree-collect  # picks up a tree run later, if the terminal was closed
 ```
+
+A tree run may use a results cache, on request (`REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree ...`): GNATprove keeps the result of each check in a directory of the machine, keyed by the full text of the check as sent to the prover, the prover and its limits, and proves again only the checks whose text changed. It exists to shorten development runs of a large unit. It is not a proof that counts: the log of such a run says "proof cache: on", the block's VC log marks the run as cached, and a slice of work is called proved only on a run from scratch or on the gate. `make check` and the commit modes never use it, and `scripts/check.sh prove` refuses to run with it set. The Why3 session under `obj/` is still deleted before every proof: the session matched old results to checks by its own identifiers and returned stale results three times in stage 4, while the cache matches by the text of the check.
 
 No run depends on the connection: the laptop may sleep. The machine keeps the result and shuts itself down; the script reads the result when it next reaches it, and for a pushed commit posts the status. A tree run started while another run holds the machine is refused. Two runs launched at the same moment are not kept apart, so one job at a time is a rule to follow.
 

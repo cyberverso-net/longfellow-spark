@@ -50,10 +50,26 @@ prove_summary() {
    sed -n '/^Summary of SPARK/,/^max steps/p' obj/development/gnatprove/gnatprove.out
 }
 
+#  The results cache of development runs: when LONGFELLOW_PROOF_CACHE
+#  names a directory, prove-partition gives it to gnatprove, which keeps
+#  there the result of each check keyed by the check's full text, the
+#  prover and its limits; a check that changed is proved again. Only
+#  scripts/remote-check.sh --tree sets it, and only on request. A proof
+#  that counts (make check, the gate) is always from scratch: prove
+#  refuses to run with the variable set.
+cache_flags=()
+if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+   cache_flags=(--memcached-server="file:$LONGFELLOW_PROOF_CACHE")
+fi
+
 do_prove() {
    #  The prover configuration (provers, step budget, safety timeout) lives
    #  in package Prove of longfellow_spark.gpr, so that a plain gnatprove -P
    #  run and this check prove the same thing.
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "check.sh: prove is a proof that counts and runs from scratch; unset LONGFELLOW_PROOF_CACHE" >&2
+      exit 2
+   fi
    header "prove: gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on"
    clean_session
    alr -n exec -- gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on
@@ -90,16 +106,32 @@ partition_files() {
 }
 
 do_prove_partition() {
-   local name="${1:-}" files
+   local name="${1:-}" files status=0
    if [ -z "$name" ]; then
       usage
    fi
    files=$(partition_files "$name" | tr '\n' ' ')
    header "prove-partition $name: gnatprove -u $files"
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "proof cache: on, $LONGFELLOW_PROOF_CACHE (development run; not a proof that counts)"
+      mkdir -p "$LONGFELLOW_PROOF_CACHE"
+      echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries before the proof"
+   else
+      echo "proof cache: off (from scratch)"
+   fi
    clean_session
    # shellcheck disable=SC2086
    alr -n exec -- gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on \
-      -u $files
+      ${cache_flags[@]+"${cache_flags[@]}"} -u $files || status=$?
+   #  The cache's count after the proof is recorded whether it passed or
+   #  not.
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries after the proof"
+      echo "proof cache: on (development run; not a proof that counts)"
+   fi
+   if [ "$status" -ne 0 ]; then
+      exit "$status"
+   fi
    prove_summary
    header "prove-partition $name: units analysed"
    grep '^Analyzed\|^in unit' obj/development/gnatprove/gnatprove.out
