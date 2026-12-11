@@ -14,7 +14,7 @@ set -euo pipefail
 
 usage() {
    echo "usage: scripts/check.sh {build|prove|prove-partition <name>|" \
-        "partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|all|reuse|" \
+        "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|all|reuse|" \
         "reuse-spark|reuse-lean}" >&2
    exit 2
 }
@@ -99,6 +99,29 @@ cache_check() {
    fi
    echo "$cur" > "$rec"
    echo "proof cache: settings and toolchain recorded in $rec"
+}
+
+#  Adopt a cache made before its record existed: write the record of the
+#  current settings and toolchain, without emptying the cache. For the
+#  author's decision only, when the settings and the toolchain are known
+#  not to have changed since the cache began. Refuses when a record
+#  exists.
+do_proof_cache_adopt() {
+   local rec
+   if [ -z "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "check.sh: proof-cache-adopt needs LONGFELLOW_PROOF_CACHE" >&2
+      exit 2
+   fi
+   rec="${LONGFELLOW_PROOF_CACHE%/}.settings"
+   header "proof-cache-adopt: $LONGFELLOW_PROOF_CACHE"
+   if [ -e "$rec" ]; then
+      echo "proof cache: a record exists ($rec); nothing adopted" >&2
+      exit 1
+   fi
+   mkdir -p "$LONGFELLOW_PROOF_CACHE"
+   cache_settings > "$rec"
+   echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries kept, record adopted in $rec:"
+   sed 's/^/proof cache:   /' "$rec"
 }
 
 do_prove() {
@@ -735,6 +758,7 @@ case "${1:-}" in
    build)            do_build ;;
    prove)            do_prove ;;
    prove-partition)  do_prove_partition "${2:-}" ;;
+   proof-cache-adopt) do_proof_cache_adopt ;;
    partitions-check) do_partitions_check ;;
    test)             do_test ;;
    cli)              do_cli ;;
