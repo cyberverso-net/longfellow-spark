@@ -52,15 +52,54 @@ prove_summary() {
 
 #  The results cache of development runs: when LONGFELLOW_PROOF_CACHE
 #  names a directory, prove-partition gives it to gnatprove, which keeps
-#  there the result of each check keyed by the check's full text, the
-#  prover and its limits; a check that changed is proved again. Only
-#  scripts/remote-check.sh --tree sets it, and only on request. A proof
-#  that counts (make check, the gate) is always from scratch: prove
-#  refuses to run with the variable set.
+#  there the results of each subprogram and each prover's answer on each
+#  goal; an entry is missed when the generated text of the subprogram or
+#  the goal changed (docs/process.md). Only scripts/remote-check.sh --tree
+#  sets it, and only on request. A proof that counts (make check, the
+#  gate) is always from scratch: prove refuses to run with the variable
+#  set.
 cache_flags=()
 if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
    cache_flags=(--memcached-server="file:$LONGFELLOW_PROOF_CACHE")
 fi
+
+#  The flags of prove-partition's gnatprove, apart from the cache's.
+partition_flags=(-j0 --checks-as-errors=on)
+
+#  The prover settings and the toolchain that the cache's entries were
+#  made with: the package Prove of the project, the flags above, the
+#  versions of GNAT, gnatprove, Why3 and each prover, and their paths.
+cache_settings() {
+   sed -n '/^ *package Prove is/,/^ *end Prove;/p' longfellow_spark.gpr
+   echo "partition flags: ${partition_flags[*]}"
+   alr -n exec -- gnat --version 2>&1 | head -1
+   alr -n exec -- gnatprove --version 2>&1
+}
+
+#  The cache is emptied whenever the prover settings or the toolchain
+#  change: their record is kept beside the cache and compared at the
+#  start of each run. A cache with entries and no record is emptied too,
+#  since what made it is not known.
+cache_check() {
+   local rec="${LONGFELLOW_PROOF_CACHE%/}.settings" cur n
+   cur=$(cache_settings)
+   n=$(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ')
+   if [ -f "$rec" ] && [ "$(cat "$rec")" = "$cur" ]; then
+      echo "proof cache: settings and toolchain as recorded"
+      return
+   fi
+   if [ "$n" -gt 0 ]; then
+      if [ -f "$rec" ]; then
+         echo "proof cache: emptied, $n entries: the prover settings or the toolchain changed:"
+         diff "$rec" <(echo "$cur") | sed 's/^/proof cache:   /' || true
+      else
+         echo "proof cache: emptied, $n entries: no record of the settings and the toolchain they were made with"
+      fi
+      find "$LONGFELLOW_PROOF_CACHE" -mindepth 1 -delete
+   fi
+   echo "$cur" > "$rec"
+   echo "proof cache: settings and toolchain recorded in $rec"
+}
 
 do_prove() {
    #  The prover configuration (provers, step budget, safety timeout) lives
@@ -115,13 +154,14 @@ do_prove_partition() {
    if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
       echo "proof cache: on, $LONGFELLOW_PROOF_CACHE (development run; not a proof that counts)"
       mkdir -p "$LONGFELLOW_PROOF_CACHE"
+      cache_check
       echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries before the proof"
    else
       echo "proof cache: off (from scratch)"
    fi
    clean_session
    # shellcheck disable=SC2086
-   alr -n exec -- gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on \
+   alr -n exec -- gnatprove -P longfellow_spark.gpr "${partition_flags[@]}" \
       ${cache_flags[@]+"${cache_flags[@]}"} -u $files || status=$?
    #  The cache's count after the proof is recorded whether it passed or
    #  not.

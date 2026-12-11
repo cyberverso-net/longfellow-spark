@@ -69,12 +69,13 @@
 #
 #  REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree [target...]
 #     The same, with the results cache of development runs: GNATprove
-#     keeps the result of each check in ~/proof-cache on the VM, keyed by
-#     the check's full text, the prover and its limits, and proves again
-#     only the checks that changed (scripts/check.sh, prove-partition
-#     only). The log says "proof cache: on". Not a proof that counts: a
-#     slice is proved by a run from scratch or by the gate. The commit
-#     modes never use the cache.
+#     keeps its results in ~/proof-cache on the VM and proves again only
+#     the subprograms and goals whose generated text changed
+#     (scripts/check.sh, prove-partition only; docs/process.md). The
+#     cache is emptied when the prover settings or the toolchain change.
+#     The log says "proof cache: on". Not a proof that counts: a slice is
+#     proved by a run from scratch or by the gate. The commit modes never
+#     use the cache.
 #
 #  One run at a time: a run started while another is in progress on the
 #  VM is refused. The VM is stopped at the end unless REMOTE_CHECK_KEEP
