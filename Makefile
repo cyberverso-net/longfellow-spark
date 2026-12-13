@@ -52,7 +52,8 @@ vectors:
 	scripts/check.sh vectors
 
 #  The values check of the SHA-256 clauses on the registered hash circuit
-#  (#171), in make check.
+#  (#171), on demand: not in make check since the catalogue proves those
+#  clauses (ADR 0095).
 values:
 	scripts/check.sh values
 

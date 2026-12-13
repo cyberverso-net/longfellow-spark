@@ -19,8 +19,10 @@
 --    - the catalogue's verdict, with its status;
 --    - what the verdicts rest on: the walk is proved (its postcondition
 --      is Circuit_Checker.Accepts, and Lemma_Accepts gives the facts);
---      the catalogue's check is free of run-time errors, and the
---      theorem it serves is not proved yet (#222).
+--      the catalogue's acceptance gives the clauses Bits, Chain,
+--      Zero_Tail and Length of the hash relation on every evaluation
+--      that is OK (Lemma_Hash_Circuit); the other clauses of the
+--      relation are not proved yet.
 --  Only the field of the hash circuit, GF(2^128), has a proved instance
 --  of the checker yet; the signature circuit's comes with its block.
 --
@@ -154,15 +156,20 @@ begin
            ("catalogue: " & Lower (F.Catalogue'Image));
       elsif R.Outcome = Chk.Accepted then
          TIO.Put_Line ("catalogue: not run, the certificate's layers or"
-                       & " the inputs do not fit");
+                       & " the circuit's inputs are not the hash"
+                       & " relation's");
       end if;
       TIO.Put_Line
         ("proved: the walk accepts exactly when Circuit_Checker.Accepts"
          & " holds, and then every fact holds at a satisfying evaluation"
          & " (Lemma_Accepts)");
       TIO.Put_Line
-        ("not proved yet: that the catalogue's acceptance gives the four"
-         & " clauses Bits, Chain, Zero_Tail and Length (#222)");
+        ("proved: the catalogue accepts only when the clauses Bits, Chain,"
+         & " Zero_Tail and Length of the hash relation hold on every"
+         & " evaluation that is OK (Lemma_Hash_Circuit)");
+      TIO.Put_Line
+        ("not proved yet: the other clauses of the hash relation"
+         & " (docs/guide/10-certified-circuits.md, Section 3.9)");
       CL.Set_Exit_Status
         (if R.Outcome = Chk.Accepted and then F.Catalogue_Run
             and then F.Catalogue = Catalogue_Hash.Accepted

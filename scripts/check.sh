@@ -468,6 +468,31 @@ open(sys.argv[2], "wb").write(d[:p])' "$cert" "$mut/old.lfck"
       echo "cli: a certificate of version 2 is not refused (exit $status)" >&2
       exit 1
    fi
+   #  The catalogue's hostile cases on the registered pair (ADR 0095):
+   #  one binding of the certificate changed; in the circuit, the
+   #  plucker's coefficient of x in p_0 changed, and x^(K_0), round 0's
+   #  constant, made x^(K_0 xor 1), and the header's npublic made 0,
+   #  each with the identifier recomputed and given to the certificate.
+   #  The walk accepts all four; the catalogue must refuse each, or not
+   #  run on a header that is not the relation's (exit status 1).
+   python3 -I scripts/catalogue-hostile.py "$m/${h}_hash.lfc2" "$cert" "$mut"
+   local hostile name hc hk
+   for hostile in "binding:$m/${h}_hash.lfc2:$mut/binding.lfck" \
+                  "plucker:$mut/plucker.lfc2:$mut/plucker.lfck" \
+                  "round constant:$mut/round.lfc2:$mut/round.lfck" \
+                  "public count:$mut/npublic.lfc2:$mut/npublic.lfck"; do
+      IFS=: read -r name hc hk <<< "$hostile"
+      status=0
+      out="$(cli/bin/longfellow_check_circuit --field gf2_128 \
+         --circuit "$hc" --certificate "$hk")" || status=$?
+      echo "$out"
+      if [ "$status" -ne 1 ] || ! grep -qx "walk: accepted" <<< "$out" \
+         || ! grep -q "^catalogue: " <<< "$out" \
+         || grep -qx "catalogue: accepted" <<< "$out"; then
+         echo "cli: a changed $name is not refused by the catalogue (exit $status)" >&2
+         exit 1
+      fi
+   done
    status=0
    cli/bin/longfellow_check_circuit --field gf2_128 --circuit "$mut/none.lfc2" \
       --certificate $cert || status=$?
@@ -571,12 +596,6 @@ open(sys.argv[2], "wb").write(d[:p])' "$cert" "$mut/old.lfck"
    scripts/cross-check-upstream.sh
 }
 
-#  The values check (#171): every assertion that the clauses Bits, Chain,
-#  Zero_Tail and Length of the hash relation require is found in the
-#  registered hash circuit, at two points derived from the file's digest.
-#  A tested polynomial identity, not a proof (register row V15). It runs
-#  in every gate, the gates that reuse a proof included, since its
-#  inputs are no proof's.
 #  The bindings of the catalogue (ADR 0095): scripts/bindings.py run
 #  again on the registered hash circuit, its certificate compared byte
 #  for byte with the pinned one. About 20 minutes; on demand and at a
@@ -588,6 +607,12 @@ do_bindings() {
       --compare tests/vectors/certificates/${h}_hash.lfck
 }
 
+#  The values check (#171): every assertion that the clauses Bits, Chain,
+#  Zero_Tail and Length of the hash relation require is found in the
+#  registered hash circuit, at two points derived from the file's digest.
+#  A tested polynomial identity, not a proof. For those four clauses the
+#  catalogue's theorem proves more (ADR 0095), so it is not in all: on
+#  demand, by make values; its own test stays in lint.
 do_values() {
    header "values: the SHA-256 clauses of the hash relation on the registered circuit (values-check.py)"
    python3 -I scripts/values-check.py \
@@ -776,7 +801,6 @@ case "${1:-}" in
       do_test
       do_cli
       do_vectors
-      do_values
       do_lint
       header "all checks passed"
       ;;
@@ -794,7 +818,6 @@ case "${1:-}" in
       do_test
       do_cli
       do_vectors
-      do_values
       do_lint
       case "$1" in
          reuse)       header "all checks but the proofs passed; the SPARK and Lean proofs are reused (ADR 0088)" ;;
