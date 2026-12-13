@@ -56,7 +56,7 @@ The rows of the signature circuit (the issuer's digest, x(R) and the device key'
 
 A circuit is a list of arithmetic checks over its inputs: the public inputs X, which the verifier knows, and the private inputs W, the witness, which only the prover knows ([A6](00-primer-cryptography.md#a6-circuits)). The verifier is convinced that some W exists for which every check holds. What that means depends entirely on what the checks are. The circuit file is the only description of them, and it is millions of gates.
 
-The **relation** is a short statement of the same checks, readable and written in SPARK: a function `Hash_Relation (X, W)` that is true or false. The checker of the later blocks will prove one direction, for the registered circuit: if the circuit accepts X and W, then `Hash_Relation (X, W)` holds. The other direction, that every honest credential gives a witness the circuit accepts, is completeness. It stays tested (register row V6).
+The **relation** is a short statement of the same checks, readable and written in SPARK: a function `Hash_Relation (X, W)` that is true or false. The checker proves one direction, for the registered circuit: if the circuit accepts X and W, then `Hash_Relation (X, W)` holds. Block 4b proves it for four of the clauses (Section 3.9); block 5 for the others. The other direction, that every honest credential gives a witness the circuit accepts, is completeness. It stays tested (register row V6).
 
 Two consequences for how the relation is written:
 
@@ -166,7 +166,7 @@ nb is eight bits the circuit asserts, so no other value is possible. The 256 fai
 
 Every clause reads the public part through `Decode_Public`. The claim the relation makes is therefore about an X that the verifier built with `Mdoc_Inputs.Hash_Inputs`, the same code as upstream's encoder. A verifier that passed other lengths would change what is compared: an identifier's length of 18 would make the clause `Item` compare the key `elementIdentifier` alone.
 
-That `Decode_Public` of the encoder's output is the request it encoded is **tested** (Section 5), not proved: its proof needs the encoder's contract to state the layout it writes, and belongs with the catalogue's block, #222.
+That `Decode_Public` of the encoder's output is the request it encoded is **proved** at version 7 with one attribute, the case of the registered circuit (`Lemma_Decode_Public`, from the postcondition of `Mdoc_Inputs.Hash_Inputs`, which states the layout it writes): the identifier's 32 bytes and the value's 64, the two lengths, the date, the tags and av. It is also **tested** on every honest test document (Section 5).
 
 The same holds of `now`, under `H_Now_Form`: its 20 bytes are the relying party's current time in the form `YYYY-MM-DDThh:mm:ssZ`, upper-case T and Z. The clauses compare bytes, and their reading as times holds for that form on both sides. `Limit_Date_Separators` is the same form on the issuer's side.
 
@@ -389,7 +389,7 @@ Block 3 (#170) adds the core of the checker: the certificate and its reader, the
 
 The question the checker answers is the one this chapter's relations need: what does a circuit file compute? A proof the verifier accepts says that the prover holds wires on which the circuit's outputs are zero (chapter 3), but the file itself is a list of terms, millions of them, written by upstream's generator. The checker reads that list and states, for every wire, a polynomial identity that holds whenever the evaluation succeeds. These identities are the circuit's facts. The later blocks match them against the gadgets of Section 2 and the clauses of Section 1.
 
-The units: [`Circuit_Certificates`](../../src/circuit_certificates.ads), [`Circuit_Checker`](../../src/circuit_checker.ads), [`Circuit_Check`](../../src/circuit_check.ads) and [`Local_Check`](../../src/local_check.ads), with their instances over GF(2^128).
+The units: [`Circuit_Certificates`](../../src/circuit_certificates.ads), [`Circuit_Checker`](../../src/circuit_checker.ads), [`Circuit_Check`](../../src/circuit_check.ads) and [`Local_Check`](../../src/local_check.ads), with their instances over GF(2^128). Block 4b (#222) adds the catalogue's check (Sections 3.6 to 3.10): [`Catalogue_Polynomials`](../../src/catalogue_polynomials.ads), [`Catalogue_Unfolding`](../../src/catalogue_unfolding.ads), [`Catalogue_Forms`](../../src/catalogue_forms.ads), [`Catalogue_Values`](../../src/catalogue_values.ads), [`Catalogue_Engine`](../../src/catalogue_engine.ads), [`Catalogue_Hash`](../../src/catalogue_hash.ads) and its child units.
 
 ```mermaid
 flowchart TB
@@ -406,6 +406,7 @@ flowchart TB
   D10_11["D10.11 the values of the templates: small polynomials and their arithmetic<br/>Catalogue_Values.Mul, Catalogue_Values.Add"]
   D10_12["D10.12 the engine: the binding points and the required assertions, each claim unfolded<br/>Catalogue_Engine.Point, Catalogue_Engine.Times, Catalogue_Engine.Assert0"]
   D10_13["D10.13 the templates, the required set of the four clauses, and the check of the hash circuit<br/>Catalogue_Hash.Run, Catalogue_Hash.Check, Catalogue_Hash.Check_Files"]
+  D10_14["D10.14 the clauses from the records, and the theorem<br/>Catalogue_Hash.Blocks.Lemma_Transform_Block, Catalogue_Hash.Chain.Lemma_Assert_Hash, Catalogue_Hash.Steps, Catalogue_Hash.Tail.Lemma_Zero_Padding, Catalogue_Hash.Theorem.Lemma_Hash_Circuit"]
   D10_7 --> D10_2
   D10_1 --> D10_2
   D10_2 --> D10_3
@@ -418,9 +419,11 @@ flowchart TB
   D10_9 --> D10_12
   D10_12 --> D10_13
   D10_7 --> D10_13
+  D10_13 --> D10_14
+  D10_4 --> D10_14
 ```
 
-*D10. The circuit checker. The program (D10.7) reads two files and calls the driver (D10.2), which reads the certificate (D10.1) and the circuit, and walks (D10.3); the walk accepts exactly when the model `Accepts` holds, and the theorem (D10.4) gives the facts under `Accepts`, with the coefficients D10.5 computes. D10.6 stands apart: the walk does not need it, and a gadget lemma that asks for a factoring of a wire's polynomial can. D10.8 to D10.10 are the first pieces of the catalogue (#222, ADR 0095): the forms of the declared variables, built from the walk and holding where its facts hold, and the unfolding of a claim by them; the catalogue's check, which uses them, comes with its block.*
+*D10. The circuit checker. The program (D10.7) reads two files and calls the driver (D10.2), which reads the certificate (D10.1) and the circuit, and walks (D10.3); the walk accepts exactly when the model `Accepts` holds, and the theorem (D10.4) gives the facts under `Accepts`, with the coefficients D10.5 computes. D10.6 stands apart: the walk does not need it, and a gadget lemma that asks for a factoring of a wire's polynomial can. D10.8 to D10.14 are the catalogue (Sections 3.6 to 3.10): the forms of the declared variables, built from the walk and holding where its facts hold (D10.10), the unfolding of a claim by them (D10.8, D10.9), the engine that runs the templates on values (D10.11, D10.12), the check of the hash circuit (D10.13), and the lemmas of the clauses with the theorem (D10.14), which use the walk's theorem (D10.4).*
 
 Where it is in the code:
 
@@ -433,12 +436,13 @@ Where it is in the code:
 | D10.5 | [`Circuit_Checker`](../../src/circuit_checker.ads) | `Layer_Coefficients`, `Next_Layer` | Gold against the model; partition `checker` | `checker_kat`, `checker_census`, `scripts/census.py` | ADR 0093 | none |
 | D10.6 | [`Local_Check`](../../src/local_check.ads) | `Check_Product`, `Lemma_Product` | Gold; partition `local-check` | `checker_kat` | ADR 0091 | none |
 | D10.7 | [`Longfellow_Check_Circuit`](../../cli/src/longfellow_check_circuit.adb) | the main program | outside the proofs (register row C2) | the `cli` step on the registered hash circuit and two mutations | ADR 0094 | none |
-| D10.8 | [`Catalogue_Polynomials`](../../src/catalogue_polynomials.ads) | `Substitute_Once` | Gold against `Sub_M`; partition `catalogue` | none yet: with the check | ADR 0095 | none |
-| D10.9 | [`Catalogue_Unfolding`](../../src/catalogue_unfolding.ads) | `Unfold`, `Closes`, `Lemma_Closed` | Gold against `Unfold_M`; partition `catalogue` | none yet: with the check | ADR 0095 | none |
-| D10.10 | [`Catalogue_Forms`](../../src/catalogue_forms.ads) | `Build`, `Lemma_Forms_Hold` | Gold; partition `catalogue` | none yet: with the check | ADR 0095 | none |
-| D10.11 | [`Catalogue_Values`](../../src/catalogue_values.ads) | `Add`, `Scale`, `Mul`, `Is_Short` | Silver; partition `catalogue` | none yet: with the check | ADR 0095 | none |
-| D10.12 | [`Catalogue_Engine`](../../src/catalogue_engine.ads) | `Point`, `Times`, `Assert0` | Silver; partition `catalogue` | none yet: with the check | ADR 0095 | none |
-| D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads) | `Run`, `Check`, `Check_Files` | Silver; partition `catalogue` | the `cli` step on the registered hash circuit | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
+| D10.8 | [`Catalogue_Polynomials`](../../src/catalogue_polynomials.ads) | `Substitute_Once` | Gold against `Sub_M`; partition `catalogue` | through the check: `catalogue_kat`, the `cli` step | ADR 0095 | none |
+| D10.9 | [`Catalogue_Unfolding`](../../src/catalogue_unfolding.ads) | `Unfold`, `Closes`, `Lemma_Closed` | Gold against `Unfold_M`; partition `catalogue` | `catalogue_kat` (the limits), the `cli` step | ADR 0095 | none |
+| D10.10 | [`Catalogue_Forms`](../../src/catalogue_forms.ads) | `Build`, `Lemma_Forms_Hold` | Gold; partition `catalogue` | through the check: `catalogue_kat`, the `cli` step | ADR 0095 | none |
+| D10.11 | [`Catalogue_Values`](../../src/catalogue_values.ads) | `Add`, `Scale`, `Mul`, `Is_Short` | Silver; partition `catalogue` | through the check: `catalogue_kat`, the `cli` step | ADR 0095 | none |
+| D10.12 | [`Catalogue_Engine`](../../src/catalogue_engine.ads) | `Point`, `Times`, `Assert0` | Silver; partition `catalogue` | `catalogue_kat` (one case per status) | ADR 0095 | none |
+| D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads) | `Run`, `Check`, `Check_Files`, `Lemma_Hash_Bits` | Silver on the run; `Check`'s postcondition proved (Gold); the lemmas at V Gold, over Lean lemmas where they use G1 (row L3); partition `catalogue` | the `cli` step: the registered pair accepted, three hostile cases refused (Section 5.4) | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
+| D10.14 | [`Catalogue_Hash.Blocks`](../../src/catalogue_hash-blocks.ads), [`Catalogue_Hash.Chain`](../../src/catalogue_hash-chain.ads), [`Catalogue_Hash.Steps`](../../src/catalogue_hash-steps.ads), [`Catalogue_Hash.Tail`](../../src/catalogue_hash-tail.ads), [`Catalogue_Hash.Theorem`](../../src/catalogue_hash-theorem.ads) | `Lemma_Transform_Block`, `Lemma_Assert_Hash`, `Lemma_Zero_Padding`, `Lemma_Extract_Vind`, `Lemma_Hash_Circuit` | Gold over Lean lemmas (rows L3, L4); partition `catalogue-clauses` | none: lemmas; their premises shown satisfiable by the `cli` step and `relation_cases` (Section 3.9) | ADR 0095 | `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
 
 ### 3.1 What the checker computes
 
@@ -518,7 +522,137 @@ The proof does not depend on the circuit's size: it is an induction, not a compu
 
 They serve the comparison with `scripts/census.py`, a test, and the checks of the later blocks, which compare a wire's coefficient with the constant its gadget expects.
 
-**What acceptance says and does not say.** That the walk accepts a circuit says that every wire's expansion has the slots the certificate gives, distinct and all reached, and that the variables fit. With `Lemma_Accepts`, every fact holds at the values of the evaluation, with the coefficients the circuit's own constants produce. It says nothing about what those coefficients are. A circuit whose constants were changed is still accepted, with other facts (the harness shows it, Section 5.2); that a wire's coefficient is its gadget's constant is the catalogue's check, #222.
+**What acceptance says and does not say.** That the walk accepts a circuit says that every wire's expansion has the slots the certificate gives, distinct and all reached, and that the variables fit. With `Lemma_Accepts`, every fact holds at the values of the evaluation, with the coefficients the circuit's own constants produce. It says nothing about what those coefficients are. A circuit whose constants were changed is still accepted, with other facts (the harness shows it, Section 5.2); that a wire's coefficient is its gadget's constant is the catalogue's check (Section 3.6).
+
+### 3.6 The catalogue: what the coefficients must be
+
+Block 4b (#222) adds the catalogue's check, the step after the walk. The record is [ADR 0095](../adr/0095-the-catalogue.md).
+
+The walk says that every fact of the circuit holds at the values of an evaluation that is OK, with the coefficients the circuit's own constants produce. It does not say that those coefficients are the right ones: a circuit with a changed constant is still accepted, with other facts (Section 5.2). The catalogue says it. It checks that the registered hash circuit makes the assertions that four clauses of the relation need, `Bits`, `Chain`, `Zero_Tail` and `Length` (Section 1.3), and proves that they then hold.
+
+The idea, in three parts:
+- **The templates.** Upstream's gadget functions, written again in SPARK as they are written in upstream's code at 0d92f80c: `assert_is_bit`, the plucker, `as_field_element`, `BitAdder::add`, `assert_eqmod`, the bit operations, Ch and Maj, the rotations, the comparisons, `assert_hash`, `assert_zero_padding`, `find_len`, `extract_vind`. ADR 0095 lists each beside the lines of upstream's source it follows. A template computes over polynomials in the circuit's variables, not over field elements.
+- **The required set.** The instances of the templates the four clauses need, each with its ports: an input at its place in block 1's layout (Section 1.2), or the output of an earlier instance. `Catalogue_Hash.Run` calls them in that order. Nothing in it comes from the circuit file or the certificate. For the four clauses it makes 269,092 required assertions.
+- **The check.** Each template's polynomial is compared with the circuit's own facts, exactly, by unfolding (Section 3.8). If every comparison closes, the run returns `Accepted`.
+
+An acceptance proves the clauses for every evaluation of that circuit that is OK: that is the theorem of Section 3.9.
+
+### 3.7 The binding points and the certificate's section
+
+The generator does not lay out a gadget one wire per step. It inlines bits into products, absorbs a product into the gate that reads it, and shares factors between comparisons. So a template does not meet the circuit's wires one to one. It meets them modulo the definitions of the declared variables: a declared variable w of the walk (Section 3.3) is the value of its form, a sum of the circuit's terms, at every evaluation that is OK (`Declared_Hold`).
+
+**A binding point** is a place where the template's value may be replaced by a variable of the circuit:
+- after each product the template writes;
+- before an operand of a product, when the operand is not a short linear form.
+
+The certificate's section (Section 3.2, version 3 of the format) gives, for each binding point in the order of the run, a declared variable or none, and for each required assertion the circuit's assertion term that realises it:
+- **a variable w:** the step's claim is that w equals the template's value there. The value the later steps read is then w;
+- **none:** the value stays the template's polynomial and is carried into the steps that read it. This is the rule for a product the circuit absorbs: the two `land` of Ch and Maj, the square v · v of a bit assertion, a third of the products of `BitAdder::add`. The circuit has no variable for 626,952 such products.
+
+The section is written by `scripts/bindings.py`, which finds each binding by evaluating the template and the circuit at the values of a test document. Nothing in it is trusted. A wrong binding, or a missing one, can only make a claim fail to close, so the check refuses; it cannot make it accept.
+
+**Where the engine decides at run time.** Whether a place is a point depends on the bindings before it: a constant operand is a scaling, with no point; an operand that an earlier point bound is short and needs none; a value that is zero reads no term. So the position of an instance's points in the run is data of the run, not a function of the layout. The witness of Section 3.9 records it per instance.
+
+### 3.8 The unfolding, with an example
+
+A claim is a difference that must be zero where the facts hold:
+- **at a bound point,** the variable w minus the template's value there;
+- **at a required assertion,** the required polynomial P minus c times A, the product of the circuit's assertion term. The check computes c, a constant other than zero; for any c, P - c A zero and A zero give P zero, so a wrong c can only make the check refuse.
+
+The claim is a polynomial in normal form: a sorted list of monomials with coefficients other than zero. It is zero exactly when the list is empty. The check repeats one step: **substitute the highest declared variable of the difference by its form**, every occurrence of it together. Each substitution keeps the value wherever the forms hold, so the difference keeps its value. When the list is empty, the claim closes: it was zero at every evaluation that is OK. The order is a fixed rule, the highest variable first, not a hint from the certificate; it terminates, since a variable's form reads only lower variables.
+
+**An example, Ch of one round** (`logic.h` 286 to 290 at 0d92f80c): `lor_exclusive (land (x, y), land (lnot (x), z))`, here on the bits e, f, g of the round's working variables. In the field of the hash circuit, GF(2^128), `lnot (e)` is 1 + e, `land` is the product and `lor_exclusive` the sum. The template runs:
+1. `land (e, f)`: a product, so a binding point. The circuit absorbs it: the binding is none, and the value is the polynomial e f.
+2. `lnot (e)`: 1 + e, a short linear form, no point.
+3. `land (1 + e, g)`: a product, a binding point, absorbed again: the value is g + e g.
+4. `lor_exclusive`: the sum, e f + g + e g, carried.
+
+No binding was made inside Ch: its polynomial, of degree 2, is carried. The round's sum reads Ch's bit through `as_field_element`, whose factor for bit i is x^(2^i) v + (1 - v) with v the bit (`bit_adder.h` 107 to 113), and the factors are multiplied. With v the polynomial of Ch, the factor is not a short linear form, so it is a binding point as an operand of that product. Where the certificate gives a variable w of the circuit at such a point, the claim is w minus a polynomial that contains Ch's, e f + g + e g.
+
+The unfolding substitutes w by its form, a sum of the circuit's terms in lower variables; then the highest variable left by its form; and so on. When the bits e, f, g and the products the generator made of them are reached on both sides, the difference cancels to the empty list, and the claim closes. The two `land` of Ch are checked inside this claim, where the circuit's own gate holds them, though the circuit never had a wire for either.
+
+**The limits.** The unfolding refuses when a claim grows past a bound (ADR 0095, the table of limits), with a status of its own: `Claim_Too_Large` (15,300 monomials after a substitution, 2^15 terms during one), `Claim_Too_Deep` (18 variables in a monomial), `Too_Many_Substitutions` (20 for one claim), and `Claim_Mismatch` when the difference is not zero and no declared variable is left. Each bound is the maximum measured on the registered circuit over the required set, as ADR 0091 asks: a later generator that exceeds one is refused, not accepted silently. Every limit is a refusal, so none can make a false acceptance.
+
+**The plucker's constant terms.** `Check` also compares the constant term of each of the four plucking polynomials with 0 and with 1, and refuses with `Bad_Plucker` if one is either. The proof of `Chain` uses that fact (Section 3.9).
+
+### 3.9 The witness and the theorem
+
+**What the check keeps.** As it runs, `Check` writes into ghost state, at the level `Proof_Only` and so never compiled:
+- `Catalogue_Engine.Run`: at each binding point the template's expression and the variable bound, at each required assertion its polynomial, the entry named and c, each with the values its claim was built of;
+- `Catalogue_Hash.Shape`: for each required instance, indexed as in the layout (block, round, bit), a record of what the engine did there, its points copied in.
+
+**What an acceptance gives.** `Check`'s postcondition: if it returns `Accepted`, then `Witness_Valid (P, K, Cx, CE.Run, Shape)`, a predicate with no quantifier over the values:
+- `Forms_Of`: the forms and the assertion table are those `Catalogue_Forms.Build` computes from the circuit and the walk's certificate;
+- `Points_Valid` and `Asserts_Valid`: every binding and every term of the section was read, and every claim closes under the forms;
+- `Run_Shape`: each instance's record is its template's arithmetic over its ports, each port fixed by the layout or by a named earlier instance. It is organised as the templates are, one part per function of upstream's code;
+- `Plucker_Ok`: the four constant terms are not 0 or 1.
+
+It is an implication, not an equality: a refusal is not proved justified. Soundness needs only this direction.
+
+**The theorem,** `Catalogue_Hash.Theorem.Lemma_Hash_Circuit`:
+
+```ada
+procedure Lemma_Hash_Circuit
+  (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+   Wt : CE.Witness; Sh : Shape_State;
+   X, W : SA.Element_Array; Wr : SA.Seg_Array;
+   V  : out SA.Element_Array)
+with
+  Pre  => PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+          and then CK.Accepts (P, K) and then CE.Context_Ok (Cx)
+          and then Witness_Valid (P, K, Cx, Wt, Sh)
+          and then Evaluated_Ok (P, X, W, Wr)
+          and then V'First = 0 and then V'Length = Max_Vars,
+  Post => MH.Shape_Ok (X, W) and then MH.Bits (X, W)
+          and then MH.Chain (MH.Decode_Private (W))
+          and then MH.Zero_Tail (MH.Decode_Private (W))
+          and then MH.Length (MH.Decode_Private (W));
+```
+
+In words: for the circuit and certificate the walk accepts, a valid witness, and inputs X (public) and W (private) on which the circuit's evaluation is OK, the four clauses of block 1's relation hold on X and on the decoding of W. `MH` is `Mdoc_Relation.Hash`, the relation of Section 1; the conclusion uses its clauses, not statements local to the catalogue.
+
+**Where each premise comes from.** The program `longfellow_check_circuit` runs `Check_Files`, which reads the circuit, reads the certificate, walks, builds the forms and calls `Check`. Every call has its precondition proved, and each premise is a postcondition of one of them:
+
+| Premise | From |
+|---|---|
+| `Valid`, `Well_Formed` | the circuit reader, `Read_Packed`, when it returns `Ok` |
+| `Accepts` | the walk: `(St = Accepted) = Accepts (P, K)` |
+| `Context_Ok`, and `Forms_Of` inside `Witness_Valid` | `Catalogue_Forms.Build`, when it returns `Built` |
+| `Witness_Valid` | `Check`, when it returns `Accepted`: `Wt` is `CE.Run` and `Sh` is `Shape` |
+| `Evaluated_Ok` | none here: the evaluation the prover makes, and the verifier checks a proof of (register row S1) |
+
+So the theorem has one premise that nothing in this project proves, `Evaluated_Ok`: that the circuit's evaluation on X and W is OK. On the prover's side, `Packed_Eval.Eval_Circuit` gives exactly `Evaluated_Ok` when it returns OK; on the verifier's side, that an accepted proof comes with such an evaluation is the soundness of the protocol, row S1, as for the walk's theorem (Section 3.4). The fact that `Check` returned `Accepted` on the registered pair is a fact of a run, row T9 (below).
+
+**The premises are satisfiable.** Two checks of `make check` show it on the registered circuit with honest inputs, so the theorem is not vacuous. The step `cli` requires `longfellow_check_circuit` to accept the registered pair: the program exits 0 only when the walk accepts and the catalogue returns `Accepted`. `relation_cases` (Section 5) evaluates the registered circuit with `Eval_Circuit` on the honest inputs of every test document and requires OK, which is `Evaluated_Ok`; it also requires the relation to hold on them.
+
+**The proof.** The theorem's body:
+1. `Circuit_Checker.Lemma_Accepts` (block 3) gives values V of the declared variables at which every fact holds, V tied to the inputs; `Catalogue_Forms.Lemma_Forms_Hold` gives the forms at V.
+2. `Lemma_Witness_At` gives, at V, each bound point's equality and each required assertion's zero, by `Catalogue_Unfolding.Lemma_Closed` at each claim.
+3. One lemma per clause reads the records of `Run_Shape` at V and turns them into block 2's statements, then into the clause:
+   - `Lemma_Hash_Bits`: every `assert_is_bit` makes its input a bit, by G1 (Section 2.3, `Lemma_Output_Is_Bit`), so `Bits`;
+   - `Chain.Lemma_Assert_Hash`: each block's records give G4's premises (`Blocks.Lemma_Transform_Block`), so the state after each block is FIPS 180-4's compression of the one before (Section 2.7, through G3); the selection by `veq` makes e the state after block nb. When nb is outside 1 to 40, the selected value is 0, and the plucker gives at 0 its constant terms, which `Plucker_Ok` says are not bits, while `Bits` says e's are: so nb is in range, and `Chain` holds;
+   - `Tail.Lemma_Zero_Padding`: every byte from block nb on is zero, `Zero_Tail`;
+   - `Tail.Lemma_Extract_Vind`: the length's bits from block nb, with the low 3 and high 49 zero, `Length`.
+
+Each lemma is proved once, as an induction over the layout, not computed on the circuit: the proof does not depend on the circuit's size.
+
+### 3.10 What an evaluator need not trust
+
+The templates, the required set and the bindings are means of the proof, not premises of the theorem:
+- **A template that misstated upstream's function,** or a required set too small, makes the check refuse the registered circuit or `Lemma_Hash_Circuit` fail to prove. Neither can make a false statement about the circuit: the conclusion is the relation of Section 1, and the premises are the circuit, the certificate, the inputs and the evaluation.
+- **`Run_Shape`** is no premise to trust either: if it misstated a gadget, the theorem would not prove.
+- **The bindings** can only make the check refuse.
+- **Fidelity to upstream's source** is a matter of reading, and bears on whether the check accepts, not on what an acceptance means.
+
+What is left for the four clauses, by the rows of the [trusted base](trusted-base.md):
+- **T9, the run:** `Check` returned `Accepted` on the registered pair, by `longfellow_check_circuit` in the release build, in the step `cli` of every gate. The digests of both files are printed with the verdict;
+- **R4 and T8,** as for the walk: upstream's reader defines the format, and the contracts at `Proof_Only` are not compiled;
+- **L1 to L4:** the proof reaches G1 (row L3) and G3 (row L4), the Lean bridges of Section 2.6;
+- **T6:** `Same` is the equality of the field;
+- **S1:** the evaluation that is OK;
+- **T1 to T3 and T7,** under every proof and run of the project.
+
+The plucker's constant terms are not on the list: `Check` compares them at each run.
 
 ## 4. What the proofs guarantee
 
@@ -526,10 +660,10 @@ The specification is proved in the partition `relation`: `Mdoc_Relation`, `Mdoc_
 
 - **Silver for the whole specification:** no run-time error in the decoding, the clauses and the predicates, for any X and W of the right lengths; every recursive function terminates.
 - **`Sha256.Trace`:** `Compress` equals `Compress_Spec`, the recursive specification of FIPS 180-4's schedule and rounds; `Compress_Traced` ends in the state `Compress` gives (Gold).
-- **The lemmas** (Gold): `Lemma_Byte_At` (Section 1.2), `Lemma_Count_In_Range` and `Lemma_Item_No_Wrap` (Section 1.4), and `Fact_Padding`: when the preimage from the message's end on is SHA-256's padding, a pattern of the clauses (the four keys and the key of y in the device key) can match only inside the message. The digest's `58 20` and 32 bytes are not among them: a digest may hold any byte, the padding's included, so a window that starts in the MSO and runs into the padding can match. `H_Matching_By_Content` excludes it on the issuer's side (Section 1.8, the third example).
+- **The lemmas** (Gold): `Lemma_Byte_At` (Section 1.2), `Lemma_Decode_Public` (Section 1.5), `Lemma_Count_In_Range` and `Lemma_Item_No_Wrap` (Section 1.4), and `Fact_Padding`: when the preimage from the message's end on is SHA-256's padding, a pattern of the clauses (the four keys and the key of y in the device key) can match only inside the message. The digest's `58 20` and 32 bytes are not among them: a digest may hold any byte, the padding's included, so a window that starts in the MSO and runs into the padding can match. `H_Matching_By_Content` excludes it on the issuer's side (Section 1.8, the third example).
 - **`Counts_Agree`:** the shape the relation reads is the count of `Mdoc_Inputs` and `Mdoc_Witness`.
 
-What the proofs do not say: that the clauses are the generator's (by reading, Section 1.10, until the checker proves the circuit implies them); that the hypotheses hold (they are hypotheses); that `Decode_Public` inverts the encoder (tested, Section 5).
+What the proofs of this partition do not say: that the clauses are the generator's (four of them are proved by the catalogue, Section 4.3; the others by reading, Section 1.10); that the hypotheses hold (they are hypotheses). `Lemma_Decode_Public` proves that `Decode_Public` inverts the encoder at version 7 with one attribute (Section 1.5).
 
 The verification conditions of the partition, from a run on the proving machine:
 
@@ -624,6 +758,41 @@ The verification conditions of the partition `checker`, from a run on the provin
 | **Total** | **114** | **3,343** | **21** | all proved: none justified, none unproved, no `pragma Assume` |
 
 In all, 3,478 checks, 3,247 discharged by the provers. The flow analysis prints 15 warnings, none about a check: statements that free memory and have no effect after the return (the lesson of `Circuit_Reader`, [verification approach](verification-approach.md#lessons-of-the-proofs)), an output of a deallocation not used after it, and initial values overwritten before they are read; #221 diagnoses each.
+
+### 4.3 The catalogue
+
+The partition `catalogue` holds the instances over GF(2^128) of `Catalogue_Polynomials`, `Catalogue_Unfolding`, `Catalogue_Forms`, `Catalogue_Values` and `Catalogue_Engine`, and `Catalogue_Hash`. The partition `catalogue-clauses` holds the child units of `Catalogue_Hash`: `Blocks`, `Chain`, `Steps`, `Tail` and `Theorem`. They are two partitions because the generation of `Catalogue_Hash`'s proof is long and serial; the lemmas of the clauses are generated and proved apart from it, in parallel. For every circuit, certificate and input that meet the preconditions, GNATprove proves:
+
+- **Silver** for every unit: no run-time error on any circuit the walk accepts and any certificate the reader accepts, every recursive function terminates, every allocation freed;
+- **`Substitute_Once` and `Unfold`** (Gold): one substitution and the unfolding compute their models, and a claim that closes has the value zero where the forms hold (`Lemma_Closed`);
+- **`Build` and `Lemma_Forms_Hold`** (Gold): the forms are the walk's slots, and they hold at the walk's values;
+- **`Check`** (Gold on its postcondition): an acceptance gives `Witness_Valid` (Section 3.9);
+- **the lemmas at V and of the clauses** (Gold, over Lean lemmas where they use G1 or G3, rows L3 and L4): each template's record gives, at values where the facts hold, block 2's statement; each clause follows from the records;
+- **`Lemma_Hash_Circuit`** (Gold over Lean lemmas): the theorem of Section 3.9.
+
+The verification conditions of the partition `catalogue-clauses`, from a run on the proving machine on 13 December 2026, the block's final sources, with the same toolchain and prover configuration as above, from scratch; command `make prove-partition PARTITION=catalogue-clauses`, then `python3 -I scripts/vc-count.py --partition catalogue-clauses`:
+
+| Check | `Catalogue_Hash.Blocks` | `.Chain` | `.Steps` | `.Tail` | `.Theorem` | Discharged by |
+|---|---|---|---|---|---|---|
+| Data dependencies (`Global`) | 46 | 29 | 51 | 13 | 2 | flow analysis |
+| Initialisation | 14 | 0 | 0 | 0 | 2 | flow analysis |
+| Termination | 13 | 5 | 20 | 2 | 0 | flow analysis |
+| Range checks | 30 | 34 | 20 | 13 | 1 | provers |
+| Division checks (`/`, `mod`) | 4 | 44 | 0 | 12 | 0 | provers |
+| Overflow checks | 5 | 76 | 0 | 5 | 1 | provers |
+| Index checks | 32 | 69 | 35 | 9 | 20 | provers |
+| Length checks | 0 | 0 | 0 | 0 | 1 | provers |
+| Null dereferences | 0 | 0 | 0 | 0 | 16 | provers |
+| Preconditions of the calls | 429 | 285 | 186 | 116 | 29 | provers |
+| Assertions | 80 | 88 | 3 | 19 | 18 | provers |
+| Loop invariants (base case and preservation) | 32 | 30 | 36 | 18 | 2 | provers |
+| Postconditions | 36 | 26 | 31 | 11 | 2 | provers |
+| Variants of the recursive functions | 6 | 0 | 0 | 0 | 0 | provers |
+| **Total** | **727** | **686** | **382** | **218** | **94** | all proved: none justified, none unproved, no `pragma Assume` |
+
+In all, 2,107 checks, 1,910 discharged by the provers, in 88 minutes. The flow analysis prints 3 warnings in `Theorem`'s body, none about a check: a postcondition conjunct of a local lemma that does not name its output, and an initial value overwritten before it is read.
+
+**Which prover proves what.** In the end of `Catalogue_Hash.Run`, where the context of the proof is largest, only CVC5 proves anything: Z3 runs out of memory and Alt-Ergo out of time on every goal. Four checks took more than 100 seconds of CVC5 in the block's runs, near the timeout of 120: two in `Run` (the precondition of `Transform` and an invariant of the loop over the bits of the message) and two in `Lemma_Add_Node_Cells`. Their proofs were split into smaller steps (procedures of their own for the bytes of the message and for the records of the state before each block, and lemmas for the cells of a node), each proved in a smaller context; after the split, no check of `Run` takes more than 65 seconds. Two loops of `Tail.Lemma_Find_Len`, whose invariants only Alt-Ergo proved, one near the timeout, were split the same way. They rest on CVC5, so they are the first to watch at a change of toolchain.
 
 ## 5. What is only tested
 
@@ -726,13 +895,13 @@ cli/bin/longfellow_check_circuit --field gf2_128 \
   --certificate tests/vectors/certificates/8d079211…_hash.lfck
 ```
 
-It prints the circuit's identifier (`58248d20…`, the hash circuit's own; the file is named after the pair's), the SHA-256 of both files, `walk: accepted`, what is proved and what is not run yet: the catalogue's check, #222. The step then changes one count of the certificate and one byte of the circuit, and requires both to be refused: the first by the walk (`empty_slot`), the second by the reader (`not_well_formed`). On the proving machine the program takes 3.1 seconds and 100 MB at peak, reading the two files included (28 November 2026, three runs, the median).
+It prints the circuit's identifier (`58248d20…`, the hash circuit's own; the file is named after the pair's), the SHA-256 of both files, `walk: accepted`, `catalogue: accepted` and what is proved: that the walk accepts exactly when `Circuit_Checker.Accepts` holds, that the catalogue accepts only when the four clauses hold on every evaluation that is OK (`Lemma_Hash_Circuit`, Section 3.9), and that the other clauses of the relation are not proved yet. It exits 0 only when both accept, and the step fails otherwise. The step then changes one count of the certificate and one byte of the circuit, and requires both to be refused: the first by the walk (`empty_slot`), the second by the reader (`not_well_formed`); and a certificate of version 2, without the bindings, refused by the reader (`old_version`). The catalogue's hostile cases follow (Section 5.4). On the proving machine the walk alone took 3.1 seconds and 100 MB at peak (28 November 2026), the walk and the catalogue 58.9 seconds and 554 MiB (11 December 2026, the block's executable code), reading the two files included, three runs, the median.
 
 The results, on the proving machine on 28 November 2026: `checker_kat` 31 checks, none failed (18 certificates with their outcome and status, the facts of the two accepted ones against census.py's, paragraph D, three on the certificate built directly and seven on `Local_Check`); on the registered pair, the checker accepts both circuits and gives census.py's digest of the facts, `69a7ce55…` for the hash circuit and `e34dec13…` for the signature circuit; `census-test.py` 10 checks, none failed.
 
 ### 5.3 The values check of four clauses
 
-Until the catalogue proves that the registered hash circuit implies the clauses `Bits`, `Chain`, `Zero_Tail` and `Length` of the relation (#222), a test says it: `scripts/values-check.py`, in the step `values` of `make check` (register row V15).
+Before the catalogue proved that the registered hash circuit implies the clauses `Bits`, `Chain`, `Zero_Tail` and `Length` of the relation (Section 3.9), a test said it: `scripts/values-check.py`, in the step `values` of `make check` (register row V15). For those four clauses the proof replaces it, and it leaves the gate (ADR 0095, Consequences); `make values` still runs it. The script stays for the clauses not yet proved, where block 5 may use it as interim evidence.
 
 **What it computes.** From the relation's layout of the inputs (`Mdoc_Relation.Hash`) and from upstream's gadget code at 0d92f80c, the assertions those four clauses require the circuit to make. Each is a polynomial of the inputs:
 - every input the relation says is a bit, its bit check (`Bits`);
@@ -745,15 +914,39 @@ That is 269,092 assertions. The set is computed from the relation's side, not re
 
 **What it checks.** Every input gets a field element at two points, derived from the SHA-256 of the circuit file, so the run is repeatable and the points are fixed only once the file is. The circuit is evaluated at both, and so is every required polynomial P. P counts as found when some assertion A of the circuit, a product of two wires that must be zero, satisfies P = c A for a constant c other than zero, tested as P (r1) A (r2) = P (r2) A (r1). Then wherever the circuit's assertion holds, the required one does.
 
-**What it does not prove.** It is a tested polynomial identity, not a proof. If P is not a multiple of A, the test passes only at a root of a nonzero polynomial of degree at most deg P + deg A, which at uniform points has probability at most that degree over 2^128 (the Schwartz-Zippel lemma). On the registered circuit the degrees are at most 14,336 for an assertion and 28,672 for a pair compared, and the bound over all the pairs is 2^-77, the points treated as uniform. Its sufficiency for the four clauses, that these assertions imply them, is what the catalogue's proof will establish.
+**What it does not prove.** It is a tested polynomial identity, not a proof. If P is not a multiple of A, the test passes only at a root of a nonzero polynomial of degree at most deg P + deg A, which at uniform points has probability at most that degree over 2^128 (the Schwartz-Zippel lemma). On the registered circuit the degrees are at most 14,336 for an assertion and 28,672 for a pair compared, and the bound over all the pairs is 2^-77, the points treated as uniform. Its sufficiency for the four clauses, that these assertions imply them, is what the catalogue's proof establishes.
 
 **Its own test,** `scripts/values-check-test.py`, in the step `lint`: the field's product, the plucker's polynomials at their points, and small circuits where a required assertion is found, also up to a constant, one is missing, and a changed constant is detected.
 
-The result, on the proving machine on 28 November 2026: all 269,092 required assertions found, in 8 minutes 5 seconds and 1.6 GB at peak (three runs, the median). It runs in every gate, the gates that reuse the proofs included.
+The result, on the proving machine on 28 November 2026: all 269,092 required assertions found, in 8 minutes 5 seconds and 1.6 GB at peak (three runs, the median).
+
+### 5.4 The catalogue
+
+**`tests/src/catalogue_kat.adb`,** in `make test`: one hostile case for each status `Check` adds, on the small circuit `c1` of Section 5.2 with a small template that drives the engine as the hash circuit's templates do (a product, a cube, an assertion). The honest section is accepted; each case changes one binding, one term, the section's length or one limit of the instance, and must be refused with its own status: `Claim_Too_Large`, `Claim_Too_Deep`, `Too_Many_Substitutions`, `Claim_Mismatch`, `Bad_Binding`, `Not_An_Assertion`, `Bindings_Short`, `Bindings_Left`. `Bad_Plucker` is tested on upstream's table of the plucker and on two tables with a constant term 0 or 1.
+
+**The hostile cases on the registered pair,** in the step `cli` (`scripts/catalogue-hostile.py`). Each is a pair the walk accepts, since the walk's counts depend on no coefficient and not on which inputs are public; the catalogue must refuse it, or not run, and the program must exit 1:
+
+| Case | What changes | Walk | Catalogue |
+|---|---|---|---|
+| a binding | one binding point in the middle of the required set bound to the next variable | accepted | `claim_mismatch` |
+| the plucker | in the circuit, the coefficient of x in the plucker's polynomial p_0 (`bit_plucker.h` 125 to 138), lowest bit flipped, the identifier recomputed | accepted | `claim_mismatch` |
+| a round constant | in the circuit, round 0's constant x^(K_0) made x^(K_0 xor 1), the identifier recomputed | accepted | `claim_too_deep` |
+| the public inputs | in the circuit's header, the count of public inputs made 0, every term as it was, the identifier recomputed | accepted | not run: the header is not the relation's layout |
+
+**The public inputs are checked before the catalogue runs.** The templates read the inputs at the places of the relation's layout and never read the header's count of public inputs, so a circuit that declares none, with the same terms, would match them. The protocol reads that count: with no public input, the verifier does not fix input 0 to one, and the evaluations it accepts are not those of the theorem, whose premise `Evaluated_Ok` takes the relation's layout (952 public inputs, input 0 one). `Check_Files` runs the catalogue only when the header declares that layout (`Input_Count` inputs, `Public_Count` of them public), and the program prints "catalogue: not run" otherwise.
+
+**The round constant is refused by a limit, not by a mismatch.** The round's template builds x^(K_0) from the bits of K_0, as upstream's code does, so the claim of the round's sum carries a term that the circuit's changed constant does not cancel. The difference is never zero. The unfolding goes on substituting the highest variable by its form, the words of the round by their bits and the bits by the products the generator made of them, and the difference's monomials grow until one has more than 18 variables, the bound measured on the honest circuit. The run stops there with `claim_too_deep`, before any claim runs out of variables to substitute.
+
+What it shows:
+- **A refusal by a limit is a refusal.** The check accepts a claim only when its difference is the empty list. A claim that does not cancel is refused whichever bound it meets first, so the limits cannot turn a wrong circuit into an accepted one. This is why none of them is a premise of the theorem.
+- **The status says where the unfolding stopped, not what is wrong.** A changed constant reads as "too deep", a changed binding as "mismatch". An evaluator reads any refusal as "the circuit does not realise the templates", and the status as a hint for the diagnosis.
+- **The bounds are tight on the honest circuit.** The deepest honest claim has 18 variables in a monomial, the bound, and it is a product of `BitAdder::add` in block 0 (`scripts/bindings.py`, which unfolds every claim by the same rule), the gadget of the sums that the round constants enter. A difference that does not cancel in such a claim goes past it.
+
+The results: `catalogue_kat` 18 cases, none failed; the step `cli` on the proving machine (run of 12 December 2026): the registered pair `walk: accepted`, `catalogue: accepted`; the first three hostile cases `walk: accepted` and refused as in the table, exit status 1 each; the fourth, added on 13 December 2026, is run by the gate of the block.
 
 ## 6. What stays trusted
 
-- **That the clauses are the generator's checks** (register row R2): by reading, until the checker of the later blocks proves that the registered circuit implies the relation.
+- **That the clauses are the generator's checks** (register row R2): for `Bits`, `Chain`, `Zero_Tail` and `Length`, proved by the catalogue (Section 3.9), over the rows of Section 3.10; for the other clauses, by reading and by `relation_cases`, until block 5's templates prove them.
 - **That `Compress_Spec` is the compression function of FIPS 180-4**: by reading, and by the NIST vectors (register row V1). `Compress` is proved equal to it, and `Compress_Traced` to end in the state `Compress` gives. `Compress_Traced` is tested equal to `Sha256`, which the NIST vectors test, on the trace vectors of `mdoc_parse_kat`; and `Compress`, executed by `relation_cases`, gives on every honest test document the digest e that `Sha256` computes (the clause `Chain`).
 - **`H_Sha256` and `H_Digest_Preimage`** (register rows S5 and S6): properties of SHA-256 and of P-256 that no proof here reaches.
 - **The other hypotheses**, on the issuer and the relying party: the conditions table of chapter 9 Section 6 says who must make each hold and how it is checked.
@@ -766,5 +959,6 @@ The result, on the proving machine on 28 November 2026: all 269,092 required ass
   - **`Same`** is the equality of the field (row T6), as for the protocol code;
   - **the contracts at the level `Proof_Only`**, the checker's model among them, are never compiled (row T8);
   - **the reader of the circuit file and `Expand`** are the verifier's (rows R4 and T8), so the theorem is about the circuit the verifier checks proofs for;
-  - **the coefficients are not checked here:** the checker proves that the facts hold with the coefficients the circuit's own constants produce, and the catalogue (#222) will check them against the gadgets' constants. Until then, row R2 stays, reduced for the clauses `Bits`, `Chain`, `Zero_Tail` and `Length` by the values check (row V15, Section 5.3);
-  - **the certificate's circuit identifier** is a guard against passing the wrong file, not part of the theorem. The statement about the registered circuit will rest on the structure the walk checks and on the digests of row T9, which the catalogue's block (#222) adds.
+  - **the coefficients are not checked by the walk:** it proves that the facts hold with the coefficients the circuit's own constants produce. The catalogue checks them against the gadgets' templates for the four clauses (Section 3.6); for the other clauses row R2 stays;
+  - **the certificate's circuit identifier** is a guard against passing the wrong file, not part of the theorem. The statement about the registered circuit rests on the structure the walk checks and on the run of row T9, with the digests of both files.
+- **For the catalogue** (Sections 3.6 to 3.10): the run of row T9, that `Check` returned `Accepted` on the registered pair; the evaluation that is OK (row S1); and the rows the walk and block 2 already have (R4, T8, T6, L1 to L4). The templates, the required set, `Run_Shape` and the bindings are not trusted (Section 3.10).
