@@ -893,4 +893,12 @@ package body Sha256.Trace.Netlist.Gadget is
      (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
    is null;
 
+   ------------------------
+   -- Lemma_Output_Words --
+   ------------------------
+
+   procedure Lemma_Output_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness)
+   is null;
+
 end Sha256.Trace.Netlist.Gadget;

@@ -14,11 +14,13 @@ with Catalogue_Forms_GF2_128;
 with Catalogue_Unfolding_GF2_128;
 with Circuit_Reader_GF2_128;
 with Circuit_Status;
+with Catalogue_Hash.Steps;
 
 package body Catalogue_Hash is
 
    package CP renames Catalogue_Polynomials_GF2_128;
    package CV renames Catalogue_Values_GF2_128;
+   package ST renames Catalogue_Hash.Steps;
 
    use type GF2_128.Element;
    use type CE.Status;
@@ -56,6 +58,21 @@ package body Catalogue_Hash is
    type Power_Ptr is access Power_Table;
 
    procedure Free is new Ada.Unchecked_Deallocation (Power_Table, Power_Ptr);
+
+   --  The state after round T at its ports: the state before it shifted,
+   --  with the new e and the new a of the round's record. Apart from
+   --  Round_Step's body, where the provers did not reach it.
+   procedure Lemma_S_Ports_Next
+     (S  : Word_Array; R : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs;
+      Bk : Block_Index; T : Round_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => S'First = 0 and then S'Last = 7
+                and then Round_Ports (R, Tw, Hw, Bk, T)
+                and then S (1) = R.Sv (0) and then S (2) = R.Sv (1)
+                and then S (3) = R.Sv (2) and then S (5) = R.Sv (4)
+                and then S (6) = R.Sv (5) and then S (7) = R.Sv (6)
+                and then S (4) = R.Oe and then S (0) = R.Oa,
+        Post => S_Ports (S, Tw, Hw, Bk, T + 1);
 
    ---------
    -- Run --
@@ -1662,11 +1679,17 @@ package body Catalogue_Hash is
       procedure Count_Bits (B : out Byte_Bits)
       with Post => All_Valid (B)
       is
+         pragma Postcondition (Proof_Only => Nb_Ok (B));
       begin
          B := [others => CV.Zero_Value];
          for T in 0 .. 7 loop
             B (T) := Var (NX + W_Count + T);
             pragma Loop_Invariant (for all J in 0 .. T => CV.Valid (B (J)));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all J in 0 .. T =>
+                    CV.Same_Value
+                      (B (J), CV.Var (Public_Count + W_Count + J))));
          end loop;
       end Count_Bits;
 
@@ -1709,76 +1732,8 @@ package body Catalogue_Hash is
         (Trace_Size * Bk + Off)
       with Pre => Bk < Max_Blocks and then Off <= Trace_Size - 8;
 
-      --  The three loops below run at the end of Run, apart, so that the
-      --  provers see only their own facts.
-
-      --  assert_hash, flatsha256_circuit.h 245 to 250: Bt times the bits
-      --  of block Bk's state word I, added into Sel.
-      procedure Select_Word
-        (Bt : Value; Bk, I : Natural; Sel : in out Bit_Vector)
-      with Pre  =>
-              (Proof_Only =>
-                 Ok and then Wit and then Chain_Kept and then CV.Valid (Bt)
-                 and then Sel'First = 0 and then Sel'Last = 63
-                 and then All_Valid (Sel)
-                 and then Bk < Max_Blocks and then I < 8),
-           Post =>
-              (Proof_Only =>
-                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
-                 and then All_Valid (Sel))
-      is
-         M, S : Value;
-      begin
-         for Q in 0 .. 7 loop
-            pragma Loop_Invariant (Ok and then All_Valid (Sel));
-            pragma Loop_Invariant
-              (Proof_Only =>
-                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
-            Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * I)
-                            + Q),
-                   M);
-            if Bk = 0 then
-               Sel (8 * I + Q) := M;
-            else
-               Add (Sel (8 * I + Q), M, S);
-               Sel (8 * I + Q) := S;
-            end if;
-         end loop;
-      end Select_Word;
-
-      --  find_len, flatsha256_circuit.h 286 to 293, for block I: whether
-      --  the block is the last, Isblk, then the bits of the length bytes of
-      --  the block, times Isblk, added into Ln.
-      procedure Length_Block
-        (I : Natural; Nb : Bit_Vector; Ln : in out Bit_Vector)
-      with Pre  =>
-              (Proof_Only =>
-                 Ok and then Wit and then Chain_Kept
-                 and then Nb'First = 0 and then Nb'Last = 7
-                 and then All_Valid (Nb)
-                 and then Ln'First = 0 and then Ln'Last = 63
-                 and then All_Valid (Ln) and then I < Max_Blocks),
-           Post =>
-              (Proof_Only =>
-                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
-                 and then All_Valid (Ln))
-      is
-         BB   : Byte_Bits;
-         Isblk, T, S : Value;
-      begin
-         Veq (Nb, Unsigned_64 (I + 1), Isblk);
-         for J in 0 .. 63 loop
-            pragma Loop_Invariant
-              (Ok and then All_Valid (Ln) and then CV.Valid (Isblk));
-            pragma Loop_Invariant
-              (Proof_Only =>
-                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
-            Byte_At (64 * I + 63 - J / 8, BB);
-            Land (Isblk, BB (J mod 8), T);
-            Lor_Exclusive (Ln (J), T, S);
-            Ln (J) := S;
-         end loop;
-      end Length_Block;
+      --  The loops of the end of Run (assert_hash, assert_zero_padding,
+      --  find_len) run apart, after the declarations of Run, below.
 
       --  find_len, 294: each bit of the length asserted a bit.
       procedure Length_Bits (Ln : Bit_Vector)
@@ -2429,6 +2384,724 @@ package body Catalogue_Hash is
       B4 : Four_Bits;
       Nb : Bit_Vector (0 .. 7) := [others => CV.Zero_Value];
       BB : Byte_Bits;
+
+      --  The records of the end of the run, kept here and put into Shape
+      --  at the end (Catalogue_Hash.Steps).
+      Ends_Hs : Hash_Recs := Shape.Hs with Ghost => Proof_Only;
+      Ends_Zt : Zero_Recs := Shape.Zt with Ghost => Proof_Only;
+      Ends_Lg : Length_Recs := Shape.Lg with Ghost => Proof_Only;
+
+      --  The value of an element before block Bk, in the mux of
+      --  assert_hash and in find_len: 0 before the first block.
+      function Before (S : Value; Bk : Natural) return Value is
+        (if Bk = 0 then CV.Zero_Value else S)
+      with Ghost => Proof_Only;
+
+      --  assert_hash, flatsha256_circuit.h 245 to 250: the selector Bt of
+      --  block Bk times element P of the block's h1, added into Sel (P).
+      procedure Select_Elem
+        (Bt : Value; Bk, P : Natural; Sel : in out Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then CV.Valid (Bt)
+                 and then Sel'First = 0 and then Sel'Last = 63
+                 and then All_Valid (Sel)
+                 and then Bk < Max_Blocks and then P < 64
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Bk + 1)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Bk, P)
+                    and then CV.Same_Value (Bt, Ends_Hs.Bk (Bk).Bt)
+                    and then
+                    (for all P2 in Sel_Index =>
+                       (if P2 >= P and then Bk > 0 then
+                          CV.Same_Value
+                            (Sel (P2), Ends_Hs.Sl (Bk - 1, P2).S)))
+                    and then
+                    (for all P2 in Sel_Index =>
+                       (if P2 < P then
+                          CV.Same_Value (Sel (P2), Ends_Hs.Sl (Bk, P2).S))))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then All_Valid (Sel)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Bk + 1)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Bk, P + 1)
+                    and then CV.Same_Value (Bt, Ends_Hs.Bk (Bk).Bt)
+                    and then
+                    (for all P2 in Sel_Index =>
+                       (if P2 > P and then Bk > 0 then
+                          CV.Same_Value
+                            (Sel (P2), Ends_Hs.Sl (Bk - 1, P2).S)))
+                    and then
+                    (for all P2 in Sel_Index =>
+                       (if P2 <= P then
+                          CV.Same_Value (Sel (P2), Ends_Hs.Sl (Bk, P2).S)))))
+      is
+         M, S : Value;
+         R    : Sel_Rec :=
+           (Tm => CE.No_Times, Bt | M | Pv | S => CV.Zero_Value)
+         with Ghost => Proof_Only;
+      begin
+         Times (Bt, Var (NX + W_Blocks + Trace_El (Bk, 1408 + 8 * (P / 8))
+                         + P mod 8),
+                M);
+         R := (Tm => CE.Last_Times, Bt => Bt, M => M, Pv => Sel (P),
+               S  => M);
+         if Bk = 0 then
+            Sel (P) := M;
+         else
+            Add (Sel (P), M, S);
+            R.S := S;
+            Sel (P) := S;
+         end if;
+         ST.Lemma_Sl_Put (Ends_Hs, Nb, Cx, Bk, P, R);
+         Ends_Hs := ST.Sl_Put (Ends_Hs, Bk, P, R);
+      end Select_Elem;
+
+      --  The selector of block Bk, veq (nb, Bk + 1), and its 64 terms of
+      --  the mux.
+      procedure Select_Block (Bk : Natural; Sel : in out Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then All_Valid (Nb)
+                 and then Sel'First = 0 and then Sel'Last = 63
+                 and then All_Valid (Sel) and then Bk < Max_Blocks
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Bk)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Bk, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       (if Bk > 0 then
+                          CV.Same_Value
+                            (Sel (P), Ends_Hs.Sl (Bk - 1, P).S))))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then All_Valid (Sel)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Bk + 1)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Bk + 1, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       CV.Same_Value (Sel (P), Ends_Hs.Sl (Bk, P).S))))
+      is
+         Bt : Value;
+      begin
+         Veq (Nb, Unsigned_64 (Bk + 1), Bt);
+         ST.Lemma_Sb_Put (Ends_Hs, Nb, Cx, Bk, (Q => Last_Veq, Bt => Bt));
+         Ends_Hs := ST.Sb_Put (Ends_Hs, Bk, (Q => Last_Veq, Bt => Bt));
+         for P in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then All_Valid (Sel) and then CV.Valid (Bt));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Bk + 1)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Bk, P)
+                    and then CV.Same_Value (Bt, Ends_Hs.Bk (Bk).Bt)
+                    and then
+                    (for all P2 in Sel_Index =>
+                       (if P2 >= P and then Bk > 0 then
+                          CV.Same_Value
+                            (Sel (P2), Ends_Hs.Sl (Bk - 1, P2).S)))
+                    and then
+                    (for all P2 in Sel_Index =>
+                       (if P2 < P then
+                          CV.Same_Value
+                            (Sel (P2), Ends_Hs.Sl (Bk, P2).S)))));
+            Select_Elem (Bt, Bk, P, Sel);
+         end loop;
+         ST.Lemma_Sl_Next (Ends_Hs, Cx, Bk);
+      end Select_Block;
+
+      --  Word J of the selected state: its 8 elements plucked, and its
+      --  32 bits asserted equal to e's, in reverse byte order (251 to
+      --  261).
+      procedure Hash_Word (J : Natural; Sel : Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Pows /= null
+                 and then Sel'First = 0 and then Sel'Last = 63
+                 and then All_Valid (Sel) and then J < 8
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Max_Blocks)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Max_Blocks, 0)
+                    and then ST.Pl_Upto (Ends_Hs, Cx, 8 * J)
+                    and then ST.Eq_Upto (Ends_Hs, Cx, J, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       CV.Same_Value
+                         (Sel (P), Ends_Hs.Sl (Max_Blocks - 1, P).S)))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Pows /= null
+                 and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Max_Blocks)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Max_Blocks, 0)
+                    and then ST.Pl_Upto (Ends_Hs, Cx, 8 * J + 8)
+                    and then ST.Eq_Upto (Ends_Hs, Cx, J + 1, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       CV.Same_Value
+                         (Sel (P), Ends_Hs.Sl (Max_Blocks - 1, P).S))))
+      is
+         Hj : Word := [others => CV.Zero_Value];
+         Q4 : Four_Bits;
+         Rp : Sel_Pluck :=
+           (X    => CV.Zero_Value, E => No_G1.E,
+            Bits => [others => CV.Zero_Value])
+         with Ghost => Proof_Only;
+         Re : E_Eq_Rec :=
+           (Hb => CV.Zero_Value, Eq => (VT => CV.Zero_Value, A => CE.No_Done))
+         with Ghost => Proof_Only;
+      begin
+         for Q in 0 .. 7 loop
+            pragma Loop_Invariant (Ok and then Pows /= null);
+            pragma Loop_Invariant (All_Valid (Hj));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Max_Blocks)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Max_Blocks, 0)
+                    and then ST.Pl_Upto (Ends_Hs, Cx, 8 * J + Q)
+                    and then ST.Eq_Upto (Ends_Hs, Cx, J, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       CV.Same_Value
+                         (Sel (P), Ends_Hs.Sl (Max_Blocks - 1, P).S))
+                    and then
+                    (for all Q2 in 0 .. 4 * Q - 1 =>
+                       CV.Same_Value
+                         (Hj (Q2),
+                          Ends_Hs.Pl (8 * J + Q2 / 4).Bits (Q2 mod 4)))));
+            Plucker_Bits (Sel (8 * J + Q), Q4);
+            Rp := (X => Sel (8 * J + Q), E => Last_Elem, Bits => Q4);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Sel_Pluck_Ok
+                      (Rp, Ends_Hs.Sl (Max_Blocks - 1, 8 * J + Q).S, Cx)));
+            ST.Lemma_Pl_Put (Ends_Hs, Nb, Cx, 8 * J + Q, J, Rp);
+            Ends_Hs := ST.Pl_Put (Ends_Hs, 8 * J + Q, Rp);
+            for R in 0 .. 3 loop
+               pragma Loop_Invariant (Ok and then Pows /= null);
+               pragma Loop_Invariant
+                 (All_Valid (Hj)
+                  and then (for all I in Q4'Range => CV.Valid (Q4 (I))));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    (if E.St = CE.Running then
+                       (for all Q2 in 0 .. 4 * Q + R - 1 =>
+                          CV.Same_Value
+                            (Hj (Q2),
+                             Ends_Hs.Pl (8 * J + Q2 / 4).Bits (Q2 mod 4)))));
+               Hj (4 * Q + R) := Q4 (R);
+            end loop;
+         end loop;
+         for Q in 0 .. 31 loop
+            pragma Loop_Invariant (Ok and then Pows /= null);
+            pragma Loop_Invariant (All_Valid (Hj));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Max_Blocks)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Max_Blocks, 0)
+                    and then ST.Pl_Upto (Ends_Hs, Cx, 8 * J + 8)
+                    and then ST.Eq_Upto (Ends_Hs, Cx, J, Q)
+                    and then
+                    (for all P in Sel_Index =>
+                       CV.Same_Value
+                         (Sel (P), Ends_Hs.Sl (Max_Blocks - 1, P).S))
+                    and then
+                    (for all Q2 in Gadgets.Bit_Index =>
+                       CV.Same_Value
+                         (Hj (Q2),
+                          Ends_Hs.Pl (8 * J + Q2 / 4).Bits (Q2 mod 4)))));
+            Assert_Eq (Hj (Q), Var (NX + W_E + (7 - J) * 32 + Q));
+            Re := (Hb => Hj (Q), Eq => Last_AEq);
+            ST.Lemma_Eq_Put (Ends_Hs, Nb, Cx, J, Q, Re);
+            Ends_Hs := ST.Eq_Put (Ends_Hs, J, Q, Re);
+         end loop;
+         ST.Lemma_Eq_Next (Ends_Hs, Cx, J);
+      end Hash_Word;
+
+      --  assert_zero_padding, flatsha256_circuit.h 267 to 278, block I:
+      --  Want, vleq (nb, I), then for each byte, veq (byte, 0) and
+      --  assert_implies (Want, it).
+      procedure Pad_Block (I : Natural)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then All_Valid (Nb)
+                 and then I < Max_Blocks
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Zb_Upto (Ends_Zt, Nb, Cx, I)
+                    and then ST.Pd_Upto (Ends_Zt, Cx, I, 0))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Zb_Upto (Ends_Zt, Nb, Cx, I + 1)
+                    and then ST.Pd_Upto (Ends_Zt, Cx, I + 1, 0)))
+      is
+         Want, Zr : Value;
+         Bv       : Byte_Bits;
+         R        : Pad_Rec :=
+           (A  => [others => CV.Zero_Value], Z => No_Veq,
+            W | Zr => CV.Zero_Value,
+            Im => (NA => No_Not, O => No_Or, A1 => No_A1,
+                   VNA | VT => CV.Zero_Value))
+         with Ghost => Proof_Only;
+      begin
+         Vleq (Nb, Unsigned_64 (I), Want);
+         ST.Lemma_Zb_Put
+           (Ends_Zt, Nb, Cx, I, (Q => Last_Vleq, Want => Want));
+         Ends_Zt := ST.Zb_Put (Ends_Zt, I, (Q => Last_Vleq, Want => Want));
+         for J in 0 .. 63 loop
+            pragma Loop_Invariant (Ok and then CV.Valid (Want));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Zb_Upto (Ends_Zt, Nb, Cx, I + 1)
+                    and then ST.Pd_Upto (Ends_Zt, Cx, I, J)
+                    and then CV.Same_Value (Want, Ends_Zt.Bk (I).Want)));
+            Byte_At (64 * I + J, Bv);
+            Veq (Bv, 0, Zr);
+            R := (A  => Bv, Z => Last_Veq, W => Want, Zr => Zr,
+                  Im => R.Im);
+            Assert_Implies (Want, Zr);
+            R.Im := Last_Imp;
+            ST.Lemma_Pd_Put (Ends_Zt, Nb, Cx, I, J, R);
+            Ends_Zt := ST.Pd_Put (Ends_Zt, I, J, R);
+         end loop;
+         ST.Lemma_Pd_Next (Ends_Zt, Cx, I);
+      end Pad_Block;
+
+      --  find_len, flatsha256_circuit.h 286 to 293, block I: Isblk, veq
+      --  (nb, I + 1), then the bits of the length bytes of the block,
+      --  times Isblk, added into Ln.
+      procedure Len_Block (I : Natural; Ln : in out Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then All_Valid (Nb)
+                 and then Ln'First = 0 and then Ln'Last = 63
+                 and then All_Valid (Ln) and then I < Max_Blocks
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, I)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, I, 0)
+                    and then
+                    (for all J in Len_Bit =>
+                       CV.Same_Value
+                         (Ln (J),
+                          Before (Ends_Lg.Ln (Natural'Max (I, 1) - 1, J).S,
+                                  I))))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then All_Valid (Ln)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, I + 1)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, I + 1, 0)
+                    and then
+                    (for all J in Len_Bit =>
+                       CV.Same_Value (Ln (J), Ends_Lg.Ln (I, J).S))))
+      is
+         Bv          : Byte_Bits;
+         Isblk, T, S : Value;
+         R           : Len_Rec :=
+           (Tm => CE.No_Times, Ib | Bv | T | Pv | S => CV.Zero_Value)
+         with Ghost => Proof_Only;
+      begin
+         Veq (Nb, Unsigned_64 (I + 1), Isblk);
+         ST.Lemma_Lb_Put
+           (Ends_Lg, Nb, Cx, I, (Q => Last_Veq, Isblk => Isblk));
+         Ends_Lg := ST.Lb_Put (Ends_Lg, I, (Q => Last_Veq, Isblk => Isblk));
+         for J in 0 .. 63 loop
+            pragma Loop_Invariant
+              (Ok and then All_Valid (Ln) and then CV.Valid (Isblk));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, I + 1)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, I, J)
+                    and then CV.Same_Value (Isblk, Ends_Lg.Bk (I).Isblk)
+                    and then
+                    (for all J2 in Len_Bit =>
+                       (if J2 >= J then
+                          CV.Same_Value
+                            (Ln (J2),
+                             Before
+                               (Ends_Lg.Ln (Natural'Max (I, 1) - 1, J2).S,
+                                I))))
+                    and then
+                    (for all J2 in Len_Bit =>
+                       (if J2 < J then
+                          CV.Same_Value (Ln (J2), Ends_Lg.Ln (I, J2).S)))));
+            Byte_At (64 * I + 63 - J / 8, Bv);
+            Land (Isblk, Bv (J mod 8), T);
+            R := (Ib => Isblk, Bv => Bv (J mod 8), Tm => CE.Last_Times,
+                  T  => T, Pv => Ln (J), S => T);
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    CV.Same_Value
+                      (R.Pv,
+                       (if I = 0 then CV.Zero_Value
+                        else Ends_Lg.Ln (I - 1, J).S))));
+            Lor_Exclusive (Ln (J), T, S);
+            R.S := S;
+            Ln (J) := S;
+            pragma Assert
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    Len_Ok (R, Ends_Lg.Bk (I).Isblk,
+                            (if I = 0 then CV.Zero_Value
+                             else Ends_Lg.Ln (I - 1, J).S),
+                            I, J, Cx)));
+            ST.Lemma_Ln_Put (Ends_Lg, Nb, Cx, I, J, R);
+            Ends_Lg := ST.Ln_Put (Ends_Lg, I, J, R);
+         end loop;
+         ST.Lemma_Ln_Next (Ends_Lg, Cx, I);
+      end Len_Block;
+
+      --  extract_vind, mdoc_hash.h 299 to 312: bits 0 to 2 and 15 to 63
+      --  of the length asserted zero.
+      procedure Vind_Checks (Ln : Bit_Vector)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept
+                 and then Ln'First = 0 and then Ln'Last = 63
+                 and then All_Valid (Ln)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, Max_Blocks, 0)
+                    and then ST.Vd_Upto (Ends_Lg, Cx, 0)
+                    and then
+                    (for all J in Len_Bit =>
+                       CV.Same_Value
+                         (Ln (J), Ends_Lg.Ln (Max_Blocks - 1, J).S)))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, Max_Blocks, 0)
+                    and then ST.Vd_Upto (Ends_Lg, Cx, 64)))
+      is
+         R : Vind_Rec := (X => CV.Zero_Value, A => CE.No_Done)
+         with Ghost => Proof_Only;
+      begin
+         for J in 0 .. 63 loop
+            pragma Loop_Invariant (Ok);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, Max_Blocks, 0)
+                    and then ST.Vd_Upto (Ends_Lg, Cx, J)
+                    and then
+                    (for all J2 in Len_Bit =>
+                       CV.Same_Value
+                         (Ln (J2), Ends_Lg.Ln (Max_Blocks - 1, J2).S))));
+            if J < 3 or else J >= 15 then
+               Assert0 (Ln (J));
+               R := (X => Ln (J), A => CE.Last_Assert);
+               ST.Lemma_Vd_Put (Ends_Lg, Nb, Cx, J, R);
+               Ends_Lg := ST.Vd_Put (Ends_Lg, J, R);
+            else
+               ST.Lemma_Vd_Put (Ends_Lg, Nb, Cx, J, R);
+            end if;
+         end loop;
+      end Vind_Checks;
+
+      --  Chain: assert_hash, flatsha256_circuit.h 236 to 262. The bits
+      --  of the selected state are those of pluck, without the assertions
+      --  that each is a bit (ADR 0095).
+      procedure Hash_Ends
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Pows /= null
+                 and then All_Valid (Nb)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Pows /= null
+                 and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Max_Blocks)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Max_Blocks, 0)
+                    and then ST.Pl_Upto (Ends_Hs, Cx, 64)
+                    and then ST.Eq_Upto (Ends_Hs, Cx, 8, 0)))
+      is
+         Sel : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
+      begin
+         ST.Lemma_Hs_Start (Ends_Hs, Nb, Cx);
+         for Bk in 0 .. Max_Blocks - 1 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then All_Valid (Sel));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Bk)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Bk, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       (if Bk > 0 then
+                          CV.Same_Value
+                            (Sel (P), Ends_Hs.Sl (Bk - 1, P).S)))));
+            Select_Block (Bk, Sel);
+         end loop;
+         for J in 0 .. 7 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then All_Valid (Sel));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Sb_Upto (Ends_Hs, Nb, Cx, Max_Blocks)
+                    and then ST.Sl_Upto (Ends_Hs, Cx, Max_Blocks, 0)
+                    and then ST.Pl_Upto (Ends_Hs, Cx, 8 * J)
+                    and then ST.Eq_Upto (Ends_Hs, Cx, J, 0)
+                    and then
+                    (for all P in Sel_Index =>
+                       CV.Same_Value
+                         (Sel (P), Ends_Hs.Sl (Max_Blocks - 1, P).S))));
+            Hash_Word (J, Sel);
+         end loop;
+      end Hash_Ends;
+
+      --  Zero_Tail: assert_zero_padding, flatsha256_circuit.h 267 to 278.
+      procedure Zero_Ends
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then All_Valid (Nb)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Zb_Upto (Ends_Zt, Nb, Cx, Max_Blocks)
+                    and then ST.Pd_Upto (Ends_Zt, Cx, Max_Blocks, 0)))
+      is
+      begin
+         ST.Lemma_Zt_Start (Ends_Zt, Nb, Cx);
+         for I in 0 .. Max_Blocks - 1 loop
+            pragma Loop_Invariant (Ok);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Zb_Upto (Ends_Zt, Nb, Cx, I)
+                    and then ST.Pd_Upto (Ends_Zt, Cx, I, 0)));
+            Pad_Block (I);
+         end loop;
+      end Zero_Ends;
+
+      --  Length: find_len, flatsha256_circuit.h 282 to 296, then the
+      --  checks of extract_vind, mdoc_hash.h 299 to 312.
+      procedure Length_Ends
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then All_Valid (Nb)),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, Max_Blocks, 0)
+                    and then ST.Vd_Upto (Ends_Lg, Cx, 64)))
+      is
+         Ln : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
+      begin
+         ST.Lemma_Lg_Start (Ends_Lg, Nb, Cx);
+         for I in 0 .. Max_Blocks - 1 loop
+            pragma Loop_Invariant (Ok and then All_Valid (Ln));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Wit and then Chain_Kept and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    ST.Lb_Upto (Ends_Lg, Nb, Cx, I)
+                    and then ST.Ln_Upto (Ends_Lg, Cx, I, 0)
+                    and then ST.Vd_Upto (Ends_Lg, Cx, 0)
+                    and then
+                    (for all J in Len_Bit =>
+                       CV.Same_Value
+                         (Ln (J),
+                          Before (Ends_Lg.Ln (Natural'Max (I, 1) - 1, J).S,
+                                  I)))));
+            Len_Block (I, Ln);
+         end loop;
+         Length_Bits (Ln);
+         Vind_Checks (Ln);
+      end Length_Ends;
+
+      --  The bits of byte Q of message word I of block Bk, stored into
+      --  Bl.W (I) (assert_message, flatsha256_circuit.h 192 to 221).
+      --  Apart from Run's body, so that its provers see only the ports
+      --  of the words and not the facts of the run before them.
+      procedure Message_Byte (Bk, I, Q : Natural)
+      with Pre  =>
+              (Proof_Only =>
+                 CE.Context_Ok (Cx)
+                 and then Bk < Max_Blocks and then I <= 15 and then Q <= 3
+                 and then Ok and then Pows /= null and then Block_Ok (Bl)
+                 and then Wit
+                 and then Shape_Kept and then Words_Upto (Bk, 0, 0)
+                 and then W_Ports (Bl.W, Shape.Tw, Bk, I)
+                 and then
+                 (for all J in 0 .. 8 * Q - 1 =>
+                    CV.Same_Value (Bl.W (I) (J), Msg_Port (Bk, I) (J)))),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Pows /= null and then Block_Ok (Bl)
+                 and then Wit
+                 and then Shape_Kept and then Words_Upto (Bk, 0, 0)
+                 and then W_Ports (Bl.W, Shape.Tw, Bk, I)
+                 and then
+                 (for all J in 0 .. 8 * Q + 7 =>
+                    CV.Same_Value (Bl.W (I) (J), Msg_Port (Bk, I) (J))))
+      is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", G1_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Kept_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Unpack_Elem_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Word_Rec_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Tw_Upto);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Hw_Upto);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Same_Word);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sc_Upto);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Rd_Upto);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
+      begin
+         Byte_At (64 * Bk + 4 * I + 3 - Q, BB);
+         for T in 0 .. 7 loop
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl)
+               and then All_Valid (BB));
+            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, 0));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 W_Ports (Bl.W, Shape.Tw, Bk, I)
+                 and then
+                 (for all J in 0 .. 7 =>
+                    CV.Same_Value
+                      (BB (J), Byte_Val (64 * Bk + 4 * I + 3 - Q, J)))
+                 and then
+                 (for all J in 0 .. 8 * Q + T - 1 =>
+                    CV.Same_Value (Bl.W (I) (J), Msg_Port (Bk, I) (J))));
+            Bl.W (I) (8 * Q + T) := BB (T);
+         end loop;
+      end Message_Byte;
+
+      --  The record of word I of the state before block Bk, put into
+      --  Shape. Apart from Run's body, so that its provers see only the
+      --  records of the words and not the facts of the block's loops.
+      procedure H0_Next (Bk, I : Natural)
+      with Ghost => Proof_Only,
+           Pre  =>
+              CE.Context_Ok (Cx) and then Bl /= null
+              and then Bk in 1 .. Max_Blocks - 1 and then I <= 7
+              and then Shape_Kept and then Words_Upto (Bk, 0, I)
+              and then W_Ports (Bl.W, Shape.Tw, Bk, 16)
+              and then
+              (for all I2 in 0 .. I - 1 =>
+                 Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2)))
+              and then Same_Word (Bl.H0 (I), Last_Word.W)
+              and then
+              (if E.St = CE.Running then
+                 Word_Rec_Ok (Last_Word, H1_El (Bk - 1, I), Shape.G1, Cx)),
+           Post =>
+              Shape_Kept and then Words_Upto (Bk, 0, I + 1)
+              and then W_Ports (Bl.W, Shape.Tw, Bk, 16)
+              and then
+              (for all I2 in 0 .. I =>
+                 Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2)))
+      is
+      begin
+         Lemma_Hw_Put (Shape.Hw, Shape.G1, Cx, Bk, I, Last_Word);
+         Lemma_H0_Port_Put (Bl.H0, Shape.Hw, Bk, I, Last_Word);
+         Lemma_Rd_Hw_Put
+           (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, I, Last_Word);
+         Lemma_Fn_Hw_Put
+           (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I, Last_Word);
+         Shape.Hw := Hw_Put (Shape.Hw, Bk, I, Last_Word);
+      end H0_Next;
+
+      --  The clauses of the blocks, from the records every block kept.
+      --  Apart from Run's body, so that its provers see Chain_Kept alone
+      --  and not the facts of the end of the run.
+      procedure Close_Blocks
+      with Ghost => Proof_Only,
+           Pre  => CE.Context_Ok (Cx) and then Chain_Kept,
+           Post =>
+              (if E.St = CE.Running then
+                 Shape_Bits (Shape, Cx) and then Shape_G1 (Shape, Cx)
+                 and then Shape_Words (Shape, Cx)
+                 and then Shape_Sched (Shape, Cx)
+                 and then Shape_Rounds (Shape, Cx)
+                 and then Shape_Final (Shape, Cx))
+      is
+      begin
+         Lemma_Words_Done (Shape, Cx);
+      end Close_Blocks;
    begin
       --  Bits (X, W): each bit input asserted a bit (Logic::input,
       --  logic.h 976 to 980).
@@ -2515,185 +3188,58 @@ package body Catalogue_Hash is
                     and then
                     (for all J in 0 .. 8 * Q - 1 =>
                        CV.Same_Value (Bl.W (I) (J), Msg_Port (Bk, I) (J))));
-               Byte_At (64 * Bk + 4 * I + 3 - Q, BB);
-               for T in 0 .. 7 loop
-                  pragma Loop_Invariant
-                    (Ok and then Pows /= null and then Block_Ok (Bl)
-                     and then All_Valid (BB));
-                  pragma Loop_Invariant (Proof_Only => Wit);
-                  pragma Loop_Invariant
-                    (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, 0));
-                  pragma Loop_Invariant
-                    (Proof_Only =>
-                       W_Ports (Bl.W, Shape.Tw, Bk, I)
-                       and then
-                       (for all J in 0 .. 7 =>
-                          CV.Same_Value
-                            (BB (J),
-                             Byte_Val (64 * Bk + 4 * I + 3 - Q, J)))
-                       and then
-                       (for all J in 0 .. 8 * Q + T - 1 =>
-                          CV.Same_Value
-                            (Bl.W (I) (J), Msg_Port (Bk, I) (J))));
-                  Bl.W (I) (8 * Q + T) := BB (T);
-               end loop;
+               Message_Byte (Bk, I, Q);
             end loop;
             Lemma_Same_Word_Intro (Bl.W (I), Msg_Port (Bk, I));
          end loop;
+         --  The invariants at the end of the body, so that after the
+         --  last word they state what Transform requires.
          for I in 0 .. 7 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant
-              (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, I));
-            pragma Loop_Invariant
-              (Proof_Only =>
-                 W_Ports (Bl.W, Shape.Tw, Bk, 16)
-                 and then
-                 (for all I2 in 0 .. I - 1 =>
-                    Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2))));
             if Bk = 0 then
                Lemma_Words_Start (Shape.Tw, Shape.Hw, Shape.G1, Cx);
                Vbit (Unsigned_64
                        (Sha256.Initial_State (Sha256.Word_Index (I))),
                      Bl.H0 (I));
+               pragma Assert (Proof_Only => Block_Ok (Bl));
                Lemma_Same_Word_Intro (Bl.H0 (I), H0_Port (Shape.Hw, Bk, I));
             else
                Word_Of (Trace_El (Bk - 1, 1408 + 8 * I), Bl.H0 (I));
+               pragma Assert (Proof_Only => Block_Ok (Bl));
                pragma Assert
                  (Proof_Only =>
                     H1_El (Bk - 1, I) = Trace_El (Bk - 1, 1408 + 8 * I));
                Last_Word := (U => Last_Unpack, W => Bl.H0 (I));
                Lemma_Word_Rec_Intro
                  (Last_Word, H1_El (Bk - 1, I), Shape.G1, Cx);
-               Lemma_Hw_Put (Shape.Hw, Shape.G1, Cx, Bk, I, Last_Word);
                Lemma_Same_Word_Refl (Last_Word.W);
-               Lemma_H0_Port_Put (Bl.H0, Shape.Hw, Bk, I, Last_Word);
-               Lemma_Rd_Hw_Put
-                 (Shape.Rd, Shape.Tw, Shape.Hw, Cx, Bk, I, Last_Word);
-               Lemma_Fn_Hw_Put
-                 (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, I, Last_Word);
-               Shape.Hw := Hw_Put (Shape.Hw, Bk, I, Last_Word);
+               H0_Next (Bk, I);
             end if;
+            pragma Loop_Invariant
+              (Ok and then Pows /= null and then Block_Ok (Bl));
+            pragma Loop_Invariant (Proof_Only => Wit);
+            pragma Loop_Invariant
+              (Proof_Only => Shape_Kept and then Words_Upto (Bk, 0, I + 1));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 W_Ports (Bl.W, Shape.Tw, Bk, 16)
+                 and then
+                 (for all I2 in 0 .. I =>
+                    Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2))));
          end loop;
          Transform (Bk, Bl);
       end loop;
 
-      --  Chain: assert_hash, flatsha256_circuit.h 236 to 262. The bits of
-      --  the selected state are those of pluck, without the assertions
-      --  that each is a bit (ADR 0095).
+      --  The end of the run: Chain, Zero_Tail and Length, with their
+      --  records, put into Shape with those of the blocks.
       Count_Bits (Nb);
-      declare
-         Sel : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
-         Bt : Value;
-         Hj : Word;
-      begin
-         for Bk in 0 .. Max_Blocks - 1 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl)
-               and then All_Valid (Sel) and then All_Valid (Nb));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Chain_Kept);
-            Veq (Nb, Unsigned_64 (Bk + 1), Bt);
-            for I in 0 .. 7 loop
-               pragma Loop_Invariant
-                 (Ok and then Pows /= null and then Block_Ok (Bl)
-                  and then All_Valid (Sel) and then All_Valid (Nb)
-                  and then CV.Valid (Bt));
-               pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Chain_Kept);
-               Select_Word (Bt, Bk, I, Sel);
-            end loop;
-         end loop;
-         for J in 0 .. 7 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl)
-               and then All_Valid (Sel) and then All_Valid (Nb));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Chain_Kept);
-            Hj := [others => CV.Zero_Value];
-            for Q in 0 .. 7 loop
-               pragma Loop_Invariant
-                 (Ok and then Pows /= null and then Block_Ok (Bl)
-                  and then All_Valid (Sel) and then All_Valid (Nb)
-                  and then All_Valid (Hj));
-               pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Chain_Kept);
-               Plucker_Bits (Sel (8 * J + Q), B4);
-               for R in 0 .. 3 loop
-                  pragma Loop_Invariant
-                    (Ok and then Pows /= null and then Block_Ok (Bl)
-                     and then All_Valid (Sel) and then All_Valid (Nb)
-                     and then All_Valid (Hj)
-                     and then (for all I in B4'Range => CV.Valid (B4 (I))));
-                  pragma Loop_Invariant (Proof_Only => Wit);
-                  pragma Loop_Invariant (Proof_Only => Chain_Kept);
-                  Hj (4 * Q + R) := B4 (R);
-               end loop;
-            end loop;
-            for Q in 0 .. 31 loop
-               pragma Loop_Invariant
-                 (Ok and then Pows /= null and then Block_Ok (Bl)
-                  and then All_Valid (Sel) and then All_Valid (Nb)
-                  and then All_Valid (Hj));
-               pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Chain_Kept);
-               Assert_Eq (Hj (Q), Var (NX + W_E + (7 - J) * 32 + Q));
-            end loop;
-         end loop;
-      end;
-
-      --  Zero_Tail: assert_zero_padding, flatsha256_circuit.h 267 to 278.
-      declare
-         Want, Zr : Value;
-      begin
-         for I in 0 .. Max_Blocks - 1 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl)
-               and then All_Valid (Nb));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Chain_Kept);
-            Vleq (Nb, Unsigned_64 (I), Want);
-            for J in 0 .. 63 loop
-               pragma Loop_Invariant
-                 (Ok and then Pows /= null and then Block_Ok (Bl)
-                  and then All_Valid (Nb) and then CV.Valid (Want));
-               pragma Loop_Invariant (Proof_Only => Wit);
-               pragma Loop_Invariant (Proof_Only => Chain_Kept);
-               Byte_At (64 * I + J, BB);
-               Veq (BB, 0, Zr);
-               Assert_Implies (Want, Zr);
-            end loop;
-         end loop;
-      end;
-
-      --  Length: find_len, flatsha256_circuit.h 282 to 296, then the
-      --  checks of extract_vind, mdoc_hash.h 299 to 312.
-      declare
-         Ln : Bit_Vector (0 .. 63) := [others => Bit (False)];
-      begin
-         for I in 0 .. Max_Blocks - 1 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl)
-               and then All_Valid (Nb) and then All_Valid (Ln));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Chain_Kept);
-            Length_Block (I, Nb, Ln);
-         end loop;
-         Length_Bits (Ln);
-         for J in 0 .. 63 loop
-            pragma Loop_Invariant
-              (Ok and then Pows /= null and then Block_Ok (Bl)
-               and then All_Valid (Ln));
-            pragma Loop_Invariant (Proof_Only => Wit);
-            pragma Loop_Invariant (Proof_Only => Chain_Kept);
-            if J < 3 or else J >= 15 then
-               Assert0 (Ln (J));
-            end if;
-         end loop;
-      end;
-
-      Lemma_Words_Done (Shape, Cx);
+      Hash_Ends;
+      Zero_Ends;
+      Length_Ends;
+      Close_Blocks;
+      ST.Lemma_Ends_Put (Shape, Nb, Ends_Hs, Ends_Zt, Ends_Lg, Cx);
+      Shape :=
+        (Shape with delta Nb => Nb, Hs => Ends_Hs, Zt => Ends_Zt,
+                          Lg => Ends_Lg);
       Free (Bl);
       Free (Pows);
    end Run;
@@ -3828,8 +4374,8 @@ package body Catalogue_Hash is
    -- Lemma_S_Ports_Next --
    ------------------------
 
-   --  Equal values are Same_Value: "=" on the coefficients is not the
-   --  provers' equality (run 93), Lemma_Same bridges it term by term.
+   --  Equal values are Same_Value: Lemma_Same gives Same from "=" term
+   --  by term. A proved fact in SPARK that rests on T6, not a bridge.
    procedure Lemma_Eq_Same_Value (A, B : CVG.Value)
    with Ghost => Proof_Only, Global => null,
         Pre  => A = B,
@@ -3846,7 +4392,7 @@ package body Catalogue_Hash is
       end loop;
    end Lemma_Eq_Same_Value;
 
-   --  Same_Word across "=" on either side.
+   --  Same_Word across "=" on either side; rests on T6 likewise.
    procedure Lemma_Same_Word_Eq (A, B, C, D : Word)
    with Ghost => Proof_Only, Global => null,
         Pre  => A = B and then Same_Word (B, C) and then C = D,
@@ -4488,6 +5034,83 @@ package body Catalogue_Hash is
       end if;
    end Lemma_Add_Hi_Cells;
 
+   --  The three cells of the node at (I0, I1) in the merged table, each
+   --  in its own lemma, so that each proof unfolds Add_Merge at one
+   --  cell only. A and B stand for the other two cells; Add_Node_Ok is
+   --  hidden, so that a cell is replaced as a term.
+   procedure Lemma_Node_Top
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C, A, B : Add_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Add_Node_Ok (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0), A, B,
+                       Cx)
+          = Add_Node_Ok (C, A, B, Cx)
+          and then CVG.Same_Value
+                     (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0).R,
+                      C.R);
+
+   procedure Lemma_Node_Top
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C, A, B : Add_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      null;
+   end Lemma_Node_Top;
+
+   procedure Lemma_Node_Lo
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C, A, B : Add_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Add_Node_Ok (A, Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0), B,
+                       Cx)
+          = Add_Node_Ok (A, Lo (Im) (I0), B, Cx);
+
+   procedure Lemma_Node_Lo
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C, A, B : Add_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+   begin
+      null;
+   end Lemma_Node_Lo;
+
+   procedure Lemma_Node_Hi
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C, A, B : Add_Cell;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then I0 < Im and then Im < I1,
+        Post =>
+          Add_Node_Ok (A, B, Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+                       Cx)
+          = Add_Node_Ok (A, B, Hi (I1) (Im), Cx);
+
+   procedure Lemma_Node_Hi
+     (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C, A, B : Add_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+      Row : constant Add_Row := Add_Set (Hi (I1), I0, C);
+   begin
+      --  Row I1 of the merge is Hi's with C at column I0; Im is not I0.
+      --  One definition per step: the merge's row, then the row's cell.
+      pragma Assert (Im /= I0 and then not (I1 <= Im));
+      pragma Assert
+        (Add_Node_Ok (A, B, Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
+                      Cx)
+         = Add_Node_Ok (A, B, Row (Im), Cx));
+      pragma Assert
+        (Add_Node_Ok (A, B, Row (Im), Cx)
+         = Add_Node_Ok (A, B, Hi (I1) (Im), Cx));
+   end Lemma_Node_Hi;
+
    procedure Lemma_Add_Node_Cells
      (Lo, Hi : Add_Table; I0, Im, I1 : Red_Pos; C : Add_Cell;
       Cx : CE.Context)
@@ -4502,34 +5125,22 @@ package body Catalogue_Hash is
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Add_Merge);
+      M10 : constant Add_Cell := Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0);
+      M0  : constant Add_Cell := Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0);
+      M1  : constant Add_Cell := Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im);
    begin
-      --  A cell at a time, as in Lemma_Add_Hi_Cells.
+      --  A cell at a time, each from its lemma.
+      Lemma_Node_Top (Lo, Hi, I0, Im, I1, C, M0, M1, Cx);
+      Lemma_Node_Lo (Lo, Hi, I0, Im, I1, C, C, M1, Cx);
+      Lemma_Node_Hi (Lo, Hi, I0, Im, I1, C, C, Lo (Im) (I0), Cx);
       pragma Assert
-        (Add_Node_Ok
-           (Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (I0),
-            Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
-            Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
-         = Add_Node_Ok
-             (C, Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
-              Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx));
+        (Add_Node_Ok (M10, M0, M1, Cx) = Add_Node_Ok (C, M0, M1, Cx));
       pragma Assert
-        (Add_Node_Ok
-           (C, Add_Merge (Lo, Hi, I0, Im, I1, C) (Im) (I0),
-            Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im), Cx)
-         = Add_Node_Ok
-             (C, Lo (Im) (I0), Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
-              Cx));
-      --  Row I1 of the merge is Hi's with C at column I0; Im is not I0.
-      pragma Assert (Im /= I0);
+        (Add_Node_Ok (C, M0, M1, Cx) = Add_Node_Ok (C, Lo (Im) (I0), M1, Cx));
       pragma Assert
-        (Add_Node_Ok
-           (C, Lo (Im) (I0), Add_Merge (Lo, Hi, I0, Im, I1, C) (I1) (Im),
-            Cx)
-         = Add_Node_Ok
-             (C, Lo (Im) (I0), Add_Set (Hi (I1), I0, C) (Im), Cx));
-      pragma Assert
-        (Add_Node_Ok
-           (C, Lo (Im) (I0), Add_Set (Hi (I1), I0, C) (Im), Cx)
+        (Add_Node_Ok (C, Lo (Im) (I0), M1, Cx)
          = Add_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx));
    end Lemma_Add_Node_Cells;
 
@@ -5364,7 +5975,15 @@ package body Catalogue_Hash is
          R.Walk.Outcome := Chk.Walk_Refused;
       else
          R.Walk.Outcome := Chk.Accepted;
-         if K.NL = P.Last_Layer + 1 and then P.Ninput in 1 .. 2 ** 22 then
+         --  The catalogue only for the hash relation's layout of the
+         --  inputs: Input_Count of them, the first Public_Count public.
+         --  The theorem's evaluation (Evaluated_Ok) takes that layout;
+         --  a header that declares another, with the same terms, would
+         --  be accepted by the templates but read otherwise by the
+         --  protocol.
+         if K.NL = P.Last_Layer + 1 and then P.Ninput = Input_Count
+           and then P.Npublic = Public_Count
+         then
             Check_Built (P.all, K.all, R.Catalogue);
             R.Catalogue_Run := True;
          end if;

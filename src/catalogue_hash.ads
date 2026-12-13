@@ -18,9 +18,11 @@
 --  the registered circuit or the theorem fail to prove; it could not
 --  make a false statement about the circuit.
 --
---  Proof status: free of run-time errors (Silver). The witness that
---  Check's postcondition gives on acceptance comes with it (ADR 0095,
---  the theorem).
+--  Proof status: free of run-time errors (Silver), and Check's
+--  postcondition, the witness it gives on acceptance (ADR 0095, the
+--  theorem). The lemmas at V are Gold, over Lean lemmas where they use
+--  G1 (Lemma_Is_Bit_At, register row L3). The theorem that uses the
+--  witness is Catalogue_Hash.Theorem. Partition catalogue.
 
 pragma SPARK_Mode (On);
 
@@ -1061,6 +1063,17 @@ package Catalogue_Hash is
    No_Lt_Cell : constant Lt_Cell :=
      (VX | VNA | E0 | L0 | E1 | L1 | VT | Eq | Lt => CVG.Zero_Value,
       NE | NA => No_Not, TE | TL => CE.No_Times)
+   with Ghost => Proof_Only;
+
+   No_Veq : constant Veq_Rec :=
+     (B  => [others => CVG.Zero_Value],
+      Tb => [others => [others => No_Eq_Cell]])
+   with Ghost => Proof_Only;
+
+   No_Vleq : constant Vleq_Rec :=
+     (B  => [others => CVG.Zero_Value],
+      Tb => [others => [others => No_Lt_Cell]],
+      VT => CVG.Zero_Value, N => No_Not)
    with Ghost => Proof_Only;
 
    -------------------------------------------------------------------
@@ -2684,6 +2697,118 @@ package Catalogue_Hash is
 
    type Final_Recs is array (Block_Index, State_Word) of Final_Rec;
 
+   --  The end of the run, after the blocks: assert_hash,
+   --  assert_zero_padding, find_len and the checks of extract_vind. A
+   --  record per instance, so that the clauses Chain, Zero_Tail and
+   --  Length can be read from the facts at V (Catalogue_Hash.Chain,
+   --  Catalogue_Hash.Tail).
+
+   --  Chain, assert_hash (flatsha256_circuit.h 236 to 262). For block
+   --  Bk, the selector Bt, veq (nb, Bk + 1).
+   type Sel_Bk_Rec is record
+      Q  : Veq_Rec;
+      Bt : CVG.Value;
+   end record;
+
+   --  Element P of the selected state (word P / 8, its element P mod 8)
+   --  after block Bk: the selector (Bt) times the element of block Bk's
+   --  h1 (Tm, the product M), added to the sum after the block before
+   --  (Pv), giving S. For block 0, S is M. Each record keeps the values
+   --  its instance read, the same values as its ports (Same_Value).
+   subtype Sel_Index is Natural range 0 .. 63;
+
+   type Sel_Rec is record
+      Tm           : CE.Times_Rec;
+      Bt, M, Pv, S : CVG.Value;
+   end record;
+
+   --  The selected element P (X) plucked, and its four bits.
+   type Sel_Pluck is record
+      X    : CVG.Value;
+      E    : Elem_Rec;
+      Bits : Bit_Vector (0 .. 3);
+   end record;
+
+   type Sel_Bk_Recs is array (Block_Index) of Sel_Bk_Rec;
+   type Sel_Recs is array (Block_Index, Sel_Index) of Sel_Rec;
+   type Sel_Plucks is array (Sel_Index) of Sel_Pluck;
+
+   --  Bit Q of word J of the selected state (Hb) asserted equal to bit
+   --  32 (7 - J) + Q of e: the state in reverse byte order (259).
+   type E_Eq_Rec is record
+      Hb : CVG.Value;
+      Eq : AEq_Rec;
+   end record;
+
+   type E_Eqs is array (State_Word, Gadgets.Bit_Index) of E_Eq_Rec;
+
+   type Hash_Recs is record
+      Bk : Sel_Bk_Recs;
+      Sl : Sel_Recs;
+      Pl : Sel_Plucks;
+      Eq : E_Eqs;
+   end record;
+
+   --  Zero_Tail, assert_zero_padding (267 to 278). For block I, Want,
+   --  vleq (nb, I); for byte J of the block, its bits A, Zr, veq (A, 0),
+   --  and assert_implies (W, Zr), W the block's Want.
+   type Pad_Bk_Rec is record
+      Q    : Vleq_Rec;
+      Want : CVG.Value;
+   end record;
+
+   subtype Block_Byte is Natural range 0 .. 63;
+
+   type Pad_Rec is record
+      A     : Bit8;
+      Z     : Veq_Rec;
+      W, Zr : CVG.Value;
+      Im    : Imp_Rec;
+   end record;
+
+   type Pad_Bk_Recs is array (Block_Index) of Pad_Bk_Rec;
+   type Pad_Recs is array (Block_Index, Block_Byte) of Pad_Rec;
+
+   type Zero_Recs is record
+      Bk : Pad_Bk_Recs;
+      Pd : Pad_Recs;
+   end record;
+
+   --  Length, find_len (282 to 296). For block I, Isblk, veq (nb,
+   --  I + 1); for bit J of the length, bit J mod 8 of the block's byte
+   --  63 - J / 8 (Bv), times the block's Isblk (Ib) (Tm, the product T),
+   --  added to the bit after the block before (Pv), giving S.
+   type Len_Bk_Rec is record
+      Q     : Veq_Rec;
+      Isblk : CVG.Value;
+   end record;
+
+   subtype Len_Bit is Natural range 0 .. 63;
+
+   type Len_Rec is record
+      Ib, Bv   : CVG.Value;
+      Tm       : CE.Times_Rec;
+      T, Pv, S : CVG.Value;
+   end record;
+
+   type Len_Bk_Recs is array (Block_Index) of Len_Bk_Rec;
+   type Len_Recs is array (Block_Index, Len_Bit) of Len_Rec;
+
+   --  extract_vind (mdoc_hash.h 299 to 312): bits 0 to 2 and 15 to 63 of
+   --  the length (X) asserted zero.
+   type Vind_Rec is record
+      X : CVG.Value;
+      A : CE.Assert_Done;
+   end record;
+
+   type Vind_Recs is array (Len_Bit) of Vind_Rec;
+
+   type Length_Recs is record
+      Bk : Len_Bk_Recs;
+      Ln : Len_Recs;
+      Vd : Vind_Recs;
+   end record;
+
    type Shape_State is record
       Bits : Bit_Recs;
       G1   : G1_Recs;
@@ -2692,6 +2817,10 @@ package Catalogue_Hash is
       Sc   : Sched_Recs;
       Rd   : Round_Recs;
       Fn   : Final_Recs;
+      Nb   : Bit8;         --  the bits of nb, as the run reads them
+      Hs   : Hash_Recs;
+      Zt   : Zero_Recs;
+      Lg   : Length_Recs;
    end record;
 
    --  The ports of a block's words, fixed by the layout: the word of 32
@@ -2935,21 +3064,6 @@ package Catalogue_Hash is
        and then Same_Word (R.Oa, Tw (Bk, 49 + 2 * T).W))
    with Ghost => Proof_Only, Global => null;
 
-   --  The state after round T at its ports: the state before it shifted,
-   --  with the new e and the new a of the round's record. Apart from
-   --  Round_Step's body, where the provers did not reach it (run 83).
-   procedure Lemma_S_Ports_Next
-     (S  : Word_Array; R : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs;
-      Bk : Block_Index; T : Round_Index)
-   with Ghost => Proof_Only, Global => null,
-        Pre  => S'First = 0 and then S'Last = 7
-                and then Round_Ports (R, Tw, Hw, Bk, T)
-                and then S (1) = R.Sv (0) and then S (2) = R.Sv (1)
-                and then S (3) = R.Sv (2) and then S (5) = R.Sv (4)
-                and then S (6) = R.Sv (5) and then S (7) = R.Sv (6)
-                and then S (4) = R.Oe and then S (0) = R.Oa,
-        Post => S_Ports (S, Tw, Hw, Bk, T + 1);
-
    function Round_Ok
      (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
       T  : Round_Index; Cx : CE.Context) return Boolean
@@ -3132,7 +3246,32 @@ package Catalogue_Hash is
       Hw   => [others => [others => No_Word_Rec]],
       Sc   => [others => [others => No_Sched_Rec]],
       Rd   => [others => [others => No_Round_Rec]],
-      Fn   => [others => [others => No_Final_Rec]])
+      Fn   => [others => [others => No_Final_Rec]],
+      Nb   => [others => CVG.Zero_Value],
+      Hs   =>
+        (Bk => [others => (Q => No_Veq, Bt => CVG.Zero_Value)],
+         Sl => [others => [others =>
+                  (Tm => CE.No_Times, Bt | M | Pv | S => CVG.Zero_Value)]],
+         Pl => [others =>
+                  (X    => CVG.Zero_Value, E => No_G1.E,
+                   Bits => [others => CVG.Zero_Value])],
+         Eq => [others => [others =>
+                  (Hb => CVG.Zero_Value,
+                   Eq => (VT => CVG.Zero_Value, A => CE.No_Done))]]),
+      Zt   =>
+        (Bk => [others =>
+                  (Q    => No_Vleq, Want => CVG.Zero_Value)],
+         Pd => [others => [others =>
+                  (A  => [others => CVG.Zero_Value], Z => No_Veq,
+                   W | Zr => CVG.Zero_Value,
+                   Im => (NA => No_Not, O => No_Or, A1 => No_A1,
+                          VNA | VT => CVG.Zero_Value))]]),
+      Lg   =>
+        (Bk => [others => (Q => No_Veq, Isblk => CVG.Zero_Value)],
+         Ln => [others => [others =>
+                  (Tm => CE.No_Times,
+                   Ib | Bv | T | Pv | S => CVG.Zero_Value)]],
+         Vd => [others => (X => CVG.Zero_Value, A => CE.No_Done)]))
    with Ghost => Proof_Only;
 
    --  Bits: each bit input asserted a bit (Logic::input, logic.h 976
@@ -3190,10 +3329,138 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
+   --  The end of the run. nb's bits are its inputs.
+   function Nb_Ok (Nb : Bit8) return Boolean
+   is (for all T in 0 .. 7 =>
+         CVG.Same_Value (Nb (T), CVG.Var (Public_Count + W_Count + T)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  Chain: the selectors, the sums, the plucks and the assertions.
+   function Sel_Bk_Ok
+     (R : Sel_Bk_Rec; Nb : Bit8; Bk : Block_Index; Cx : CE.Context)
+      return Boolean
+   is (Veq_Ok (R.Q, Nb, Interfaces.Unsigned_64 (Bk + 1), R.Bt, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Sel_Ok
+     (R  : Sel_Rec; Bt, Prev : CVG.Value; Bk : Block_Index;
+      P  : Sel_Index; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (R.Bt, Bt)
+       and then
+       And_Ok (R.Tm, R.Bt, Elem_Var (H1_El (Bk, P / 8) + P mod 8), R.M, Cx)
+       and then
+       (if Bk = 0 then CVG.Same_Value (R.S, R.M)
+        else CVG.Model_Fits and then CVG.Same_Value (R.Pv, Prev)
+             and then CVG.Is_Sum (R.S, R.Pv, R.M)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Sel_Pluck_Ok
+     (R : Sel_Pluck; S : CVG.Value; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (R.X, S)
+       and then
+       Elem_Ok (R.E, R.X, True, Gadgets.Bits.Interpolate, R.Bits, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function E_Eq_Ok
+     (R : E_Eq_Rec; Pl : Sel_Plucks; J : State_Word;
+      Q : Gadgets.Bit_Index; Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (R.Hb, Pl (8 * J + Q / 4).Bits (Q mod 4))
+       and then
+       AEq_Ok (R.Eq, R.Hb, CVG.Var (Public_Count + W_E + 32 * (7 - J) + Q),
+               Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Shape_Chain (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Nb_Ok (Sh.Nb)
+       and then
+       (for all Bk in Block_Index => Sel_Bk_Ok (Sh.Hs.Bk (Bk), Sh.Nb, Bk, Cx))
+       and then
+       (for all Bk in Block_Index =>
+          (for all P in Sel_Index =>
+             Sel_Ok (Sh.Hs.Sl (Bk, P), Sh.Hs.Bk (Bk).Bt,
+                     (if Bk = 0 then CVG.Zero_Value
+                      else Sh.Hs.Sl (Bk - 1, P).S),
+                     Bk, P, Cx)))
+       and then
+       (for all P in Sel_Index =>
+          Sel_Pluck_Ok (Sh.Hs.Pl (P), Sh.Hs.Sl (Max_Blocks - 1, P).S, Cx))
+       and then
+       (for all J in State_Word =>
+          (for all Q in Gadgets.Bit_Index =>
+             E_Eq_Ok (Sh.Hs.Eq (J, Q), Sh.Hs.Pl, J, Q, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Zero_Tail: for each block, nb <= I, and for each of its bytes, the
+   --  byte zero and the implication.
+   function Pad_Ok
+     (R : Pad_Rec; Want : CVG.Value; I : Block_Index; J : Block_Byte;
+      Cx : CE.Context) return Boolean
+   is ((for all T in 0 .. 7 =>
+          CVG.Same_Value (R.A (T), Byte_Val (64 * I + J, T)))
+       and then Veq_Ok (R.Z, R.A, 0, R.Zr, Cx)
+       and then CVG.Same_Value (R.W, Want)
+       and then Imp_Ok (R.Im, R.W, R.Zr, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Shape_Zero (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Nb_Ok (Sh.Nb)
+       and then
+       (for all I in Block_Index =>
+          Vleq_Ok (Sh.Zt.Bk (I).Q, Sh.Nb, Interfaces.Unsigned_64 (I),
+                   Sh.Zt.Bk (I).Want, Cx))
+       and then
+       (for all I in Block_Index =>
+          (for all J in Block_Byte =>
+             Pad_Ok (Sh.Zt.Pd (I, J), Sh.Zt.Bk (I).Want, I, J, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Length: for each block, whether it is block nb, and each bit of
+   --  the length added in; then the bits extract_vind asserts zero.
+   function Len_Ok
+     (R : Len_Rec; Isblk, Prev : CVG.Value; I : Block_Index; J : Len_Bit;
+      Cx : CE.Context) return Boolean
+   is (CVG.Same_Value (R.Bv, Byte_Val (64 * I + 63 - J / 8, J mod 8))
+       and then CVG.Same_Value (R.Ib, Isblk)
+       and then And_Ok (R.Tm, R.Ib, R.Bv, R.T, Cx)
+       and then CVG.Same_Value (R.Pv, Prev)
+       and then Xor_Ok (R.Pv, R.T, R.S))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   function Shape_Length (Sh : Shape_State; Cx : CE.Context) return Boolean
+   is (Nb_Ok (Sh.Nb)
+       and then
+       (for all I in Block_Index =>
+          Veq_Ok (Sh.Lg.Bk (I).Q, Sh.Nb, Interfaces.Unsigned_64 (I + 1),
+                  Sh.Lg.Bk (I).Isblk, Cx))
+       and then
+       (for all I in Block_Index =>
+          (for all J in Len_Bit =>
+             Len_Ok (Sh.Lg.Ln (I, J), Sh.Lg.Bk (I).Isblk,
+                     (if I = 0 then CVG.Zero_Value
+                      else Sh.Lg.Ln (I - 1, J).S),
+                     I, J, Cx)))
+       and then
+       (for all J in Len_Bit =>
+          (if J < 3 or else J >= 15 then
+             CVG.Same_Value (Sh.Lg.Vd (J).X, Sh.Lg.Ln (Max_Blocks - 1, J).S)
+             and then CE.Done_Ok (Sh.Lg.Vd (J).A, Sh.Lg.Vd (J).X, Cx))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
    function Run_Shape (Sh : Shape_State; Cx : CE.Context) return Boolean
    is (Shape_Bits (Sh, Cx) and then Shape_G1 (Sh, Cx)
        and then Shape_Words (Sh, Cx) and then Shape_Sched (Sh, Cx)
-       and then Shape_Rounds (Sh, Cx) and then Shape_Final (Sh, Cx))
+       and then Shape_Rounds (Sh, Cx) and then Shape_Final (Sh, Cx)
+       and then Shape_Chain (Sh, Cx) and then Shape_Zero (Sh, Cx)
+       and then Shape_Length (Sh, Cx))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
@@ -3323,8 +3590,10 @@ package Catalogue_Hash is
           (if St = Accepted then Witness_Valid (P, K, Cx, CE.Run, Shape)));
 
    --  The two checks on two files, as longfellow_check_circuit runs
-   --  them: the walk (Circuit_Check), then, when it accepts, the
-   --  catalogue's check. Catalogue_Run says whether the second ran.
+   --  them: the walk (Circuit_Check), then, when it accepts and the
+   --  circuit's header declares the relation's layout of the inputs
+   --  (Input_Count inputs, Public_Count of them public), the catalogue's
+   --  check. Catalogue_Run says whether the second ran.
    type File_Result is record
       Walk          : Circuit_Check_GF2_128.Result;
       Catalogue_Run : Boolean;

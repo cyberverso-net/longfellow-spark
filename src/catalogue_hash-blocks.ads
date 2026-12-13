@@ -21,8 +21,10 @@
 --  Nothing here is trusted and nothing executes: every subprogram is a
 --  ghost lemma.
 --
---  Proof status: every lemma proved (Silver; the lemmas have no
---  run-time checks of their own beyond their contracts).
+--  Proof status: every lemma proved, Gold over Lean lemmas: through
+--  Lemma_Unpack_At (Gadgets.Bits.Lemma_Unpack, G1, register row L3)
+--  and Sha256.Trace.Netlist.Gadget.Lemma_Block (G3, row L4). Partition
+--  catalogue-clauses; docs/guide/10-certified-circuits.md, Section 3.9.
 
 pragma SPARK_Mode (On);
 
