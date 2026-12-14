@@ -650,7 +650,7 @@ Two things widen the trust and must be looked for:
 
 A row of the Lean correspondence page, both sides as they are written. The fact: the first input of a circuit is the public constant 1 ([A6.1](00-primer-cryptography.md#a61-a-check-written-as-arithmetic)).
 
-Upstream's Lean, at 7bf8a6b (`formal/lfzk-v1/LfzkV1/ConcreteCircuit.lean`, line 470):
+Upstream's Lean, at fde2947a (`formal/lfzk-v1/LfzkV1/ConcreteCircuit.lean`, line 471):
 
 ```lean
 def OneWire (pub : Fin c.ninp → F) : Prop := ∀ h : 0 < c.ninp, pub ⟨0, h⟩ = 1
@@ -717,8 +717,8 @@ ADR 0091 sets a rule for this project's Lean lemmas: no `native_decide` counts a
 
 Upstream's evidence does not meet that rule, and the difference must be stated.
 
-- **`native_decide` in upstream's results.** Upstream's audit finds no `sorry` and no extra axiom of its own. But its numerical results, the steps that compute the bound of 115 bits, use `native_decide`. So the security level carries the trust of Lean's compiler, beyond its kernel.
-- **The ECDSA theorem.** At the commit read (7bf8a6b), upstream's theorems on its ECDSA circuit hold only vacuously on real keys: a hypothesis compares points in a way no real public key satisfies, so the theorem is true but says nothing. A fix is under review upstream (its issue 224). The Lean correspondence page explains it and will be reread when the fix is merged.
+- **`native_decide` in upstream's results.** Upstream's audit finds no `sorry` and no extra axiom of its own. Its 125-bit soundness theorem uses only the standard axioms, but takes as a hypothesis that the version 7 parameter rows are valid, and upstream proves that validity with `native_decide`. So the security level, applied to the version 7 rows, carries the trust of Lean's compiler, beyond its kernel.
+- **The ECDSA theorem.** At the commit read (fde2947a), upstream's theorems on its ECDSA circuit hold only vacuously on real keys: a hypothesis compares points in a way no real public key satisfies, so the theorem is true but says nothing. A fix is under review upstream (its issue 224). The Lean correspondence page explains it and will be reread when the fix is merged.
 
 So an evaluator should read upstream's Lean results as strong evidence for the protocol, with two marked weaknesses, and not as evidence that already meets the stricter rule this project sets for itself.
 

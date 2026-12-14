@@ -4,6 +4,8 @@
 
 Accepted (2026-10-29, at the merge of pull request #51; proposed 2026-10-29, between M2 and the memory milestone of Phase D).
 
+Note of 14 December 2026 (#215), on the Lean reference. The Lean reference moves from 7bf8a6b to fde2947a (28 November 2026), upstream's main at this date. The 116-bit result this record names is replaced upstream by a 125-bit knowledge soundness result and a zero-knowledge result for the four v7 geometries, whose hypotheses upstream shows not vacuous by toy instances ([the Lean correspondence](../guide/lean-correspondence.md), which keeps the facts of 7bf8a6b in its section on the earlier reference). The specification and the pin of the code and the interoperability, d5e6be7, are unchanged.
+
 ## Date
 
 2026-10-29
