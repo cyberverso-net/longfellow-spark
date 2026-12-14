@@ -12,11 +12,11 @@ One recomputation of a hash by a cheating prover in the hope of a favourable cha
 
 ### Bits of security
 
-A probability of failure of at most 2^-k gives k bits of security. Upstream's bound, (1 + N + tA) / 2^115, gives about 115 bits, less the logarithm of the number of attempts. ([A3.4](00-primer-cryptography.md#a34-bits-of-security), [A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee))
+A probability of failure of at most 2^-k gives k bits of security. Upstream's bound, (N + tA) / 2^125, gives about 125 bits, less the logarithm of the number of attempts. ([A3.4](00-primer-cryptography.md#a34-bits-of-security), [A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee))
 
 ### Certificate
 
-Three senses, kept apart. (1) Upstream's **Lean certificate**: its theorems of soundness at 115 bits for the version 7 configuration, proved under hypotheses whose joint satisfiability is not established. (2) A **certificate for a circuit**, the untrusted data that the planned checker of ADR 0091 will check against a registered circuit. (3) An **X.509 certificate** of the issuer's key, which this project does not read: trust in the issuer's key is the relying party's. ([A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee), [A1.5](00-primer-cryptography.md#a15-what-stays-outside))
+Three senses, kept apart. (1) Upstream's **Lean certificate**: its theorem of soundness at 125 bits for the version 7 configuration, whose hypotheses a toy instance shows can hold together; that the deployed system meets them is not proved. (2) A **certificate for a circuit**, the untrusted data that the planned checker of ADR 0091 will check against a registered circuit. (3) An **X.509 certificate** of the issuer's key, which this project does not read: trust in the issuer's key is the relying party's. ([A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee), [A1.5](00-primer-cryptography.md#a15-what-stays-outside))
 
 Aliases: "Lean certificate" (ADR 0089, chapter 9 Section 6).
 
@@ -56,13 +56,13 @@ See: [Relation](#relation), [Conditions for certifying the circuit](#conditions-
 
 ### Imitation
 
-In upstream's zero-knowledge theorem, a proof produced without the secret by a program that receives only the public statement and the zero pattern; the Lean correspondence page calls that program the simulator. No one making at most 2^115 queries to the Merkle tree's hash can tell it from a real proof, except with probability 2^-127. ([A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee), [A12.2](00-primer-cryptography.md#a122-the-curious-verifier))
+In upstream's zero-knowledge theorem, a proof produced without the secret by a program that receives only the public statement and the zero pattern; the Lean correspondence page calls that program the simulator. No one making Q queries to the Merkle tree's hash after the proof can tell it from a real proof, except with probability Q / 2^256 + 2^-360. ([A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee), [A12.2](00-primer-cryptography.md#a122-the-curious-verifier))
 
 See: [Zero pattern](#zero-pattern).
 
 ### Negligible
 
-A probability so small that it can be ignored in practice, below any bound that matters for the system's use; for the version 7 row, about 2^-115 per attempt of a cheating prover. ([A1.1](00-primer-cryptography.md#a11-the-situation), [A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee))
+A probability so small that it can be ignored in practice, below any bound that matters for the system's use; for the version 7 row, about 2^-125 per attempt of a cheating prover, by upstream's theorem, whose hypotheses are not shown for the deployed system. ([A1.1](00-primer-cryptography.md#a11-the-situation), [A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee))
 
 ### Outside the proofs
 
@@ -106,7 +106,7 @@ See: [Statement](#statement), [Hypothesis of the relation](#hypothesis-of-the-re
 
 ### Soundness
 
-That a false statement is accepted only with negligible probability. A theorem of upstream, for the version 7 row, at about 115 bits, under hypotheses whose joint satisfiability is not established. ([A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee), [A12.1](00-primer-cryptography.md#a121-the-cheating-prover))
+That a false statement is accepted only with negligible probability. A theorem of upstream, for the version 7 row, at about 125 bits, under hypotheses that a toy instance shows can hold together; that the deployed system meets them is not proved. ([A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee), [A12.1](00-primer-cryptography.md#a121-the-cheating-prover))
 
 See: [Extraction](#extraction), [Bits of security](#bits-of-security).
 
@@ -944,7 +944,7 @@ One of the stages of the proof of age on the [system map](system-map.md): PS1 to
 
 ### The pin
 
-The commit of upstream's code this project follows, d5e6be7; upstream's Lean is read at 7bf8a6b. ([A1.2](00-primer-cryptography.md#a12-the-object-certified))
+The commit of upstream's code this project follows, d5e6be7; upstream's Lean is read at fde2947a. ([A1.2](00-primer-cryptography.md#a12-the-object-certified))
 
 ### Upstream
 

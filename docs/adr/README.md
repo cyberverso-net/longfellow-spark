@@ -99,3 +99,4 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0093](0093-the-checker-model.md) | The circuit checker's model: meanings over declared variables, facts computed from the circuit, the certificate as a hint | Accepted, amended by 0094 | 2026-11-26 |
 | [0094](0094-the-certificate-without-hints.md) | The certificate without hints: the walk finds each pair's slot | Accepted | 2026-11-28 |
 | [0095](0095-the-catalogue.md) | The catalogue: upstream's gadgets as templates, matched by bounded unfolding | Accepted | 2026-11-29 |
+| [0096](0096-the-lean-reference-at-fde2947a.md) | The Lean reference moves to upstream's fde2947a | Accepted | 2026-12-14 |

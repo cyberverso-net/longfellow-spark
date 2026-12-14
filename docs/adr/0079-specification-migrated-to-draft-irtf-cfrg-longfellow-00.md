@@ -4,6 +4,8 @@
 
 Accepted (2026-10-29, at the merge of pull request #51; proposed 2026-10-29, between M2 and the memory milestone of Phase D).
 
+Note of 14 December 2026 (#215): the Lean reference moves from 7bf8a6b to fde2947a, [ADR 0096](0096-the-lean-reference-at-fde2947a.md).
+
 ## Date
 
 2026-10-29
