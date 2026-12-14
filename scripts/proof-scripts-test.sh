@@ -3,8 +3,8 @@
 #  trees. Run by the lint step of make check; needs only git, and runs
 #  remote-check.sh --digest with a stand-in for gh, so no network.
 #  - partitions-check: a body with no spec that is not a subunit is a
-#    unit, and must be in a partition; a separate body is not one; a
-#    generic spec is not one.
+#    unit, and must be in a partition; a separate body is not one, with
+#    or without a context clause before it; a generic spec is not one.
 #  - The proof inputs (ADR 0088) count the assignments of the arrays of
 #    flags that a gnatprove line expands: a change to partition_flags
 #    changes the SPARK digest, so no ancestor's proof is reused.
@@ -26,31 +26,36 @@ printf 'package P is\n   procedure S;\nend P;\n' > "$T/tree/src/p.ads"
 printf 'package body P is\n   procedure S is separate;\nend P;\n' > "$T/tree/src/p.adb"
 printf -- '--  A subunit.\n\nseparate (P)\nprocedure S is\nbegin\n   null;\nend S;\n' > "$T/tree/src/p-s.adb"
 printf 'generic\npackage G is\nend G;\n' > "$T/tree/src/g.ads"
+printf 'package Q is\n   procedure S;\nend Q;\n' > "$T/tree/src/q.ads"
+printf 'package body Q is\n   procedure S is separate;\nend Q;\n' > "$T/tree/src/q.adb"
+printf -- '--  A subunit with a context clause.\nwith Ada.Text_IO;\nuse Ada.Text_IO;\n\nSEPARATE (Q)\nprocedure S is\nbegin\n   Put_Line ("s");\nend S;\n' > "$T/tree/src/q-s.adb"
 printf -- '--  A library subprogram given as a body alone.\nprocedure Lone is\nbegin\n   null;\nend Lone;\n' > "$T/tree/src/lone.adb"
-printf 'one p\n' > "$T/tree/scripts/prove-partitions.txt"
+printf 'one p q\n' > "$T/tree/scripts/prove-partitions.txt"
 out="$(cd "$T/tree" && scripts/check.sh partitions-check 2>&1)" \
    && fail "partitions-check passed with lone.adb in no partition"
 grep -q '^< lone$' <<< "$out" \
    || fail "partitions-check did not name lone as missing: $out"
-grep -q -E 'p-s|< g$' <<< "$out" \
+grep -q -E 'p-s|q-s|< g$' <<< "$out" \
    && fail "partitions-check required a subunit or a generic: $out"
-printf 'one p lone\n' > "$T/tree/scripts/prove-partitions.txt"
+printf 'one p q lone\n' > "$T/tree/scripts/prove-partitions.txt"
 out="$(cd "$T/tree" && scripts/check.sh partitions-check 2>&1)" \
    || fail "partitions-check refused a complete list: $out"
 
-#  2 and 3. remote-check.sh --digest on a clone of this repository whose
-#  history is cut to one root commit R, its tree that of HEAD with this
-#  tree's scripts, with a
-#  stand-in for gh that says which commits have the status prove.
-git clone -q --shared "$ROOT" "$T/repo" 2> /dev/null || fail "cannot clone"
+#  2 and 3. remote-check.sh --digest on a small repository made here (the
+#  tree this test runs in need not be a git clone: the tree runs of the
+#  proving machine copy it without .git): this tree's project file,
+#  alire.toml, Makefile and scripts, one unit under src/, one root
+#  commit R, and a stand-in for gh that says which commits have the
+#  status prove.
+mkdir -p "$T/repo/scripts" "$T/repo/src"
+cp longfellow_spark.gpr alire.toml Makefile README.md "$T/repo/"
+cp scripts/check.sh scripts/remote-check.sh scripts/prove-partitions.txt "$T/repo/scripts/"
+printf 'package P is\nend P;\n' > "$T/repo/src/p.ads"
 g() { git -C "$T/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+g init -q || fail "cannot make the test repository"
 g config core.hooksPath /dev/null
-#  The scripts under test are this tree's: remote-check.sh works from
-#  the repository it lives in.
-cp "$ROOT/scripts/remote-check.sh" "$ROOT/scripts/check.sh" "$T/repo/scripts/"
-g add scripts/remote-check.sh scripts/check.sh
-R="$(g commit-tree -m root "$(g write-tree)")"
-g checkout -q -f --detach "$R" || fail "cannot check out the root"
+{ g add -A && g commit -q -m root; } || fail "cannot commit the test repository"
+R="$(g rev-parse HEAD)"
 mkdir -p "$T/bin"
 #  The stand-in: the combined status of the commit in $PROVED gives the
 #  status prove success; its list of statuses, as if prove were on a

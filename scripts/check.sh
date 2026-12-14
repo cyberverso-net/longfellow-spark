@@ -206,6 +206,16 @@ do_prove_partition() {
 #  generic, or a body with no spec that is not a subunit: a library
 #  subprogram may be given as a body alone, while a separate body
 #  (its first line of code "separate (Parent)") belongs to its parent.
+#  Whether a body is a subunit or a library unit: the first line, past
+#  comments and the context clause (with, use, pragma), that starts with
+#  "separate (" or with the unit's own keyword. A body where neither is
+#  found counts as a unit, so that the check asks for it.
+subunit_or_unit() {
+   awk '{ l = tolower($0) }
+        l ~ /^[[:space:]]*separate[[:space:]]*\(/ { print "subunit"; exit }
+        l ~ /^[[:space:]]*(private[[:space:]]+)?(procedure|function|package|task|protected|generic)([[:space:]]|$)/ { print "unit"; exit }' "$1"
+}
+
 do_partitions_check() {
    header "partitions-check: $partitions against src/"
    local expected listed status=0 f
@@ -217,8 +227,7 @@ do_partitions_check() {
                  for f in src/*.adb; do
                     [ -e "$f" ] || continue
                     if [ ! -e "${f%.adb}.ads" ] \
-                          && ! grep -q -i -E '^[[:space:]]*separate[[:space:]]*\(' \
-                             <<< "$(awk '!/^[[:space:]]*(--.*)?$/ { print; exit }' "$f")"; then
+                          && [ "$(subunit_or_unit "$f")" != subunit ]; then
                        basename "$f" .adb
                     fi
                  done; } | sort)
