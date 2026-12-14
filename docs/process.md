@@ -141,6 +141,9 @@ every release tag, every milestone close, and once a week on `main`, started on 
 03:00 by a scheduled job on the maintainer's machine (`scripts/weekly-proof.plist`, a
 launchd agent that runs `--full origin/main`); the run is detached on the machine and its
 status is posted on the head of `main` when it ends.
+The job was installed and loaded on 14 December 2026, its first run on Monday 21 December;
+it was not installed before, although its file was in the repository from 9 November 2026,
+so until then no weekly proof from scratch ran.
 
 ## The proving machine
 
