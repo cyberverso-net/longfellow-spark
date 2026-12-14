@@ -149,6 +149,7 @@ def refused(d, status):
 
 
 check(refused({(1,): 1, (2,): 1}, "claim_mismatch"), "no declared variable")
+check(refused({(): 1}, "claim_mismatch"), "a constant difference")
 check(refused({(1,) * 17 + (4,): 1}, "claim_too_deep"),
       "degree 19 after substituting v4")
 saved = B.MAX_SUBSTITUTIONS
@@ -161,6 +162,24 @@ check(B.unfold(C, {(5,): 1, (1, 2, 3): 1}, E.st, "t") == 2,
 # Every occurrence is one substitution: v4 v4 - x1 x1 x2 x2.
 check(B.unfold(C, {(4, 4): 1, (1, 1, 2, 2): 1}, E.st, "t") == 1,
       "a square is one substitution")
+
+# 10a. The capacity of a pass counts the terms carried unchanged and the
+#      terms that cancel. v4 + x1 x2 + x3, v4 substituted first: x1 x2
+#      cancels and x3 is carried, two terms in the pass, so a capacity
+#      of 1 refuses it and a capacity of 2 gives x3.
+C, E = fresh()
+saved = B.MAX_TERMS
+B.MAX_TERMS = 1
+try:
+    B.substitute(C, {(4,): 1, (1, 2): 1, (3,): 1}, 4, E.st, "t")
+    ok = False
+except B.Refused as r:
+    ok = r.args[0] == "claim_too_large"
+check(ok, "a carried term over the capacity")
+B.MAX_TERMS = 2
+got = B.substitute(C, {(4,): 1, (1, 2): 1, (3,): 1}, 4, E.st, "t")
+check(got == {(3,): 1}, f"within the capacity: {got}")
+B.MAX_TERMS = saved
 
 # 11. A binding whose claim the check would refuse falls back to none.
 C, E = fresh()

@@ -239,14 +239,17 @@ def substitute(C, p, u, st, label):
         for m, c in p.items():
             if u not in m:
                 out[m] = out.get(m, 0) ^ c
-                continue
-            i = m.index(u)
-            rest = m[:i] + m[i + 1:]
-            for fm, fc in f:
-                if len(rest) + len(fm) > MAX_DEGREE:
-                    raise Refused("claim_too_deep")
-                mm = tuple(sorted(rest + fm))
-                out[mm] = out.get(mm, 0) ^ mul(c, fc)
+            else:
+                i = m.index(u)
+                rest = m[:i] + m[i + 1:]
+                for fm, fc in f:
+                    if len(rest) + len(fm) > MAX_DEGREE:
+                        raise Refused("claim_too_deep")
+                    mm = tuple(sorted(rest + fm))
+                    out[mm] = out.get(mm, 0) ^ mul(c, fc)
+            # The capacity counts every term of the pass, a carried one
+            # and one whose coefficient cancelled included, as
+            # Catalogue_Polynomials.Add_Term does.
             if len(out) > MAX_TERMS:
                 raise Refused("claim_too_large")
         st.note("max_transient", len(out), label)
@@ -264,7 +267,8 @@ def unfold(C, d, st, label):
             return k
         if k == MAX_SUBSTITUTIONS:
             raise Refused("too_many_substitutions")
-        h = max(z for m in d for z in m)
+        # A difference that is only a constant has no variable at all.
+        h = max((z for m in d for z in m), default=-1)
         if h < C.ninput or h >= C.nvar:
             raise Refused("claim_mismatch")
         d = substitute(C, d, h, st, label)
