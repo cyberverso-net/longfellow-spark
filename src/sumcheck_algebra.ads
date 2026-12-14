@@ -191,6 +191,13 @@ package Sumcheck_Algebra is
      Ghost => Proof_Only, Global => null,
      Post  => Same (A - B, A + Neg (B));
 
+   --  The wrappers are the field's operations: for the units that
+   --  read a value of the instance as an element of the field.
+   procedure Lemma_Ops_Def (A, B : Element) with
+     Ghost => Proof_Only, Global => null,
+     Post  => Same (A + B, F."+" (A, B)) and then Same (A * B, F."*" (A, B))
+              and then Same (Neg (A), F.Neg (A));
+
    --  Their consequences, for the bodies here and for the prover. The
    --  instance sees the wrappers only, so the contracts of the field
    --  stay out of these proofs.

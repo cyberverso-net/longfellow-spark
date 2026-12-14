@@ -152,8 +152,22 @@ scripts/remote-check.sh --collect     # picks up that run later, if the terminal
 scripts/remote-check.sh --digest      # the proof inputs of HEAD for each prover, the digests, the proved ancestor of each
 scripts/remote-check.sh --full        # the proof from scratch even when the inputs are unchanged
 scripts/remote-check.sh --tree prove  # the working tree as it is, any target, posts nothing
+REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree build prove-partition PARTITION=catalogue  # the same, with the results cache
 scripts/remote-check.sh --tree-collect  # picks up a tree run later, if the terminal was closed
 ```
+
+A tree run may use a results cache, on request (`REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree ...`). GNATprove keeps in a directory of the machine the results of each subprogram and each prover's answer on each goal. An entry is missed when the generated text of the subprogram, or of the goal, changes. That happens for the subprograms of the unit that changed and for those of the units that see a changed declaration; the others are taken from the cache. It exists to shorten development runs of a large unit.
+
+Four cases were tested on 11 December 2026, during #222, each with a change made only in the copied tree:
+
+1. A contract: the postcondition of a lemma of `Sha256.Trace.Netlist.Gadget` changed. The checks of `Catalogue_Hash.Blocks` that rely on it were proved again and failed.
+2. A visible expression function: `H_Words` of the same unit changed. The check of `Catalogue_Hash.Blocks` that reads it was proved again and failed.
+3. A body that no other unit sees: the body of a lemma of the Gadget changed. Every check of `Catalogue_Hash.Blocks` was taken from the cache.
+4. The body of a generic unit: a body of `Catalogue_Polynomials` changed, its instance `Catalogue_Polynomials_GF2_128` unchanged. The instance's check was proved again and failed.
+
+No case returned an old result for a changed check. Whether the key also covers the provers' limits was not tested. The rule that makes it unnecessary: the cache is emptied whenever the prover settings or the toolchain change. `prove-partition` keeps beside the cache a record of the package `Prove` of the project, its own gnatprove flags and the versions and paths of GNAT, gnatprove, Why3 and each prover, compares it at the start of each run, and on a difference, or on a cache with no record, empties the cache and says so in the log. A cache made before its record existed is adopted only by the author's decision, when the settings and the toolchain are known not to have changed since it began: `REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree proof-cache-adopt` writes the record with the same code that later compares it, keeps the entries, and refuses when a record exists.
+
+A run with the cache is not a proof that counts: its log says "proof cache: on", and a slice of work is called proved only on a run from scratch or on the gate. `make check` and the commit modes never use it, and `scripts/check.sh prove` refuses to run with it set. The Why3 session under `obj/` is still deleted before every proof: the session matched old results to checks by its own identifiers and returned stale results three times in stage 4, while the cache matches by the generated text.
 
 No run depends on the connection: the laptop may sleep. The machine keeps the result and shuts itself down; the script reads the result when it next reaches it, and for a pushed commit posts the status. A tree run started while another run holds the machine is refused. Two runs launched at the same moment are not kept apart, so one job at a time is a rule to follow.
 

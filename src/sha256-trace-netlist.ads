@@ -160,8 +160,9 @@ package Sha256.Trace.Netlist is
    function Interpret (H0 : Sha256.State; Block : Bytes_64) return Values with
      Global => null,
      Post   =>
-       (Runtime    => Holds (Interpret'Result, H0, Block),
-        Proof_Only =>
+       (Proof_Only =>
+          Holds (Interpret'Result, H0, Block)
+          and then
           (for all I in Value_Index =>
              Interpret'Result (I) = Expected (H0, Block, I))
           and then

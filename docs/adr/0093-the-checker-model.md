@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-26, with #170, block 3 of the milestone Certified circuits, before its code; proposed the same day from the census of the registered circuits). Amended by [ADR 0094](0094-the-certificate-without-hints.md) (28 November 2026): the hint is withdrawn, and the walk finds each pair's slot by a search, the fallback of "Normal forms computed without a hint" below. The statuses `Wrong_Monomial`, `Duplicate_Slot` and `Hints_Left` go, and `Bad_Hint` becomes `Count_Exceeded`; the certificate carries the slot counts and the gadget instances.
+Accepted (2026-11-26, with #170, block 3 of the milestone Certified circuits, before its code; proposed the same day from the census of the registered circuits). Amended by [ADR 0094](0094-the-certificate-without-hints.md) (28 November 2026): the hint is withdrawn, and the walk finds each pair's slot by a search, the fallback of "Normal forms computed without a hint" below. The statuses `Wrong_Monomial`, `Duplicate_Slot` and `Hints_Left` go, and `Bad_Hint` becomes `Count_Exceeded`; the certificate carries the slot counts and the gadget instances. The threshold for committing the certificate is raised (ADR 0095, 30 November 2026). The figure of about 10 MB in "The certificate's size" was an estimate made before any measurement. The certificate of the registered hash circuit with its bindings measures 12.0 MB (12,016,644 bytes; 3.46 MB as git stores it), and is committed beside the circuit, pinned by its digest. The bound that matters to the tool is the 16 MB of `Mdoc_Cli.Read_File`. Producing the certificate in the gate, a run-length coding of the bindings and a compressed file were measured and rejected in ADR 0095.
 
 ## Date
 

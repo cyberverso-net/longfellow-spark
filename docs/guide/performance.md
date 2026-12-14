@@ -300,7 +300,7 @@ The checker of the certified circuits milestone on the version 7 hash circuit `8
 | `longfellow_check_circuit`: the walk on the circuit and its certificate of slot counts, the two files read and hashed, release build | 3.1 s | 100 MB |
 | `scripts/values-check.py`: the 269,092 assertions of four clauses of the hash relation at two points, in Python | 8 min 5 s | 1.6 GB |
 
-The walk is well inside the expectation of ADR 0091, minutes rather than hours. The values check is a test in Python, not the proved check: it evaluates the circuit's 7.76 million terms at two points without an optimised field. It runs in every gate, the gates that reuse the proofs included.
+The walk is well inside the expectation of ADR 0091, minutes rather than hours. The values check is a test in Python, not the proved check: it evaluates the circuit's 7.76 million terms at two points without an optimised field. It ran in every gate until the catalogue proved the four clauses (#222); it now runs on demand, `make values`.
 
 ## By step
 

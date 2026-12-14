@@ -1,0 +1,4 @@
+#  The circuit files and the certificates are binary data: no text
+#  diff, and the text lints of scripts/check.sh skip them.
+*.lfc2 binary
+*.lfck binary

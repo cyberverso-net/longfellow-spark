@@ -1,6 +1,7 @@
 pragma SPARK_Mode (On);
 
 with Ada.Unchecked_Deallocation;
+with Proof_Levels;
 with Uleb128;
 
 package body Circuit_Certificates is
@@ -65,7 +66,10 @@ package body Circuit_Certificates is
       if St /= Ok then
          return;
       end if;
-      if V /= 2 then
+      if V = 2 then
+         St := Old_Version;
+         return;
+      elsif V /= 3 then
          St := Bad_Version;
          return;
       end if;
@@ -86,6 +90,186 @@ package body Circuit_Certificates is
       NL := V;
    end Header;
 
+   --  The value Prev + d from the zigzag Z of d; Good False when it is
+   --  not in 1 .. Max_Ref.
+   procedure Unzig
+     (Z    : Natural;
+      Prev : Natural;
+      V    : out Natural;
+      Good : out Boolean)
+   with
+     Global => null,
+     Pre    => Z <= Uleb128.Max_Value and then Prev <= Max_Ref,
+     Post   => (if Good then V in 1 .. Max_Ref else V = 0)
+   is
+      D : constant Natural := (if Z mod 2 = 0 then Z / 2 else Z / 2 + 1);
+   begin
+      V := 0;
+      Good := False;
+      if Z mod 2 = 0 then
+         if D <= Max_Ref - Prev and then Prev + D >= 1 then
+            V := Prev + D;
+            Good := True;
+         end if;
+      elsif D < Prev then
+         V := Prev - D;
+         Good := True;
+      end if;
+   end Unzig;
+
+   --  The catalogue's section from Pos: its two counts, and every entry
+   --  read and decoded.
+   procedure Section
+     (B    : Byte_Array;
+      Pos  : in out Natural;
+      NB   : out Natural;
+      NA   : out Natural;
+      St   : out Status)
+   with
+     Global => null,
+     Pre    => B'First = 0 and then Pos <= B'Length,
+     Post   => Pos <= B'Length
+               and then (if St = Ok then
+                           NB <= Max_Bindings and then NA <= Max_Required)
+   is
+      E    : Natural;
+      V    : Natural;
+      Prev : Natural := 0;
+      Good : Boolean;
+   begin
+      NA := 0;
+      St := Ok;
+      Next (B, Pos, NB, St);
+      if St /= Ok then
+         NB := 0;
+         return;
+      end if;
+      if NB > Max_Bindings then
+         NB := 0;
+         St := Too_Many_Bindings;
+         return;
+      end if;
+      for I in 1 .. NB loop
+         Next (B, Pos, E, St);
+         if St /= Ok then
+            return;
+         end if;
+         if E /= 0 then
+            Unzig (E - 1, Prev, V, Good);
+            if not Good then
+               St := Bound_Exceeded;
+               return;
+            end if;
+            Prev := V;
+         end if;
+         pragma Loop_Invariant
+           (St = Ok and then Pos <= B'Length and then Prev <= Max_Ref
+            and then NB <= Max_Bindings);
+      end loop;
+      Next (B, Pos, NA, St);
+      if St /= Ok then
+         NA := 0;
+         return;
+      end if;
+      if NA > Max_Required then
+         NA := 0;
+         St := Too_Many_Bindings;
+         return;
+      end if;
+      Prev := 0;
+      for I in 1 .. NA loop
+         Next (B, Pos, E, St);
+         if St /= Ok then
+            return;
+         end if;
+         Unzig (E, Prev, V, Good);
+         if not Good then
+            St := Bound_Exceeded;
+            return;
+         end if;
+         Prev := V;
+         pragma Loop_Invariant
+           (St = Ok and then Pos <= B'Length and then Prev <= Max_Ref
+            and then NB <= Max_Bindings and then NA <= Max_Required);
+      end loop;
+   end Section;
+
+   --  The same bytes, accepted by Section, stored into K, whose
+   --  discriminants are the counts Section read; the layers and counts
+   --  of K are kept.
+   procedure Fill_Section
+     (B    : Byte_Array;
+      Pos  : in out Natural;
+      K    : in out Certificate;
+      St   : out Status)
+   with
+     Global => null,
+     Pre    => B'First = 0 and then Pos <= B'Length,
+     Post   => (Runtime    => Pos <= B'Length,
+                Proof_Only =>
+                  K.Circuit_Id = K.Circuit_Id'Old
+                  and then K.Layers = K.Layers'Old
+                  and then K.Counts = K.Counts'Old)
+   is
+      E    : Natural;
+      N    : Natural;
+      V    : Natural;
+      Prev : Natural := 0;
+      Good : Boolean;
+   begin
+      St := Ok;
+      Next (B, Pos, N, St);
+      if St /= Ok then
+         return;
+      end if;
+      if N /= K.NB then
+         St := Bound_Exceeded;
+         return;
+      end if;
+      for I in 1 .. K.NB loop
+         Next (B, Pos, E, St);
+         if St /= Ok then
+            return;
+         end if;
+         K.Bindings (I) := 0;
+         if E /= 0 then
+            Unzig (E - 1, Prev, V, Good);
+            if not Good then
+               St := Bound_Exceeded;
+               return;
+            end if;
+            K.Bindings (I) := V;
+            Prev := V;
+         end if;
+         pragma Loop_Invariant
+           (St = Ok and then Pos <= B'Length and then Prev <= Max_Ref);
+      end loop;
+      Next (B, Pos, N, St);
+      if St /= Ok then
+         return;
+      end if;
+      if N /= K.NA then
+         St := Bound_Exceeded;
+         return;
+      end if;
+      Prev := 0;
+      for I in 1 .. K.NA loop
+         Next (B, Pos, E, St);
+         if St /= Ok then
+            return;
+         end if;
+         Unzig (E, Prev, V, Good);
+         if not Good then
+            St := Bound_Exceeded;
+            return;
+         end if;
+         K.Asserts (I) := V;
+         Prev := V;
+         pragma Loop_Invariant
+           (St = Ok and then Pos <= B'Length and then Prev <= Max_Ref);
+      end loop;
+   end Fill_Section;
+
    --  The first pass: the total of wires, every integer read and
    --  bounded, and nothing after the last layer.
    procedure Scan
@@ -93,17 +277,23 @@ package body Circuit_Certificates is
       Start : Natural;
       NL    : Layer_Count;
       NW    : out Natural;
+      NB    : out Natural;
+      NA    : out Natural;
       St    : out Status)
    with
      Global => null,
      Pre    => B'First = 0 and then Start <= B'Length,
-     Post   => (if St = Ok then NW <= Max_All_Wires)
+     Post   => (if St = Ok then
+                  NW <= Max_All_Wires and then NB <= Max_Bindings
+                  and then NA <= Max_Required)
    is
       Pos : Natural := Start;
       W   : Natural;
       C   : Natural;
    begin
       NW := 0;
+      NB := 0;
+      NA := 0;
       St := Ok;
       for I in 1 .. NL loop
          Next (B, Pos, W, St);
@@ -127,8 +317,13 @@ package body Circuit_Certificates is
             pragma Loop_Invariant (St = Ok and then Pos <= B'Length);
          end loop;
          pragma Loop_Invariant
-           (St = Ok and then Pos <= B'Length and then NW <= Max_All_Wires);
+           (St = Ok and then Pos <= B'Length and then NW <= Max_All_Wires
+            and then NB = 0 and then NA = 0);
       end loop;
+      Section (B, Pos, NB, NA, St);
+      if St /= Ok then
+         return;
+      end if;
       if Pos /= B'Length then
          St := Trailing;
       end if;
@@ -197,6 +392,9 @@ package body Circuit_Certificates is
       if St = Ok and then FW /= K.NW then
          St := Bound_Exceeded;
       end if;
+      if St = Ok then
+         Fill_Section (B, Pos, K, St);
+      end if;
    end Fill;
 
    procedure Read
@@ -208,21 +406,25 @@ package body Circuit_Certificates is
       Id  : Bytes_32;
       NL  : Layer_Count;
       NW  : Natural;
+      NB  : Natural;
+      NA  : Natural;
    begin
       K := null;
       Header (B, Pos, Id, NL, St);
       if St /= Ok then
          return;
       end if;
-      Scan (B, Pos, NL, NW, St);
+      Scan (B, Pos, NL, NW, NB, NA, St);
       if St /= Ok then
          return;
       end if;
       K := new Certificate'
-        (NL => NL, NW => NW,
+        (NL => NL, NW => NW, NB => NB, NA => NA,
          Circuit_Id => Id,
          Layers     => [others => (others => 0)],
-         Counts     => [others => 0]);
+         Counts     => [others => 0],
+         Bindings   => [others => 0],
+         Asserts    => [others => 1]);
       Fill (B, Pos, K.all, St);
       if St /= Ok then
          Free (K);

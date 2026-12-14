@@ -7,14 +7,14 @@
 #  script stops at the first failure with a non-zero exit status.
 #
 #  Subcommands: build, prove, prove-partition <name>, partitions-check,
-#  test, cli, vectors, values, lint, all. The proof partitions of the hosted
+#  test, cli, vectors, values, bindings, lint, all. The proof partitions of the hosted
 #  runner are listed in scripts/prove-partitions.txt (ADR 0033).
 
 set -euo pipefail
 
 usage() {
    echo "usage: scripts/check.sh {build|prove|prove-partition <name>|" \
-        "partitions-check|test|cli|vectors|values|lint|lean|lean-source|all|reuse|" \
+        "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|all|reuse|" \
         "reuse-spark|reuse-lean}" >&2
    exit 2
 }
@@ -50,10 +50,88 @@ prove_summary() {
    sed -n '/^Summary of SPARK/,/^max steps/p' obj/development/gnatprove/gnatprove.out
 }
 
+#  The results cache of development runs: when LONGFELLOW_PROOF_CACHE
+#  names a directory, prove-partition gives it to gnatprove, which keeps
+#  there the results of each subprogram and each prover's answer on each
+#  goal; an entry is missed when the generated text of the subprogram or
+#  the goal changed (docs/process.md). Only scripts/remote-check.sh --tree
+#  sets it, and only on request. A proof that counts (make check, the
+#  gate) is always from scratch: prove refuses to run with the variable
+#  set.
+cache_flags=()
+if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+   cache_flags=(--memcached-server="file:$LONGFELLOW_PROOF_CACHE")
+fi
+
+#  The flags of prove-partition's gnatprove, apart from the cache's.
+partition_flags=(-j0 --checks-as-errors=on)
+
+#  The prover settings and the toolchain that the cache's entries were
+#  made with: the package Prove of the project, the flags above, the
+#  versions of GNAT, gnatprove, Why3 and each prover, and their paths.
+cache_settings() {
+   sed -n '/^ *package Prove is/,/^ *end Prove;/p' longfellow_spark.gpr
+   echo "partition flags: ${partition_flags[*]}"
+   alr -n exec -- gnat --version 2>&1 | head -1
+   alr -n exec -- gnatprove --version 2>&1
+}
+
+#  The cache is emptied whenever the prover settings or the toolchain
+#  change: their record is kept beside the cache and compared at the
+#  start of each run. A cache with entries and no record is emptied too,
+#  since what made it is not known.
+cache_check() {
+   local rec="${LONGFELLOW_PROOF_CACHE%/}.settings" cur n
+   cur=$(cache_settings)
+   n=$(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ')
+   if [ -f "$rec" ] && [ "$(cat "$rec")" = "$cur" ]; then
+      echo "proof cache: settings and toolchain as recorded"
+      return
+   fi
+   if [ "$n" -gt 0 ]; then
+      if [ -f "$rec" ]; then
+         echo "proof cache: emptied, $n entries: the prover settings or the toolchain changed:"
+         diff "$rec" <(echo "$cur") | sed 's/^/proof cache:   /' || true
+      else
+         echo "proof cache: emptied, $n entries: no record of the settings and the toolchain they were made with"
+      fi
+      find "$LONGFELLOW_PROOF_CACHE" -mindepth 1 -delete
+   fi
+   echo "$cur" > "$rec"
+   echo "proof cache: settings and toolchain recorded in $rec"
+}
+
+#  Adopt a cache made before its record existed: write the record of the
+#  current settings and toolchain, without emptying the cache. For the
+#  author's decision only, when the settings and the toolchain are known
+#  not to have changed since the cache began. Refuses when a record
+#  exists.
+do_proof_cache_adopt() {
+   local rec
+   if [ -z "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "check.sh: proof-cache-adopt needs LONGFELLOW_PROOF_CACHE" >&2
+      exit 2
+   fi
+   rec="${LONGFELLOW_PROOF_CACHE%/}.settings"
+   header "proof-cache-adopt: $LONGFELLOW_PROOF_CACHE"
+   if [ -e "$rec" ]; then
+      echo "proof cache: a record exists ($rec); nothing adopted" >&2
+      exit 1
+   fi
+   mkdir -p "$LONGFELLOW_PROOF_CACHE"
+   cache_settings > "$rec"
+   echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries kept, record adopted in $rec:"
+   sed 's/^/proof cache:   /' "$rec"
+}
+
 do_prove() {
    #  The prover configuration (provers, step budget, safety timeout) lives
    #  in package Prove of longfellow_spark.gpr, so that a plain gnatprove -P
    #  run and this check prove the same thing.
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "check.sh: prove is a proof that counts and runs from scratch; unset LONGFELLOW_PROOF_CACHE" >&2
+      exit 2
+   fi
    header "prove: gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on"
    clean_session
    alr -n exec -- gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on
@@ -90,16 +168,33 @@ partition_files() {
 }
 
 do_prove_partition() {
-   local name="${1:-}" files
+   local name="${1:-}" files status=0
    if [ -z "$name" ]; then
       usage
    fi
    files=$(partition_files "$name" | tr '\n' ' ')
    header "prove-partition $name: gnatprove -u $files"
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "proof cache: on, $LONGFELLOW_PROOF_CACHE (development run; not a proof that counts)"
+      mkdir -p "$LONGFELLOW_PROOF_CACHE"
+      cache_check
+      echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries before the proof"
+   else
+      echo "proof cache: off (from scratch)"
+   fi
    clean_session
    # shellcheck disable=SC2086
-   alr -n exec -- gnatprove -P longfellow_spark.gpr -j0 --checks-as-errors=on \
-      -u $files
+   alr -n exec -- gnatprove -P longfellow_spark.gpr "${partition_flags[@]}" \
+      ${cache_flags[@]+"${cache_flags[@]}"} -u $files || status=$?
+   #  The cache's count after the proof is recorded whether it passed or
+   #  not.
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "proof cache: $(find "$LONGFELLOW_PROOF_CACHE" -type f | wc -l | tr -d ' ') entries after the proof"
+      echo "proof cache: on (development run; not a proof that counts)"
+   fi
+   if [ "$status" -ne 0 ]; then
+      exit "$status"
+   fi
    prove_summary
    header "prove-partition $name: units analysed"
    grep '^Analyzed\|^in unit' obj/development/gnatprove/gnatprove.out
@@ -146,7 +241,7 @@ do_partitions_check() {
 do_test() {
    header "test: build the harnesses (assertions on)"
    alr -n exec -- gprbuild -P tests/longfellow_spark_tests.gpr -p
-   local harnesses="gf2_128_kat p256_kat q256_kat ecdsa_kat mdoc_parse_kat mdoc_witness_kat sumcheck_kat transcript_kat ligero_kat circuit_kat writer_kat prover_kat fft_kat mdoc_kat gadgets_kat checker_kat"
+   local harnesses="gf2_128_kat p256_kat q256_kat ecdsa_kat mdoc_parse_kat mdoc_witness_kat sumcheck_kat transcript_kat ligero_kat circuit_kat writer_kat prover_kat fft_kat mdoc_kat gadgets_kat checker_kat catalogue_kat"
    local logs status=0 h code
    logs="$(mktemp -d)"
    header "test: $harnesses, concurrently"
@@ -304,8 +399,9 @@ do_cli() {
    cli/bin/first_step_bench --field p256 --circuit $m/${h}_sig.lfc2 --check
    #  The checker's walk on the registered hash circuit with its pinned
    #  certificate (ADR 0094), in the release build; then one changed
-   #  count of the certificate and one changed byte of the circuit, each
-   #  refused (exit status 1).
+   #  count of the certificate, one changed byte of the circuit and the
+   #  certificate in the previous version, 2, without the bindings (ADR
+   #  0095), each refused (exit status 1).
    header "cli: longfellow_check_circuit, the walk on the registered hash circuit"
    local cert=tests/vectors/certificates/${h}_hash.lfck out mut
    out="$(cli/bin/longfellow_check_circuit --field gf2_128 \
@@ -316,8 +412,39 @@ do_cli() {
       exit 1
    fi
    mut="$(mktemp -d)"
-   python3 -I -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[-1] ^= 1; open(sys.argv[2], "wb").write(d)' \
-      "$cert" "$mut/count.lfck"
+   #  The first wire's count of the first layer: after the magic, the
+   #  version, the identifier, the layer count and the layer's wire count
+   #  (one ULEB128 integer each), its low bit flipped.
+   python3 -I -c '
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+p = 4 + 1 + 32
+for _ in range(2):
+    while d[p] >= 0x80:
+        p += 1
+    p += 1
+d[p] ^= 1
+open(sys.argv[2], "wb").write(d)' "$cert" "$mut/count.lfck"
+   #  Version 2: the walk's part alone, the layers read to find where the
+   #  section of bindings starts.
+   python3 -I -c '
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+p = 4
+def nxt():
+    global p
+    v, s = 0, 0
+    while True:
+        b = d[p]; p += 1; v |= (b & 0x7F) << s; s += 7
+        if b < 0x80:
+            return v
+assert nxt() == 3, "the pinned certificate is not version 3"
+p += 32
+for _ in range(nxt()):
+    for _ in range(nxt()):
+        nxt()
+d[4] = 2
+open(sys.argv[2], "wb").write(d[:p])' "$cert" "$mut/old.lfck"
    python3 -I -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[len(d) // 2] ^= 1; open(sys.argv[2], "wb").write(d)' \
       "$m/${h}_hash.lfc2" "$mut/circuit.lfc2"
    status=0
@@ -334,6 +461,38 @@ do_cli() {
       echo "cli: a changed byte of the circuit is not refused (exit $status)" >&2
       exit 1
    fi
+   status=0
+   cli/bin/longfellow_check_circuit --field gf2_128 --circuit $m/${h}_hash.lfc2 \
+      --certificate "$mut/old.lfck" || status=$?
+   if [ "$status" -ne 1 ]; then
+      echo "cli: a certificate of version 2 is not refused (exit $status)" >&2
+      exit 1
+   fi
+   #  The catalogue's hostile cases on the registered pair (ADR 0095):
+   #  one binding of the certificate changed; in the circuit, the
+   #  plucker's coefficient of x in p_0 changed, and x^(K_0), round 0's
+   #  constant, made x^(K_0 xor 1), and the header's npublic made 0,
+   #  each with the identifier recomputed and given to the certificate.
+   #  The walk accepts all four; the catalogue must refuse each, or not
+   #  run on a header that is not the relation's (exit status 1).
+   python3 -I scripts/catalogue-hostile.py "$m/${h}_hash.lfc2" "$cert" "$mut"
+   local hostile name hc hk
+   for hostile in "binding:$m/${h}_hash.lfc2:$mut/binding.lfck" \
+                  "plucker:$mut/plucker.lfc2:$mut/plucker.lfck" \
+                  "round constant:$mut/round.lfc2:$mut/round.lfck" \
+                  "public count:$mut/npublic.lfc2:$mut/npublic.lfck"; do
+      IFS=: read -r name hc hk <<< "$hostile"
+      status=0
+      out="$(cli/bin/longfellow_check_circuit --field gf2_128 \
+         --circuit "$hc" --certificate "$hk")" || status=$?
+      echo "$out"
+      if [ "$status" -ne 1 ] || ! grep -qx "walk: accepted" <<< "$out" \
+         || ! grep -q "^catalogue: " <<< "$out" \
+         || grep -qx "catalogue: accepted" <<< "$out"; then
+         echo "cli: a changed $name is not refused by the catalogue (exit $status)" >&2
+         exit 1
+      fi
+   done
    status=0
    cli/bin/longfellow_check_circuit --field gf2_128 --circuit "$mut/none.lfc2" \
       --certificate $cert || status=$?
@@ -437,12 +596,23 @@ do_cli() {
    scripts/cross-check-upstream.sh
 }
 
+#  The bindings of the catalogue (ADR 0095): scripts/bindings.py run
+#  again on the registered hash circuit, its certificate compared byte
+#  for byte with the pinned one. About 20 minutes; on demand and at a
+#  release, not in all.
+do_bindings() {
+   local h=8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121
+   header "bindings: scripts/bindings.py again on the registered hash circuit, against the pinned certificate"
+   python3 -I scripts/bindings.py tests/vectors/upstream/mdoc/${h}_hash.lfc2 \
+      --compare tests/vectors/certificates/${h}_hash.lfck
+}
+
 #  The values check (#171): every assertion that the clauses Bits, Chain,
 #  Zero_Tail and Length of the hash relation require is found in the
 #  registered hash circuit, at two points derived from the file's digest.
-#  A tested polynomial identity, not a proof (register row V15). It runs
-#  in every gate, the gates that reuse a proof included, since its
-#  inputs are no proof's.
+#  A tested polynomial identity, not a proof. For those four clauses the
+#  catalogue's theorem proves more (ADR 0095), so it is not in all: on
+#  demand, by make values; its own test stays in lint.
 do_values() {
    header "values: the SHA-256 clauses of the hash relation on the registered circuit (values-check.py)"
    python3 -I scripts/values-check.py \
@@ -507,11 +677,19 @@ do_vectors() {
          exit 1
       fi
    done
-   #  The pinned certificate of the hash circuit (ADR 0094) is the one
-   #  census.py writes, and has the digest pinned beside it.
+   #  The walk's part of the pinned certificate of the hash circuit (ADR
+   #  0094) is the one census.py writes: census.py's certificate ends
+   #  with an empty section of bindings (two zero bytes), and the pinned
+   #  one has the same bytes before its section, which scripts/bindings.py
+   #  writes (ADR 0095). The whole file has the digest pinned beside it.
    local pinned=tests/vectors/certificates/8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121_hash.lfck
-   if ! cmp -s "$pinned" "$scratch/hash.lfck"; then
-      echo "vectors: $pinned is not the certificate census.py writes" >&2
+   if ! python3 -I -c '
+import sys
+census = open(sys.argv[1], "rb").read()
+pinned = open(sys.argv[2], "rb").read()
+sys.exit(0 if census[-2:] == b"\0\0" and pinned.startswith(census[:-2]) else 1)' \
+      "$scratch/hash.lfck" "$pinned"; then
+      echo "vectors: the walk's part of $pinned is not the one census.py writes" >&2
       exit 1
    fi
    if ! (cd tests/vectors/certificates && sha256sum -c "$(basename "$pinned").sha256"); then
@@ -531,6 +709,11 @@ do_lint() {
    python3 -I scripts/check-links.py
    #  Every unit a diagram or a code map of the guide names exists, and
    #  every unit is placed in a map.
+   #  The count of contract parts at the level Runtime that chapter 4
+   #  states and lists equals the sources', which every build runs.
+   header "lint: the parts at the level Runtime (check-runtime-count.py)"
+   python3 -I scripts/check-runtime-count-test.py
+   python3 -I scripts/check-runtime-count.py
    header "lint: the code maps of the guide (check-map.py)"
    python3 -I scripts/check-map-test.py
    python3 -I scripts/check-map.py
@@ -547,6 +730,10 @@ do_lint() {
    #  0093), on small circuits whose facts are written out by hand.
    header "lint: the census of a circuit's facts (census-test.py)"
    python3 -I scripts/census-test.py
+   #  bindings.py, the untrusted script that writes the catalogue's
+   #  section (ADR 0095), on small circuits written out by hand.
+   header "lint: the bindings of the catalogue (bindings-test.py)"
+   python3 -I scripts/bindings-test.py
    header "lint: the values check of the SHA-256 clauses (values-check-test.py)"
    python3 -I scripts/values-check-test.py
    #  Every body of src/ outside SPARK is an assumption of the proof and
@@ -596,11 +783,13 @@ case "${1:-}" in
    build)            do_build ;;
    prove)            do_prove ;;
    prove-partition)  do_prove_partition "${2:-}" ;;
+   proof-cache-adopt) do_proof_cache_adopt ;;
    partitions-check) do_partitions_check ;;
    test)             do_test ;;
    cli)              do_cli ;;
    vectors)          do_vectors ;;
    values)           do_values ;;
+   bindings)         do_bindings ;;
    lint)             do_lint ;;
    lean)             do_lean ;;
    lean-source)      do_lean_source ;;
@@ -612,7 +801,6 @@ case "${1:-}" in
       do_test
       do_cli
       do_vectors
-      do_values
       do_lint
       header "all checks passed"
       ;;
@@ -630,7 +818,6 @@ case "${1:-}" in
       do_test
       do_cli
       do_vectors
-      do_values
       do_lint
       case "$1" in
          reuse)       header "all checks but the proofs passed; the SPARK and Lean proofs are reused (ADR 0088)" ;;

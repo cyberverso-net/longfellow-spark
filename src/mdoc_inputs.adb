@@ -26,7 +26,9 @@ package body Mdoc_Inputs is
    with
      Pre  => Pub'First = 0 and then N <= 64 and then Pos <= Pub'Length - N,
      Post => Pos = Pos'Old + N
-             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I));
+             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I))
+             and then (for all J in 0 .. N - 1 =>
+                         Pub (Pos'Old + J) = Bit_Element (V, J));
 
    procedure Push_Bits
      (Pub : in out SAH.Element_Array;
@@ -40,6 +42,9 @@ package body Mdoc_Inputs is
          pragma Loop_Invariant
            (for all I in 0 .. Pos'Loop_Entry - 1 =>
               Pub (I) = Pub'Loop_Entry (I));
+         pragma Loop_Invariant
+           (for all I in 0 .. J - 1 =>
+              Pub (Pos'Loop_Entry + I) = Bit_Element (V, I));
          Pub (Pos) := (if (Shift_Right (V, J) and 1) = 1 then SAH.One
                        else SAH.Zero);
          Pos := Pos + 1;
@@ -55,7 +60,9 @@ package body Mdoc_Inputs is
      Pre  => Pub'First = 0 and then D'Length <= 2**16
              and then Pos <= Pub'Length - 8 * D'Length,
      Post => Pos = Pos'Old + 8 * D'Length
-             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I));
+             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I))
+             and then (for all K in 0 .. D'Length - 1 =>
+                         Byte_Layout (Pub, Pos'Old + 8 * K, D (D'First + K)));
 
    procedure Push_Bytes
      (Pub : in out SAH.Element_Array;
@@ -68,6 +75,9 @@ package body Mdoc_Inputs is
          pragma Loop_Invariant
            (for all I in 0 .. Pos'Loop_Entry - 1 =>
               Pub (I) = Pub'Loop_Entry (I));
+         pragma Loop_Invariant
+           (for all J in 0 .. K - D'First - 1 =>
+              Byte_Layout (Pub, Pos'Loop_Entry + 8 * J, D (D'First + J)));
          Push_Bits (Pub, Pos, Unsigned_64 (D (K)), 8);
       end loop;
    end Push_Bytes;
@@ -81,7 +91,8 @@ package body Mdoc_Inputs is
    with
      Pre  => Pub'First = 0 and then Pos <= Pub'Length - Count,
      Post => Pos = Pos'Old + Count
-             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I));
+             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I))
+             and then (for all J in 0 .. Count - 1 => Pub (Pos'Old + J) = E);
 
    procedure Push_Pad
      (Pub   : in out SAH.Element_Array;
@@ -95,10 +106,133 @@ package body Mdoc_Inputs is
          pragma Loop_Invariant
            (for all I in 0 .. Pos'Loop_Entry - 1 =>
               Pub (I) = Pub'Loop_Entry (I));
+         pragma Loop_Invariant
+           (for all I in 0 .. J - 1 => Pub (Pos'Loop_Entry + I) = E);
          Pub (Pos) := E;
          Pos := Pos + 1;
       end loop;
    end Push_Pad;
+
+   --  Count zero bytes from P: elements all Zero lay out the byte 0.
+   procedure Lemma_Zero_Bytes
+     (Pub : SAH.Element_Array; P, Count : Natural)
+   with
+     Ghost, Global => null,
+     Pre  => Pub'First = 0 and then Count <= 64
+             and then P <= Pub'Length and then 8 * Count <= Pub'Length - P
+             and then (for all J in 0 .. 8 * Count - 1 =>
+                         Pub (P + J) = SAH.Zero),
+     Post => (for all K in 0 .. Count - 1 =>
+                Byte_Layout (Pub, P + 8 * K, 0));
+
+   procedure Lemma_Zero_Bytes
+     (Pub : SAH.Element_Array; P, Count : Natural)
+   is
+   begin
+      for K in 0 .. Count - 1 loop
+         for B in 0 .. 7 loop
+            pragma Assert (Bit_Element (0, B) = SAH.Zero);
+            declare
+               J : constant Natural := 8 * K + B;
+            begin
+               pragma Assert (J <= 8 * Count - 1);
+               pragma Assert (Pub (P + J) = SAH.Zero);
+            end;
+            pragma Assert (Pub (P + 8 * K + B) = SAH.Zero);
+            pragma Loop_Invariant
+              (for all C in 0 .. B =>
+                 Pub (P + 8 * K + C) = Bit_Element (0, C));
+         end loop;
+         pragma Assert (Byte_Layout (Pub, P + 8 * K, 0));
+         pragma Loop_Invariant
+           (for all J in 0 .. K => Byte_Layout (Pub, P + 8 * J, 0));
+      end loop;
+   end Lemma_Zero_Bytes;
+
+   --  The 32 bytes of the identifier from its three parts: the head
+   --  (Hl bytes), the text, the zeros.
+   procedure Lemma_Id_Bytes
+     (A : Attribute; Head : Byte_Array; Pub : SAH.Element_Array;
+      P0 : Natural)
+   with
+     Ghost, Global => null,
+     Pre  =>
+       Pub'First = 0 and then P0 <= Pub'Length - 256
+       and then Head'First = 0
+       and then Head'Length = Cbor_Encode.Head_Len (A.Id_Len)
+       and then Cbor_Encode.Head_Len (A.Id_Len) + A.Id_Len <= 32
+       and then (for all K in Head'Range =>
+                   Head (K) = Id_Byte (A, K)
+                   and then Byte_Layout (Pub, P0 + 8 * K, Head (K)))
+       and then (for all K in 0 .. A.Id_Len - 1 =>
+                   Byte_Layout (Pub, P0 + 8 * (Head'Length + K), A.Id (K)))
+       and then (for all K in 0 .. 31 - Head'Length - A.Id_Len =>
+                   Byte_Layout
+                     (Pub, P0 + 8 * (Head'Length + A.Id_Len + K), 0)),
+     Post => (for all I in 0 .. 31 =>
+                Byte_Layout (Pub, P0 + 8 * I, Id_Byte (A, I)));
+
+   procedure Lemma_Id_Bytes
+     (A : Attribute; Head : Byte_Array; Pub : SAH.Element_Array;
+      P0 : Natural)
+   is
+      Hl : constant Natural := Head'Length;
+   begin
+      pragma Assert (Hl = (if A.Id_Len <= 23 then 1 else 2));
+      for I in 0 .. 31 loop
+         if I < Hl then
+            pragma Assert (Byte_Layout (Pub, P0 + 8 * I, Head (I)));
+         elsif I < Hl + A.Id_Len then
+            pragma Assert (Id_Byte (A, I) = A.Id (I - Hl));
+            pragma Assert
+              (Byte_Layout (Pub, P0 + 8 * (Hl + (I - Hl)), A.Id (I - Hl)));
+         else
+            pragma Assert (Id_Byte (A, I) = 0);
+            pragma Assert
+              (Byte_Layout
+                 (Pub, P0 + 8 * (Hl + A.Id_Len + (I - Hl - A.Id_Len)), 0));
+         end if;
+         pragma Assert (Byte_Layout (Pub, P0 + 8 * I, Id_Byte (A, I)));
+         pragma Loop_Invariant
+           (for all J in 0 .. I =>
+              Byte_Layout (Pub, P0 + 8 * J, Id_Byte (A, J)));
+      end loop;
+   end Lemma_Id_Bytes;
+
+   --  The 64 bytes of the value from its two parts: the value, zeros.
+   procedure Lemma_Value_Bytes
+     (A : Attribute; Pub : SAH.Element_Array; P3 : Natural)
+   with
+     Ghost, Global => null,
+     Pre  =>
+       Pub'First = 0 and then P3 <= Pub'Length - 512
+       and then A.Value_Len <= 64
+       and then (for all K in 0 .. A.Value_Len - 1 =>
+                   Byte_Layout (Pub, P3 + 8 * K, A.Value (K)))
+       and then (for all K in 0 .. 63 - A.Value_Len =>
+                   Byte_Layout (Pub, P3 + 8 * (A.Value_Len + K), 0)),
+     Post => (for all I in 0 .. 63 =>
+                Byte_Layout (Pub, P3 + 8 * I, Value_Byte (A, I)));
+
+   procedure Lemma_Value_Bytes
+     (A : Attribute; Pub : SAH.Element_Array; P3 : Natural)
+   is
+   begin
+      for I in 0 .. 63 loop
+         if I < A.Value_Len then
+            pragma Assert (Value_Byte (A, I) = A.Value (I));
+         else
+            pragma Assert (Value_Byte (A, I) = 0);
+            pragma Assert
+              (Byte_Layout
+                 (Pub, P3 + 8 * (A.Value_Len + (I - A.Value_Len)), 0));
+         end if;
+         pragma Assert (Byte_Layout (Pub, P3 + 8 * I, Value_Byte (A, I)));
+         pragma Loop_Invariant
+           (for all J in 0 .. I =>
+              Byte_Layout (Pub, P3 + 8 * J, Value_Byte (A, J)));
+      end loop;
+   end Lemma_Value_Bytes;
 
    --  One attribute, Per_Attribute (Version) elements.
    procedure Push_Attribute
@@ -110,7 +244,8 @@ package body Mdoc_Inputs is
      Pre  => Pub'First = 0 and then Fits (Version, A)
              and then Pos <= Pub'Length - Per_Attribute (Version),
      Post => Pos = Pos'Old + Per_Attribute (Version)
-             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I));
+             and then (for all I in 0 .. Pos'Old - 1 => Pub (I) = Pub'Old (I))
+             and then (if Version = 7 then Attr_Layout_7 (A, Pub, Pos'Old));
 
    procedure Push_Attribute
      (Version : Version_Number;
@@ -123,13 +258,86 @@ package body Mdoc_Inputs is
       Hl   : constant Positive := Cbor_Encode.Head_Len (A.Id_Len);
    begin
       if Version = 7 then
-         Push_Bytes (Pub, Pos, Head);
-         Push_Bytes (Pub, Pos, A.Id (0 .. A.Id_Len - 1));
-         Push_Pad (Pub, Pos, GF2_128.Zero, (32 - Hl - A.Id_Len) * 8);
-         Push_Bytes (Pub, Pos, A.Value (0 .. A.Value_Len - 1));
-         Push_Pad (Pub, Pos, GF2_128.Zero, (64 - A.Value_Len) * 8);
-         Push_Bits (Pub, Pos, Unsigned_64 (1 + 17 + 1 + A.Id_Len), 8);
-         Push_Bits (Pub, Pos, Unsigned_64 (A.Value_Len + 12 + 1), 8);
+         declare
+            --  The start of the attribute, of the text, of the zeros
+            --  after it, of the value, of its zeros, of the lengths.
+            P0 : constant Natural := Pos with Ghost;
+            P1 : constant Natural := P0 + 8 * Hl with Ghost;
+            P2 : constant Natural := P1 + 8 * A.Id_Len with Ghost;
+            P3 : constant Natural := P0 + 256 with Ghost;
+            P4 : constant Natural := P3 + 8 * A.Value_Len with Ghost;
+            P5 : constant Natural := P0 + 768 with Ghost;
+            L1 : constant Unsigned_8 := Unsigned_8 (1 + 17 + 1 + A.Id_Len)
+            with Ghost;
+            L2 : constant Unsigned_8 := Unsigned_8 (A.Value_Len + 12 + 1)
+            with Ghost;
+         begin
+            Push_Bytes (Pub, Pos, Head);
+            pragma Assert
+              (for all K in 0 .. Hl - 1 =>
+                 Byte_Layout (Pub, P0 + 8 * K, Head (K)));
+            Push_Bytes (Pub, Pos, A.Id (0 .. A.Id_Len - 1));
+            pragma Assert
+              (for all K in 0 .. Hl - 1 =>
+                 Byte_Layout (Pub, P0 + 8 * K, Head (K)));
+            pragma Assert
+              (for all K in 0 .. A.Id_Len - 1 =>
+                 Byte_Layout (Pub, P1 + 8 * K, A.Id (K)));
+            Push_Pad (Pub, Pos, GF2_128.Zero, (32 - Hl - A.Id_Len) * 8);
+            pragma Assert (Pos = P3);
+            pragma Assert
+              (for all K in 0 .. Hl - 1 =>
+                 Byte_Layout (Pub, P0 + 8 * K, Head (K)));
+            pragma Assert
+              (for all K in 0 .. A.Id_Len - 1 =>
+                 Byte_Layout (Pub, P1 + 8 * K, A.Id (K)));
+            --  A zero byte's elements are all Zero.
+            Lemma_Zero_Bytes (Pub, P2, 32 - Hl - A.Id_Len);
+            --  The 32 bytes of the identifier: the head, the text, zeros.
+            pragma Assert
+              (for all K in 0 .. Hl - 1 => Head (K) = Id_Byte (A, K));
+            Lemma_Id_Bytes (A, Head, Pub, P0);
+            Push_Bytes (Pub, Pos, A.Value (0 .. A.Value_Len - 1));
+            pragma Assert
+              (for all I in 0 .. 31 =>
+                 Byte_Layout (Pub, P0 + 8 * I, Id_Byte (A, I)));
+            pragma Assert
+              (for all K in 0 .. A.Value_Len - 1 =>
+                 Byte_Layout (Pub, P3 + 8 * K, A.Value (K)));
+            Push_Pad (Pub, Pos, GF2_128.Zero, (64 - A.Value_Len) * 8);
+            pragma Assert (Pos = P5);
+            pragma Assert
+              (for all I in 0 .. 31 =>
+                 Byte_Layout (Pub, P0 + 8 * I, Id_Byte (A, I)));
+            pragma Assert
+              (for all K in 0 .. A.Value_Len - 1 =>
+                 Byte_Layout (Pub, P3 + 8 * K, A.Value (K)));
+            Lemma_Zero_Bytes (Pub, P4, 64 - A.Value_Len);
+            --  The 64 bytes of the value: the value, zeros.
+            Lemma_Value_Bytes (A, Pub, P3);
+            pragma Assert
+              (Unsigned_64 (L1) = Unsigned_64 (1 + 17 + 1 + A.Id_Len));
+            pragma Assert
+              (Unsigned_64 (L2) = Unsigned_64 (A.Value_Len + 12 + 1));
+            Push_Bits (Pub, Pos, Unsigned_64 (1 + 17 + 1 + A.Id_Len), 8);
+            pragma Assert (Byte_Layout (Pub, P5, L1));
+            pragma Assert
+              (for all I in 0 .. 31 =>
+                 Byte_Layout (Pub, P0 + 8 * I, Id_Byte (A, I)));
+            pragma Assert
+              (for all I in 0 .. 63 =>
+                 Byte_Layout (Pub, P3 + 8 * I, Value_Byte (A, I)));
+            Push_Bits (Pub, Pos, Unsigned_64 (A.Value_Len + 12 + 1), 8);
+            pragma Assert (Byte_Layout (Pub, P5 + 8, L2));
+            pragma Assert (Byte_Layout (Pub, P5, L1));
+            pragma Assert
+              (for all I in 0 .. 31 =>
+                 Byte_Layout (Pub, P0 + 8 * I, Id_Byte (A, I)));
+            pragma Assert
+              (for all I in 0 .. 63 =>
+                 Byte_Layout (Pub, P3 + 8 * I, Value_Byte (A, I)));
+            pragma Assert (Attr_Layout_7 (A, Pub, P0));
+         end;
       else
          declare
             Len : constant Natural := Hl + A.Id_Len + 13 + A.Value_Len;
@@ -167,6 +375,8 @@ package body Mdoc_Inputs is
       for I in Mdoc_Mac.Tag_Index loop
          pragma Loop_Invariant (Pos = Pub'Last - 6 + I);
          pragma Loop_Invariant (Pub (0) = SAH.One);
+         pragma Loop_Invariant
+           (for all J in 0 .. Pub'Last - 7 => Pub (J) = Pub'Loop_Entry (J));
          pragma Loop_Invariant
            (for all J in 0 .. I - 1 => Pub (Pub'Last - 6 + J) = T (J));
          Pub (Pos) := T (I);
@@ -379,6 +589,49 @@ package body Mdoc_Inputs is
       return Mismatch = 0;
    end Sig_Pads_Match;
 
+   --  The pads of the signature witness lie in order: the index of pad
+   --  (I, H, K) is above every pad of an earlier message, of an earlier
+   --  half and of an earlier bit, one family per lemma.
+   procedure Lemma_Pad_Above_Messages
+     (Sig_Priv : SAP.Element_Array; I, H, K : Natural)
+   with Ghost, Global => null,
+        Pre  => Sig_Priv'First = 0
+                and then Sig_Priv'Length >= Sig_Tail_Elements
+                and then I <= 2 and then H <= 1 and then K <= 63,
+        Post => (for all I2 in 0 .. I - 1 =>
+                   (for all H2 in 0 .. 1 =>
+                      (for all K2 in 0 .. 63 =>
+                         Sig_Pad_Index (Sig_Priv, I2, H2, K2)
+                         /= Sig_Pad_Index (Sig_Priv, I, H, K))));
+
+   procedure Lemma_Pad_Above_Halves
+     (Sig_Priv : SAP.Element_Array; I, H, K : Natural)
+   with Ghost, Global => null,
+        Pre  => Sig_Priv'First = 0
+                and then Sig_Priv'Length >= Sig_Tail_Elements
+                and then I <= 2 and then H <= 1 and then K <= 63,
+        Post => (for all H2 in 0 .. H - 1 =>
+                   (for all K2 in 0 .. 63 =>
+                      Sig_Pad_Index (Sig_Priv, I, H2, K2)
+                      /= Sig_Pad_Index (Sig_Priv, I, H, K)));
+
+   procedure Lemma_Pad_Above_Bits
+     (Sig_Priv : SAP.Element_Array; I, H, K : Natural)
+   with Ghost, Global => null,
+        Pre  => Sig_Priv'First = 0
+                and then Sig_Priv'Length >= Sig_Tail_Elements
+                and then I <= 2 and then H <= 1 and then K <= 63,
+        Post => (for all K2 in 0 .. K - 1 =>
+                   Sig_Pad_Index (Sig_Priv, I, H, K2)
+                   /= Sig_Pad_Index (Sig_Priv, I, H, K));
+
+   procedure Lemma_Pad_Above_Messages
+     (Sig_Priv : SAP.Element_Array; I, H, K : Natural) is null;
+   procedure Lemma_Pad_Above_Halves
+     (Sig_Priv : SAP.Element_Array; I, H, K : Natural) is null;
+   procedure Lemma_Pad_Above_Bits
+     (Sig_Priv : SAP.Element_Array; I, H, K : Natural) is null;
+
    procedure Place_Pads
      (Hash_Priv : in out SAH.Element_Array;
       Sig_Priv  : in out SAP.Element_Array;
@@ -437,6 +690,9 @@ package body Mdoc_Inputs is
                  (for all K2 in 0 .. K - 1 =>
                     Sig_Priv (Sig_Pad_Index (Sig_Priv, I, H, K2))
                     = Plucked (Pair (Ap (I) (H), K2)));
+               Lemma_Pad_Above_Messages (Sig_Priv, I, H, K);
+               Lemma_Pad_Above_Halves (Sig_Priv, I, H, K);
+               Lemma_Pad_Above_Bits (Sig_Priv, I, H, K);
                Sig_Priv (Sig_Pad_Index (Sig_Priv, I, H, K)) :=
                  Plucked (Pair (Ap (I) (H), K));
             end loop;

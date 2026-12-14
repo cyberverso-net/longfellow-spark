@@ -3,7 +3,7 @@
 #  definition of done for every commit and every pull request (ADR
 #  0041, ADR 0044).
 
-.PHONY: check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition partitions-check test cli vectors values lint lean lean-source mdoc-cases
+.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases
 
 check:
 	scripts/check.sh all
@@ -36,6 +36,11 @@ prove-partition:
 partitions-check:
 	scripts/check.sh partitions-check
 
+#  Adopt the results cache of development runs as made under the current
+#  prover settings and toolchain (docs/process.md); with REMOTE_CHECK_CACHE=1.
+proof-cache-adopt:
+	scripts/check.sh proof-cache-adopt
+
 test:
 	scripts/check.sh test
 
@@ -47,9 +52,15 @@ vectors:
 	scripts/check.sh vectors
 
 #  The values check of the SHA-256 clauses on the registered hash circuit
-#  (#171), in make check.
+#  (#171), on demand: not in make check since the catalogue proves those
+#  clauses (ADR 0095).
 values:
 	scripts/check.sh values
+
+#  The catalogue's bindings regenerated and compared with the pinned
+#  certificate (ADR 0095), on demand and at a release; about 20 minutes.
+bindings:
+	scripts/check.sh bindings
 
 #  The proof of age from every test document of upstream, alone (the
 #  cli step of make check runs it too on the proving machine, not on

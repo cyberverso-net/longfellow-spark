@@ -170,6 +170,72 @@ package Mdoc_Inputs is
    --  The public inputs
    ----------------------------------------------------------------------
 
+   --  The layout of the hash circuit's public inputs at version 7, as
+   --  functions, for the postcondition of Hash_Inputs: the element of
+   --  bit B of V (One or Zero, least significant bit first); byte I of
+   --  the 32 bytes of the identifier (the head of a text of Id_Len
+   --  bytes, one byte up to 23 and two after, the identifier, zeros);
+   --  byte I of the 64 of the value (the value, zeros).
+   function Bit_Element (V : Unsigned_64; B : Natural) return GF2_128.Element
+   is
+     (if (Shift_Right (V, B) and 1) = 1 then SAH.One else SAH.Zero)
+   with Ghost, Global => null, Pre => B <= 63;
+
+   function Id_Byte (A : Attribute; I : Natural) return Unsigned_8 is
+     (if A.Id_Len <= 23 then
+        (if I = 0 then Cbor_Encode.Text_Major or Unsigned_8 (A.Id_Len)
+         elsif I <= A.Id_Len then A.Id (I - 1)
+         else 0)
+      else
+        (if I = 0 then Cbor_Encode.Text_Major or 24
+         elsif I = 1 then Unsigned_8 (A.Id_Len)
+         elsif I <= A.Id_Len + 1 then A.Id (I - 2)
+         else 0))
+   with Ghost, Global => null, Pre => I <= 31;
+
+   function Value_Byte (A : Attribute; I : Natural) return Unsigned_8 is
+     (if I < A.Value_Len then A.Value (I) else 0)
+   with Ghost, Global => null, Pre => I <= 63;
+
+   --  The eight elements of byte V from Pos.
+   function Byte_Layout
+     (Pub : SAH.Element_Array; Pos : Natural; V : Unsigned_8) return Boolean
+   is
+     (for all B in 0 .. 7 => Pub (Pos + B) = Bit_Element (Unsigned_64 (V), B))
+   with Ghost, Global => null,
+        Pre => Pos >= Pub'First and then Pub'Last >= 7
+               and then Pos <= Pub'Last - 7;
+
+   --  One attribute at version 7 from Base: the identifier's 32 bytes,
+   --  the value's 64, the two lengths (1 + 17 + 1 + id_len and
+   --  value_len + 12 + 1).
+   function Attr_Layout_7
+     (A : Attribute; Pub : SAH.Element_Array; Base : Natural) return Boolean
+   is
+     ((for all I in 0 .. 31 => Byte_Layout (Pub, Base + 8 * I, Id_Byte (A, I)))
+      and then
+        (for all I in 0 .. 63 =>
+           Byte_Layout (Pub, Base + 256 + 8 * I, Value_Byte (A, I)))
+      and then
+        Byte_Layout (Pub, Base + 768, Unsigned_8 (1 + 17 + 1 + A.Id_Len))
+      and then
+        Byte_Layout (Pub, Base + 776, Unsigned_8 (A.Value_Len + 12 + 1)))
+   with Ghost, Global => null,
+        Pre => A.Id_Len <= 30 and then A.Value_Len <= 64
+               and then Pub'First = 0 and then Pub'Length >= 784
+               and then Base <= Pub'Length - 784;
+
+   --  The 20 bytes of the date from Base.
+   function Now_Layout
+     (Now : Byte_Array; Pub : SAH.Element_Array; Base : Natural) return Boolean
+   is
+     (for all I in 0 .. Now_Len - 1 =>
+        Byte_Layout (Pub, Base + 8 * I, Now (Now'First + I)))
+   with Ghost, Global => null,
+        Pre => Now'Length = Now_Len and then Pub'First = 0
+               and then Pub'Length >= 8 * Now_Len
+               and then Base <= Pub'Length - 8 * Now_Len;
+
    procedure Hash_Inputs
      (Version : Version_Number;
       Attrs   : Attribute_List;
@@ -189,7 +255,12 @@ package Mdoc_Inputs is
        Pub (0) = SAH.One
        and then Pub (Pub'Last) = Av
        and then (for all I in Mdoc_Mac.Tag_Index =>
-                   Pub (Pub'Last - 6 + I) = T (I));
+                   Pub (Pub'Last - 6 + I) = T (I))
+       and then
+         (if Version = 7 and then Attrs'Length = 1
+             and then Now'Length = Now_Len
+          then Attr_Layout_7 (Attrs (Attrs'First), Pub, 1)
+               and then Now_Layout (Now, Pub, 785));
 
    procedure Sig_Inputs
      (Pk_X, Pk_Y, E2 : P256_Field.Element;

@@ -387,6 +387,13 @@ package body Circuit_Checker is
       null;
    end Lemma_Reads_Def;
 
+   procedure Lemma_Walk_Step
+     (P : PC.Packed_Circuit; K : CC.Certificate; J : Natural)
+   is
+   begin
+      Lemma_Reads_Def (P, K, J);
+   end Lemma_Walk_Step;
+
    -------------------------------------------------------------------
    --  The storage of the walk
    -------------------------------------------------------------------

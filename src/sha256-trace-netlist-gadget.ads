@@ -218,6 +218,63 @@ package Sha256.Trace.Netlist.Gadget is
        Holds (Decoded (M, H0, X), S, Block)
        and then Output (Decoded (M, H0, X)) = Compress_Spec (S, Block);
 
+   --  The words of E_Words and A_Words, as a unit outside this one sees
+   --  them: K_t through Sha256.Round_Constant, which reads the private
+   --  constant. The catalogue's proof of its rounds (Catalogue_Hash and
+   --  its child units) meets Assertions_Hold with these words.
+   procedure Lemma_E_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   =>
+       Gadgets.Words."="
+         (E_Words (M, H0, X, T),
+          Gadgets.Words.Word_List'
+            [0 => Var_Bits (H0, X, T, 7),
+             1 => Sigma_1_Form (Var_Bits (H0, X, T, 4)),
+             2 => Ch_Form (Var_Bits (H0, X, T, 4), Var_Bits (H0, X, T, 5),
+                           Var_Bits (H0, X, T, 6)),
+             3 => Bits_Of (Sha256.Round_Constant (T)),
+             4 => W_Bits (M, X, T),
+             5 => Var_Bits (H0, X, T, 3),
+             others => [others => Zero]]);
+
+   procedure Lemma_A_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness; T : Round)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   =>
+       Gadgets.Words."="
+         (A_Words (M, H0, X, T),
+          Gadgets.Words.Word_List'
+            [0 => Var_Bits (H0, X, T, 7),
+             1 => Sigma_1_Form (Var_Bits (H0, X, T, 4)),
+             2 => Ch_Form (Var_Bits (H0, X, T, 4), Var_Bits (H0, X, T, 5),
+                           Var_Bits (H0, X, T, 6)),
+             3 => Bits_Of (Sha256.Round_Constant (T)),
+             4 => W_Bits (M, X, T),
+             5 => Sigma_0_Form (Var_Bits (H0, X, T, 0)),
+             6 => Maj_Form (Var_Bits (H0, X, T, 0), Var_Bits (H0, X, T, 1),
+                            Var_Bits (H0, X, T, 2))]);
+
+   --  The state after the block, as the decoded values give it: word J
+   --  of the output is the value of the witness's word H1 (J). A unit
+   --  outside this one cannot see Bits_At, whose body is private; the
+   --  chain of the blocks (Catalogue_Hash.Chain) needs the block's output
+   --  in terms of its witness's words. The body is in SPARK and the
+   --  postcondition is proved by GNATprove from this unit's own
+   --  definition of Bits_At: a proved fact, not a bridge.
+   procedure Lemma_Output_Words
+     (M : Message_Bits; H0 : State_Bits; X : Block_Witness)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   =>
+       (for all J in Sha256.Word_Index =>
+          Output (Decoded (M, H0, X)) (J) = Word_Value (X.H1 (J)));
+
 private
 
    function E_Words

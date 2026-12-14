@@ -50,6 +50,69 @@ package body Mdoc_Relation.Hash is
              + (V and 32) + (V and 64) + (V and 128));
    end Lemma_Byte_At;
 
+   --  The encoder's layout of a byte is the relation's.
+   procedure Lemma_Layout_Agrees
+     (A : SAH.Element_Array; Pos : Natural; V : Unsigned_8)
+   with
+     Global => null,
+     Pre    => Pos >= A'First and then A'Last >= 7
+               and then Pos <= A'Last - 7
+               and then Mdoc_Inputs.Byte_Layout (A, Pos, V),
+     Post   => Byte_At (A, Pos) = V;
+
+   procedure Lemma_Layout_Agrees
+     (A : SAH.Element_Array; Pos : Natural; V : Unsigned_8)
+   is
+   begin
+      for B in 0 .. 7 loop
+         pragma Assert
+           (((Shift_Right (Unsigned_64 (V), B) and 1) = 1)
+            = ((Shift_Right (V, B) and 1) = 1));
+         pragma Loop_Invariant
+           (for all C in 0 .. B =>
+              A (Pos + C) =
+                (if (Shift_Right (V, C) and 1) = 1 then GF2_128.One
+                 else GF2_128.Zero));
+      end loop;
+      pragma Assert (Byte_Layout (A, Pos, V));
+      Lemma_Byte_At (A, Pos, V);
+   end Lemma_Layout_Agrees;
+
+   procedure Lemma_Decode_Public
+     (A   : Mdoc_Inputs.Attribute;
+      Now : Byte_Array;
+      T   : Mdoc_Mac.Tags;
+      Av  : Element;
+      X   : SAH.Element_Array)
+   is
+   begin
+      for I in 0 .. 31 loop
+         Lemma_Layout_Agrees (X, X_Id + 8 * I, Mdoc_Inputs.Id_Byte (A, I));
+         pragma Loop_Invariant
+           (for all J in 0 .. I =>
+              Byte_At (X, X_Id + 8 * J) = Mdoc_Inputs.Id_Byte (A, J));
+      end loop;
+      for I in 0 .. 63 loop
+         Lemma_Layout_Agrees
+           (X, X_Value + 8 * I, Mdoc_Inputs.Value_Byte (A, I));
+         pragma Loop_Invariant
+           (for all J in 0 .. I =>
+              Byte_At (X, X_Value + 8 * J) = Mdoc_Inputs.Value_Byte (A, J));
+      end loop;
+      Lemma_Layout_Agrees (X, X_Id_Len, Unsigned_8 (1 + 17 + 1 + A.Id_Len));
+      Lemma_Layout_Agrees
+        (X, X_Value_Len, Unsigned_8 (A.Value_Len + 12 + 1));
+      for I in 0 .. 19 loop
+         Lemma_Layout_Agrees (X, X_Now + 8 * I, Now (Now'First + I));
+         pragma Loop_Invariant
+           (for all J in 0 .. I =>
+              Byte_At (X, X_Now + 8 * J) = Now (Now'First + J));
+      end loop;
+      pragma Assert
+        (for all I in Mdoc_Mac.Tag_Index => X (X_Tags + I) = T (I));
+      pragma Assert (X (X_Av) = Av);
+   end Lemma_Decode_Public;
+
    --------------------------
    -- Lemma_Count_In_Range --
    --------------------------
