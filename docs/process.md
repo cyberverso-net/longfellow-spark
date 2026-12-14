@@ -129,7 +129,13 @@ the cross-check of the mDoc proofs, vectors, lint, about twenty minutes). When o
 proof is, it runs the step `lean` too (`make check-reuse-spark`, a few minutes more); when only
 the Lean proofs are, it runs the SPARK proof too (`make check-reuse-lean`). `prove` is posted
 naming, for each proof reused, the proved commit and the digest. Otherwise the machine runs
-`make check` and proves both from scratch. The SPARK proof runs whenever the project file names
+`make check` and proves both from scratch. `make check` removes the build directories first
+and builds from scratch too (`alire/`, `config/` and the Lean build `lean/.lake` stay), then
+runs the checks of minutes (build, partitions, tests, command line, vectors, lint) before the
+hours of the SPARK proof, so that a defect they find does not wait for it. After the proof it
+audits the run's output: the files of every unit add up to the summary, and no check is
+unproved or justified and no unit has a `pragma Assume` (`scripts/vc-count.py --all`). The
+Lean proofs come last. `make check-reuse-lean` audits its proof the same way. The SPARK proof runs whenever the project file names
 a source directory, a file or an attribute the list does not cover, declares its source
 directories conditionally or more than once, or when a project file the list does not know
 appears. A merge of `main` into a branch that brings no change of the inputs reuses the proofs

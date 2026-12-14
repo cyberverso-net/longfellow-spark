@@ -11,11 +11,16 @@ the run analysed and prints one table: a row per kind of check, a column
 per unit named.
 
 Run: python3 -I scripts/vc-count.py [--dir DIR] [--partition NAME] [UNIT...]
+     python3 -I scripts/vc-count.py [--dir DIR] --all
   UNIT       a unit as gnatprove -u takes it, without extension: gf2_128,
              clmul64, sumcheck_verifier_p256 ...
   NAME       a partition of scripts/prove-partitions.txt: the run must be
              of exactly that partition; with no UNIT, its units are the
              columns.
+  --all      the audit of a whole-project run, after the proof of make
+             check: the run must have analysed every unit of every
+             partition; no table, only the counts and the verdict over
+             every unit the run analysed.
   DIR        where the files are (default obj/development/gnatprove).
 
 The script checks itself before it prints anything: the units the run
@@ -95,6 +100,15 @@ def summary(directory):
     return int(total.group(1)), units
 
 
+def all_partition_units():
+    units = set()
+    for line in open(PARTITIONS):
+        if line.startswith("#") or not line.strip():
+            continue
+        units.update(line.split()[1:])
+    return units
+
+
 def partition_units(name):
     for line in open(PARTITIONS):
         if line.startswith("#") or not line.strip():
@@ -142,10 +156,13 @@ def tally(d):
 def main(argv):
     directory = os.path.join("obj", "development", "gnatprove")
     partition = None
+    whole = False
     units = []
     while argv:
         a = argv.pop(0)
-        if a in ("--dir", "--partition"):
+        if a == "--all":
+            whole = True
+        elif a in ("--dir", "--partition"):
             if not argv:
                 fail("%s needs a value" % a)
             if a == "--dir":
@@ -156,7 +173,29 @@ def main(argv):
             fail("unknown option %s\n%s" % (a, __doc__.split("\n\n")[2]))
         else:
             units.append(a)
+    if whole and (partition is not None or units):
+        fail("--all takes no partition and no unit")
     total, analysed = summary(directory)
+    if whole:
+        missing = sorted(all_partition_units() - set(analysed))
+        if missing:
+            fail("the files are not of a whole-project run: %d units of the partitions not analysed (%s)"
+                 % (len(missing), " ".join(missing[:5]) + (" ..." if len(missing) > 5 else "")))
+        tallies = {u: tally(load(directory, u)) for u in analysed}
+        added = sum(sum(c.values()) for c, _, _ in tallies.values())
+        if added != total:
+            fail("the units of the run add up to %d checks, the summary says %d" % (added, total))
+        print("the %d units of the run add up to its summary, %d checks" % (len(analysed), total))
+        print("discharged by the provers: %d" % sum(
+            n for c, _, _ in tallies.values() for (_, by), n in c.items() if by == "provers"))
+        print("flow warnings, not counted: %d" % sum(w for _, w, _ in tallies.values()))
+        problems = ["%s: %s" % (u, p) for u in analysed for p in tallies[u][2]]
+        for p in problems:
+            print(p)
+        if problems:
+            return 1
+        print("every check proved, none justified, no pragma Assume")
+        return 0
     if partition is not None:
         expected = partition_units(partition)
         if sorted(expected) != sorted(analysed):
