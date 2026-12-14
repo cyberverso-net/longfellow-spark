@@ -302,6 +302,9 @@ number in the same pull request as the changelog section. On the release commit,
 proof from scratch (`scripts/remote-check.sh --full`), the Lean proofs are built once with
 Mathlib from source, without its cache (`scripts/remote-check.sh --tree lean-source` on a
 clean tree of that commit; register row L2); the release's pull request reports its result.
+Before the tag, run `scripts/remote-check.sh --full` on the commit to be tagged. Its status
+`prove` must say "make check passed", not "proof inputs ... as ...": a reused proof does not
+count for a release or a milestone close, even when the inputs are unchanged.
 Until the interface
 of the project is more than the pinned specification, the version numbers mark milestones, not
 API compatibility, as [CHANGELOG.md](../CHANGELOG.md) says.

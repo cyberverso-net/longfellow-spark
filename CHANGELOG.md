@@ -67,6 +67,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
   - the walk for a proved ancestor reads the status `prove` from the combined status of each commit, not from the first page of its statuses.
 
   The test `scripts/proof-scripts-test.sh`, in the step `lint`, checks each of the three. Notes on ADR 0033 and ADR 0088.
+- The releases 0.5.0 and 0.6.0 did not have the proof from scratch that ADR 0088 asks for at a release tag: the heads merged reused the proofs of 9f790cf and 40a502a, proved from scratch the same day with the same proof inputs (#233). Notes on ADR 0090 and ADR 0092. `docs/process.md` says that the run from scratch is on the commit to be tagged, and that a reused proof does not count for a release or a milestone close; the pull request template has a check box for it.
 
 ## [0.6.0] - 2026-11-19
 
