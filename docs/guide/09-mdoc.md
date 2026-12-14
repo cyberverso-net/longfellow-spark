@@ -431,9 +431,9 @@ Each `make` command proves one partition and prints GNATprove's summary; run the
 
 ### 5.1 The proof accepted by upstream's verifier
 
-A proof made by `longfellow_prove_mdoc` is accepted by upstream's `run_mdoc_verifier` (register row V6 for the completeness this shows). `tests/vectors/upstream/verify_mdoc.rs` is a driver for upstream's runtime crate at d5e6be7, built as an example, which reads a proof file and calls `run_mdoc_verifier_inner` under the parameters of a test case, for the version 7 or the version 6 archive; it exits with status 0 only when upstream accepts, with status 3 and upstream's error on a refusal.
+A proof made by `longfellow_prove_mdoc` is accepted by upstream's `run_mdoc_verifier` (register row V6 for the completeness this shows). `tests/vectors/upstream/verify_mdoc.rs` is a driver for upstream's crate `longfellow-zk` at the interoperability pin fde2947a ([ADR 0097](../adr/0097-the-interop-pin-at-fde2947a.md)), built as an example, which reads a proof file and calls `run_mdoc_verifier` of its version 1 runtime under the parameters of a test case, for the version 7 or the version 6 archive; it exits with status 0 only when upstream accepts, with status 3 and upstream's error on a refusal.
 
-It runs in the `cli` step of `make check` on the proving machine, which holds cargo and a clone of upstream (`scripts/cross-check-upstream.sh`, [ADR 0087](../adr/0087-cross-check-with-upstream-at-every-gate.md)). On a working copy of upstream at the pin, the example is built and run on the proofs the step has just written under `cli/out/`:
+It runs in the `cli` step of `make check` on the proving machine, which holds cargo and a clone of upstream (`scripts/cross-check-upstream.sh`, [ADR 0087](../adr/0087-cross-check-with-upstream-at-every-gate.md)). On a working copy of upstream at that pin, the example is built and run on the proofs the step has just written under `cli/out/`:
 
 - the two proofs from the witness files, at both versions;
 - the two proofs from the Mustermann document, at both versions;

@@ -150,19 +150,20 @@ generator rebuilds byte for byte at every `make check`.
 
 To cross-verify an mDoc proof of this project with upstream's mDoc
 verifier (ADR 0058, block 5; ADR 0086, block 6), `verify_mdoc.rs` is built
-as an example of upstream's runtime crate, like `scripts/measure/heap_v7.rs`,
+as an example of upstream's crate at the interop pin fde2947a (ADR 0097),
+like `scripts/measure/heap_v7_single_crate.rs`,
 and run on the proof file with the circuit version of its archive and,
 for a proof made from another test document than the Mustermann one, the
 name of upstream's case and the requested attributes:
 
     git clone https://github.com/longfellow-zk/longfellow-zk upstream
-    git -C upstream checkout d5e6be77336933d50bf7f25a954f8ec273eb51ce
-    mkdir -p upstream/rust/applications/mdoc_zk/runtime/examples
-    cp tests/vectors/upstream/verify_mdoc.rs upstream/rust/applications/mdoc_zk/runtime/examples/
+    git -C upstream checkout fde2947ad7d3b9a7ea603711da63739faf26ae21
+    mkdir -p upstream/rust/examples
+    cp tests/vectors/upstream/verify_mdoc.rs upstream/rust/examples/
     cd upstream/rust
-    cargo run --release -p mdoc-zk-runtime --example verify_mdoc -- 7 <longfellow-spark>/cli/out/mdoc_v7_proof.bin
-    cargo run --release -p mdoc-zk-runtime --example verify_mdoc -- 6 <longfellow-spark>/cli/out/mdoc_v6_proof.bin
-    cargo run --release -p mdoc-zk-runtime --example verify_mdoc -- 7 <longfellow-spark>/cli/out/mdoc_doc_test_data_proof.bin "age_over_18-website-mdoc[5].json" age_over_18:f5
+    cargo run --release -p longfellow-zk --features testonly --example verify_mdoc -- 7 <longfellow-spark>/cli/out/mdoc_v7_proof.bin
+    cargo run --release -p longfellow-zk --features testonly --example verify_mdoc -- 6 <longfellow-spark>/cli/out/mdoc_v6_proof.bin
+    cargo run --release -p longfellow-zk --features testonly --example verify_mdoc -- 7 <longfellow-spark>/cli/out/mdoc_doc_test_data_proof.bin "age_over_18-website-mdoc[5].json" age_over_18:f5
 
 It exits with status 0 and prints `accepted` only when upstream's
 `run_mdoc_verifier` accepts, and with status 3 and upstream's error when it
@@ -170,9 +171,10 @@ refuses; any other status is a failure of the program.
 
 The `cli` step of `make check` runs the same check through
 `scripts/cross-check-upstream.sh` when `LONGFELLOW_UPSTREAM` names a clone
-of upstream that contains d5e6be7, as on the proving machine: the working
-copy and its build stay under `~/.cache/longfellow-spark/cross-check` (or
-`LONGFELLOW_CROSS_CHECK_DIR`), and the altered copy of the version 6 proof
+of upstream that contains fde2947a, as on the proving machine: the working
+copy of each pin and its build stay under
+`~/.cache/longfellow-spark/cross-check` (or `LONGFELLOW_CROSS_CHECK_DIR`),
+and the altered copy of the version 6 proof
 must be refused. Without the variable the step prints that it was skipped.
 
 To cross-verify a bare Longfellow proof of one of these circuits with the
