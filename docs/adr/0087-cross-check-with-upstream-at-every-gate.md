@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-09, at the merge of pull request #143; proposed 2026-11-09 with #142). Amended 2026-11-09 by [ADR 0088](0088-proof-inputs-and-the-reuse-of-a-proof.md): `verify_mdoc.rs` is not a proof input, and the cross-check runs at every gate whether the proof is proved again or reused.
+Accepted (2026-11-09, at the merge of pull request #143; proposed 2026-11-09 with #142). Amended 2026-11-09 by [ADR 0088](0088-proof-inputs-and-the-reuse-of-a-proof.md): `verify_mdoc.rs` is not a proof input, and the cross-check runs at every gate whether the proof is proved again or reused. Note of 2026-12-14 ([ADR 0097](0097-the-interop-pin-at-fde2947a.md)): the cross-check builds upstream's crate `longfellow-zk` at fde2947a, the interoperability pin, in place of the runtime crate at d5e6be7; the working copy is one per pin.
 
 ## Date
 

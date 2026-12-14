@@ -3,9 +3,11 @@
 #  Section 5.1; ADR 0087), a step of `make check` through scripts/check.sh.
 #
 #  Builds tests/vectors/upstream/verify_mdoc.rs as an example of upstream's
-#  runtime crate at the pin d5e6be7, on a working copy made from the clone
-#  of upstream that LONGFELLOW_UPSTREAM names, and runs it on the mDoc
-#  proofs the cli step writes under cli/out/: the two from the witness
+#  crate (longfellow-zk, one crate since the layout change of November
+#  2026) at the interop pin fde2947a (ADR 0097), on a working copy made
+#  from the clone of upstream that LONGFELLOW_UPSTREAM names, one copy per
+#  pin, and runs it on the mDoc proofs the cli step writes under
+#  cli/out/: the two from the witness
 #  files, the two from the same document (block 6) and the one from
 #  upstream's TEST_DATA document, all of which must be accepted, and on
 #  the altered copy of the version 6 proof, which must be refused.
@@ -17,7 +19,7 @@
 #                                 proving machine, which has the clone.
 #     LONGFELLOW_CROSS_CHECK_DIR  where the working copy and its build
 #                                 stay between runs, so that only the first
-#                                 run builds upstream's crate (default
+#                                 run of a pin builds upstream's crate (default
 #                                 ~/.cache/longfellow-spark/cross-check).
 #  cargo must be on PATH, or installed by rustup (~/.cargo/env is sourced).
 #
@@ -26,7 +28,7 @@
 
 set -euo pipefail
 
-PIN=d5e6be77336933d50bf7f25a954f8ec273eb51ce
+PIN=fde2947ad7d3b9a7ea603711da63739faf26ae21
 V7=cli/out/mdoc_v7_proof.bin
 V6=cli/out/mdoc_v6_proof.bin
 DOC7=cli/out/mdoc_doc_v7_proof.bin
@@ -64,11 +66,12 @@ then
 fi
 
 #  The working copy: a shared clone at the pin, never the clone itself,
-#  so that nothing is built or written in a reference checkout.
+#  so that nothing is built or written in a reference checkout; one per
+#  pin, so that a new pin starts from a fresh copy and a fresh build.
 DIR="${LONGFELLOW_CROSS_CHECK_DIR:-$HOME/.cache/longfellow-spark/cross-check}"
 mkdir -p "$DIR"
 DIR="$(cd "$DIR" && pwd)"   # absolute: cargo and this script agree on it
-UP="$DIR/upstream"
+UP="$DIR/upstream-${PIN:0:12}"
 if [ ! -d "$UP/.git" ]; then
    git clone -q --shared --no-checkout "$LONGFELLOW_UPSTREAM" "$UP"
 fi
@@ -83,7 +86,7 @@ if ! scripts/clean-checkout.sh "$UP" "$PIN"; then
    echo "cross-check: $UP is not a clean checkout of $PIN" >&2
    exit 1
 fi
-EXAMPLES="$UP/rust/applications/mdoc_zk/runtime/examples"
+EXAMPLES="$UP/rust/examples"
 mkdir -p "$EXAMPLES"
 cp tests/vectors/upstream/verify_mdoc.rs "$EXAMPLES/verify_mdoc.rs"
 
@@ -93,8 +96,8 @@ echo "cross-check: upstream $PIN in $UP, $(cargo --version)"
 #  the one cargo reports for the example (a configured build target adds
 #  a directory that a fixed path would miss).
 TARGET="$UP/rust/target"
-BIN="$(cd "$UP/rust" && cargo build --release -p mdoc-zk-runtime \
-   --example verify_mdoc --target-dir "$TARGET" \
+BIN="$(cd "$UP/rust" && cargo build --release -p longfellow-zk \
+   --features testonly --example verify_mdoc --target-dir "$TARGET" \
    --message-format=json-render-diagnostics \
    | python3 -I -c '
 import json, sys
