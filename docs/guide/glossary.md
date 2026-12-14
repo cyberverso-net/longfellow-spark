@@ -62,7 +62,7 @@ See: [Zero pattern](#zero-pattern).
 
 ### Negligible
 
-A probability so small that it can be ignored in practice, below any bound that matters for the system's use; for the version 7 row, about 2^-115 per attempt of a cheating prover. ([A1.1](00-primer-cryptography.md#a11-the-situation), [A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee))
+A probability so small that it can be ignored in practice, below any bound that matters for the system's use; for the version 7 row, about 2^-125 per attempt of a cheating prover, by upstream's theorem, whose hypotheses are not shown for the deployed system. ([A1.1](00-primer-cryptography.md#a11-the-situation), [A11.4](00-primer-cryptography.md#a114-how-strong-is-the-guarantee))
 
 ### Outside the proofs
 
