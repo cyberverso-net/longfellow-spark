@@ -208,11 +208,12 @@ do_prove_partition() {
 #  (its first line of code "separate (Parent)") belongs to its parent.
 #  Whether a body is a subunit or a library unit: the first line, past
 #  comments and the context clause (with, use, pragma), that starts with
-#  "separate (" or with the unit's own keyword. A body where neither is
+#  the word "separate" (its parent's name may follow on a later line) or
+#  with the unit's own keyword. A body where neither is
 #  found counts as a unit, so that the check asks for it.
 subunit_or_unit() {
    awk '{ l = tolower($0) }
-        l ~ /^[[:space:]]*separate[[:space:]]*\(/ { print "subunit"; exit }
+        l ~ /^[[:space:]]*separate([[:space:]]|\(|$)/ { print "subunit"; exit }
         l ~ /^[[:space:]]*(private[[:space:]]+)?(procedure|function|package|task|protected|generic)([[:space:]]|$)/ { print "unit"; exit }' "$1"
 }
 

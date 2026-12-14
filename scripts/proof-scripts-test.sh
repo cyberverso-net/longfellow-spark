@@ -4,7 +4,8 @@
 #  remote-check.sh --digest with a stand-in for gh, so no network.
 #  - partitions-check: a body with no spec that is not a subunit is a
 #    unit, and must be in a partition; a separate body is not one, with
-#    or without a context clause before it; a generic spec is not one.
+#    or without a context clause before it, its header on one line or
+#    two; a generic spec is not one.
 #  - The proof inputs (ADR 0088) count the assignments of the arrays of
 #    flags that a gnatprove line expands: a change to partition_flags
 #    changes the SPARK digest, so no ancestor's proof is reused.
@@ -30,14 +31,17 @@ printf 'package Q is\n   procedure S;\nend Q;\n' > "$T/tree/src/q.ads"
 printf 'package body Q is\n   procedure S is separate;\nend Q;\n' > "$T/tree/src/q.adb"
 printf -- '--  A subunit with a context clause.\nwith Ada.Text_IO;\nuse Ada.Text_IO;\n\nSEPARATE (Q)\nprocedure S is\nbegin\n   Put_Line ("s");\nend S;\n' > "$T/tree/src/q-s.adb"
 printf -- '--  A library subprogram given as a body alone.\nprocedure Lone is\nbegin\n   null;\nend Lone;\n' > "$T/tree/src/lone.adb"
-printf 'one p q\n' > "$T/tree/scripts/prove-partitions.txt"
+printf 'package R is\n   procedure S;\nend R;\n' > "$T/tree/src/r.ads"
+printf 'package body R is\n   procedure S is separate;\nend R;\n' > "$T/tree/src/r.adb"
+printf -- 'separate\n   --  The parent on the next line.\n   (R)\nprocedure S is\nbegin\n   null;\nend S;\n' > "$T/tree/src/r-s.adb"
+printf 'one p q r\n' > "$T/tree/scripts/prove-partitions.txt"
 out="$(cd "$T/tree" && scripts/check.sh partitions-check 2>&1)" \
    && fail "partitions-check passed with lone.adb in no partition"
 grep -q '^< lone$' <<< "$out" \
    || fail "partitions-check did not name lone as missing: $out"
-grep -q -E 'p-s|q-s|< g$' <<< "$out" \
+grep -q -E 'p-s|q-s|r-s|< g$' <<< "$out" \
    && fail "partitions-check required a subunit or a generic: $out"
-printf 'one p q lone\n' > "$T/tree/scripts/prove-partitions.txt"
+printf 'one p q r lone\n' > "$T/tree/scripts/prove-partitions.txt"
 out="$(cd "$T/tree" && scripts/check.sh partitions-check 2>&1)" \
    || fail "partitions-check refused a complete list: $out"
 
