@@ -90,7 +90,7 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0084](0084-memory-milestone-closed.md) | The memory milestone closed: the peak heap at 1.17 and 1.30 times upstream's | Accepted | 2026-11-07 |
 | [0085](0085-prover-and-verifier-in-two-phases.md) | The prover and the verifier in two phases: commit, then prove, on a transcript the caller opens | Accepted | 2026-11-07 |
 | [0086](0086-mdoc-witness-bounds-and-constant-time.md) | The witness from the mDoc: the bounds, the constant-time perimeter and the inversion of secrets | Accepted | 2026-11-08 |
-| [0087](0087-cross-check-with-upstream-at-every-gate.md) | The cross-check of the mDoc proofs with upstream's verifier at every gate | Accepted, amended by 0088 | 2026-11-09 |
+| [0087](0087-cross-check-with-upstream-at-every-gate.md) | The cross-check of the mDoc proofs with upstream's verifier at every gate | Accepted, amended by 0088 and 0097 | 2026-11-09 |
 | [0089](0089-the-supported-mdoc-profile.md) | The supported mDoc profile: its invariants, its two rows, the claim of each row and one entry point per role | Accepted | 2026-11-10 |
 | [0090](0090-mdoc-milestone-closed-phase-d-complete.md) | The mDoc milestone closed: Phase D complete | Accepted | 2026-11-11 |
 | [0088](0088-proof-inputs-and-the-reuse-of-a-proof.md) | The proof inputs and the reuse of a proof: the gate proves again only what changed the proof's inputs | Accepted | 2026-11-09 |
@@ -100,3 +100,4 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0094](0094-the-certificate-without-hints.md) | The certificate without hints: the walk finds each pair's slot | Accepted | 2026-11-28 |
 | [0095](0095-the-catalogue.md) | The catalogue: upstream's gadgets as templates, matched by bounded unfolding | Accepted | 2026-11-29 |
 | [0096](0096-the-lean-reference-at-fde2947a.md) | The Lean reference moves to upstream's fde2947a | Accepted | 2026-12-14 |
+| [0097](0097-the-interop-pin-at-fde2947a.md) | The interoperability pin moves to upstream's fde2947a; the code citations stay at d5e6be7 | Accepted | 2026-12-14 |

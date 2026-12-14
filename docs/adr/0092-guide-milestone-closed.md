@@ -4,6 +4,8 @@
 
 Accepted (2026-11-19, at the merge of pull request #204; proposed 2026-11-19, close of the guide milestone).
 
+Note of 14 December 2026, #233. The gate of the release commit did not prove from scratch, although Verification impact says so in its third paragraph. The head merged as 0.6.0, a1632fe, reused the proof of 40a502a, whose proof inputs were the same (ADR 0088). The fourth paragraph says so correctly. 40a502a was proved from scratch the same day, with the counts given. The run from scratch that ADR 0088 asks for at a release tag was not made.
+
 ## Date
 
 2026-11-19

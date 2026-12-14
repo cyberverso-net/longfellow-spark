@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-12-14, with #215; decided by the maintainer on 14 December 2026). ADR 0079 and ADR 0089 get a line in their Status notes.
+Accepted (2026-12-14, with #215; decided by the maintainer on 14 December 2026). ADR 0079 and ADR 0089 get a line in their Status notes. Note of 2026-12-14 ([ADR 0097](0097-the-interop-pin-at-fde2947a.md)): the interoperability pin, which point 1 leaves at d5e6be7, moves to fde2947a; the code citations stay at d5e6be7.
 
 ## Date
 

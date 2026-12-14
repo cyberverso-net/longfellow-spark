@@ -1,23 +1,31 @@
 // Cross-verification of an mDoc proof made by longfellow-spark with
 // upstream's mDoc verifier (ADR 0058, block 5; ADR 0086, block 6):
-// run_mdoc_verifier_inner of rust/applications/mdoc_zk/runtime at
-// d5e6be7 on the proof file, under the parameters of one of upstream's
-// test cases (testcases/src/vectors.rs, ALL_TEST_CASES): by default the
+// run_mdoc_verifier of upstream's crate, module mdoc::v1
+// (rust/src/mdoc/runtime/v1/verifier.rs), at the interop pin fde2947a
+// (ADR 0097), on the proof file, under the parameters of one of upstream's
+// test cases (rust/src/mdoc/testcases/vectors.rs, ALL_TEST_CASES): by
+// default the
 // case the witness files of tests/vectors/upstream/mdoc/ come from
 // (FAMILYNAME_MUSTERMANN_MDOC_3, "familyname_mustermann-mdoc[3].json":
 // the attribute family_name with the text value "Mustermann"), or the
 // case named on the command line with its requested attributes.
 //
-// Built as an example of the runtime crate, like scripts/measure/heap_v7.rs:
+// Built as an example of upstream's crate with its feature testonly (the
+// test cases and the artifacts), like scripts/measure/heap_v7_single_crate.rs:
 //
 //     git clone https://github.com/longfellow-zk/longfellow-zk upstream
-//     git -C upstream checkout d5e6be77336933d50bf7f25a954f8ec273eb51ce
-//     mkdir -p upstream/rust/applications/mdoc_zk/runtime/examples
-//     cp tests/vectors/upstream/verify_mdoc.rs upstream/rust/applications/mdoc_zk/runtime/examples/
+//     git -C upstream checkout fde2947ad7d3b9a7ea603711da63739faf26ae21
+//     mkdir -p upstream/rust/examples
+//     cp tests/vectors/upstream/verify_mdoc.rs upstream/rust/examples/
 //     cd upstream/rust
-//     cargo run --release -p mdoc-zk-runtime --example verify_mdoc -- 7 <longfellow-spark>/cli/out/mdoc_v7_proof.bin
-//     cargo run --release -p mdoc-zk-runtime --example verify_mdoc -- 6 <longfellow-spark>/cli/out/mdoc_v6_proof.bin
-//     cargo run --release -p mdoc-zk-runtime --example verify_mdoc -- 7 <proof> "age_over_18-website-mdoc[5].json" age_over_18:f5
+//     cargo run --release -p longfellow-zk --features testonly --example verify_mdoc -- 7 <longfellow-spark>/cli/out/mdoc_v7_proof.bin
+//     cargo run --release -p longfellow-zk --features testonly --example verify_mdoc -- 6 <longfellow-spark>/cli/out/mdoc_v6_proof.bin
+//     cargo run --release -p longfellow-zk --features testonly --example verify_mdoc -- 7 <proof> "age_over_18-website-mdoc[5].json" age_over_18:f5
+//
+// Until ADR 0097 it was built at d5e6be7, in the runtime crate of the
+// workspace upstream had then (run_mdoc_verifier_inner of
+// rust/applications/mdoc_zk/runtime); the program is the same but for the
+// crate's paths.
 //
 // The first argument is the circuit version of the archive the proof was
 // made for (7 or 6, one attribute); the second the proof file; the third,
@@ -30,7 +38,7 @@
 // refusal prints upstream's error and exits with status 3; any other
 // status (a missing file, an unknown case, a panic) is a failure of the
 // program, not a verdict. The library is not modified.
-use mdoc_zk_runtime::{req_attr, run_mdoc_verifier_inner, RequestedAttribute, ZK_SPECS};
+use longfellow_zk::mdoc::v1::{req_attr, run_mdoc_verifier, RequestedAttribute, ZK_SPECS};
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -49,7 +57,7 @@ fn main() {
     } else {
         "familyname_mustermann-mdoc[3].json"
     };
-    let case = mdoc_zk_testcases::vectors::ALL_TEST_CASES
+    let case = longfellow_zk::mdoc::testcases::ALL_TEST_CASES
         .iter()
         .find(|c| c.name == case_name)
         .unwrap_or_else(|| panic!("no test case named {}", case_name))
@@ -74,8 +82,8 @@ fn main() {
         .iter()
         .find(|s| s.version == version && s.num_attributes == attrs.len())
         .expect("a specification with that many attributes at that version");
-    let circuits = mdoc_zk_artifacts::load_circuit_lfa2(&spec.combined_hash_hex());
-    if let Err(e) = run_mdoc_verifier_inner(
+    let circuits = longfellow_zk::mdoc::artifacts::load_circuit_lfa2(&spec.combined_hash_hex());
+    if let Err(e) = run_mdoc_verifier(
         spec,
         &circuits,
         case.pkx,

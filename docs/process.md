@@ -147,6 +147,9 @@ every release tag, every milestone close, and once a week on `main`, started on 
 03:00 by a scheduled job on the maintainer's machine (`scripts/weekly-proof.plist`, a
 launchd agent that runs `--full origin/main`); the run is detached on the machine and its
 status is posted on the head of `main` when it ends.
+The job was installed and loaded on 14 December 2026, its first run on Monday 21 December;
+it was not installed before, although its file was in the repository from 9 November 2026,
+so until then no weekly proof from scratch ran.
 
 ## The proving machine
 
@@ -308,6 +311,9 @@ number in the same pull request as the changelog section. On the release commit,
 proof from scratch (`scripts/remote-check.sh --full`), the Lean proofs are built once with
 Mathlib from source, without its cache (`scripts/remote-check.sh --tree lean-source` on a
 clean tree of that commit; register row L2); the release's pull request reports its result.
+Before the tag, run `scripts/remote-check.sh --full` on the commit to be tagged. Its status
+`prove` must say "make check passed", not "proof inputs ... as ...": a reused proof does not
+count for a release or a milestone close, even when the inputs are unchanged.
 Until the interface
 of the project is more than the pinned specification, the version numbers mark milestones, not
 API compatibility, as [CHANGELOG.md](../CHANGELOG.md) says.
