@@ -202,15 +202,26 @@ do_prove_partition() {
 
 #  The partitions cover exactly the non-generic units under src/, each
 #  once; a new unit without a partition would otherwise be proved
-#  locally and never on the hosted runner.
+#  locally and never on the hosted runner. A unit is a spec that is not
+#  generic, or a body with no spec that is not a subunit: a library
+#  subprogram may be given as a body alone, while a separate body
+#  (its first line of code "separate (Parent)") belongs to its parent.
 do_partitions_check() {
    header "partitions-check: $partitions against src/"
-   local expected listed status=0
-   expected=$(for f in src/*.ads; do
-                 if ! grep -q '^generic' "$f"; then
-                    basename "$f" .ads
-                 fi
-              done | sort)
+   local expected listed status=0 f
+   expected=$( { for f in src/*.ads; do
+                    if ! grep -q '^generic' "$f"; then
+                       basename "$f" .ads
+                    fi
+                 done
+                 for f in src/*.adb; do
+                    [ -e "$f" ] || continue
+                    if [ ! -e "${f%.adb}.ads" ] \
+                          && ! grep -q -i -E '^[[:space:]]*separate[[:space:]]*\(' \
+                             <<< "$(awk '!/^[[:space:]]*(--.*)?$/ { print; exit }' "$f")"; then
+                       basename "$f" .adb
+                    fi
+                 done; } | sort)
    listed=$(grep -v '^[[:space:]]*#' "$partitions" | grep -v '^[[:space:]]*$' \
             | cut -d' ' -f2- | tr ' ' '\n' | grep -v '^$' | sort)
    if [ -n "$(echo "$listed" | uniq -d)" ]; then
@@ -702,6 +713,10 @@ sys.exit(0 if census[-2:] == b"\0\0" and pinned.startswith(census[:-2]) else 1)'
 do_lint() {
    header "lint: the clean checkout of the gate (clean-checkout-test.sh)"
    scripts/clean-checkout-test.sh
+   #  Three rules of the proof's scripts: what partitions-check counts as
+   #  a unit, the flags in the proof inputs, the status read by the walk.
+   header "lint: the proof's scripts (proof-scripts-test.sh)"
+   scripts/proof-scripts-test.sh
    #  Every relative link of docs/ and the README resolves, anchors
    #  included; this step reads files only, so it runs everywhere.
    header "lint: relative links of docs/ and the README (check-links.py)"
