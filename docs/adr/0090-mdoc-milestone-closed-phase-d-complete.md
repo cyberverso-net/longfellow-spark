@@ -4,6 +4,8 @@
 
 Accepted (2026-11-11, at the merge of pull request #163; proposed 2026-11-11, close of the mDoc milestone of Phase D).
 
+Note of 14 December 2026, #233. The tag 0.5.0 is on the merge of #163. The head of #163, 922dccc, reused the proof of 9f790cf, whose proof inputs were the same (ADR 0088). 9f790cf was proved from scratch the same day, and this record gives its counts. The run from scratch that ADR 0088 asks for at a release tag was not made on the head merged.
+
 ## Date
 
 2026-11-11

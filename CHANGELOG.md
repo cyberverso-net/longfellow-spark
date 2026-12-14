@@ -61,6 +61,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Fixed
 
 - `scripts/remote-check.sh --tree` no longer deletes, on the proving machine, what `.gitignore` ignores (#218): the rsync of the working tree takes the rules with `--exclude-from`, which protects the build, the toolchain state and `lean/.lake/` from `--delete`. With the dir-merge filter it used, both openrsync and rsync 3 deleted them at every run, so every tree run built from scratch and the step `lean` of a tree run failed from the second run on, its Lake packages left as bare `.git/` directories. A tree with a `.gitignore` other than the root one, or a negated pattern, is refused.
+- Three latent defects of the proof's scripts (#233), none of which made a gate pass with less proof, since the gate proves the whole project or reuses a whole proof:
+  - `partitions-check` counts as a unit a body under `src/` with no spec that is not a subunit; a library subprogram given as a body alone was not counted;
+  - the proof inputs of ADR 0088 include the assignments of the arrays of flags that a gnatprove line expands, `partition_flags` among them;
+  - the walk for a proved ancestor reads the status `prove` from the combined status of each commit, not from the first page of its statuses.
+
+  The test `scripts/proof-scripts-test.sh`, in the step `lint`, checks each of the three. Notes on ADR 0033 and ADR 0088.
+- The releases 0.5.0 and 0.6.0 did not have the proof from scratch that ADR 0088 asks for at a release tag: the heads merged reused the proofs of 9f790cf and 40a502a, proved from scratch the same day with the same proof inputs (#233). Notes on ADR 0090 and ADR 0092. `docs/process.md` says that the run from scratch is on the commit to be tagged, and that a reused proof does not count for a release or a milestone close; the pull request template has a check box for it. It also records that the weekly proof from scratch of ADR 0088 was not installed until 14 December 2026.
 
 ## [0.6.0] - 2026-11-19
 
