@@ -20,6 +20,15 @@ SCRIPT = os.path.join(HERE, "vc-count.py")
 P256 = ["p256_field", "field_p256", "field_p256-laws"]
 
 
+def all_units():
+    units = set()
+    for line in open(os.path.join(HERE, "prove-partitions.txt")):
+        if line.startswith("#") or not line.strip():
+            continue
+        units.update(line.split()[1:])
+    return sorted(units)
+
+
 def check(rule, severity="info", suppressed=None):
     e = {"rule": rule, "severity": severity, "file": "x.adb", "line": 1}
     if suppressed:
@@ -83,6 +92,8 @@ CASES = [
     ("the files of another partition", GOOD, 8, (), ["--partition", "sumcheck"], 2, "not of the partition sumcheck"),
     ("a partition that does not exist", GOOD, 8, (), ["--partition", "nosuch"], 2, "no partition nosuch"),
     ("no unit named", GOOD, 8, (), [], 2, "no unit named"),
+    ("--all on a partition's run", GOOD, 8, (), ["--all"], 2, "not of a whole-project run"),
+    ("--all with a unit", GOOD, 8, (), ["--all", "p256_field"], 2, "--all takes no partition and no unit"),
     ("an unknown option", GOOD, 8, (), ["--units"], 2, "unknown option --units"),
 ]
 
@@ -99,7 +110,26 @@ def main():
     if code != 2 or "run a proof first" not in out:
         failures += 1
         print("FAIL no gnatprove.out: exit %d\n%s" % (code, out))
-    print("vc-count: %d cases, %d failures" % (len(CASES) + 1, failures))
+    #  --all on a run of every unit of every partition: the verdict over
+    #  all of them, and each kind of problem found in any unit.
+    every = {u: ([], [check("VC_RANGE_CHECK")]) for u in all_units()}
+    extra = 0
+    for name, units, assume, status, text in [
+            ("--all, every check proved", every, (), 0, "every check proved, none justified, no pragma Assume"),
+            ("--all, the total", every, (), 0, "the %d units of the run add up to its summary, %d checks" % (len(every), len(every))),
+            ("--all, an unproved check", dict(every, gf2_128=([], [check("VC_ASSERT", "medium")])), (), 1,
+             "gf2_128: unproved VC_ASSERT"),
+            ("--all, a justified check", dict(every, gf2_128=([], [check("VC_ASSERT", "medium", "reviewed")])), (), 1,
+             "gf2_128: justified VC_ASSERT"),
+            ("--all, a pragma Assume", every, ("gf2_128",), 1, "gf2_128: 1 pragma Assume"),
+            ("--all, a check missing from a unit's file", every, (), 2, "the summary says %d" % (len(every) + 1))]:
+        extra += 1
+        total = len(every) + (1 if "missing" in name else 0)
+        code, out = run(["--dir", run_dir(units, total, assume), "--all"])
+        if code != status or text not in out:
+            failures += 1
+            print("FAIL %s: exit %d (expected %d), output:\n%s" % (name, code, status, out))
+    print("vc-count: %d cases, %d failures" % (len(CASES) + 1 + extra, failures))
     return 1 if failures else 0
 
 

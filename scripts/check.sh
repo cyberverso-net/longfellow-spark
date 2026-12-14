@@ -7,14 +7,15 @@
 #  script stops at the first failure with a non-zero exit status.
 #
 #  Subcommands: build, prove, prove-partition <name>, partitions-check,
-#  test, cli, vectors, values, bindings, lint, all. The proof partitions of the hosted
-#  runner are listed in scripts/prove-partitions.txt (ADR 0033).
+#  test, cli, vectors, values, bindings, lint, clean-build, audit, all.
+#  The proof partitions of the hosted runner are listed in
+#  scripts/prove-partitions.txt (ADR 0033).
 
 set -euo pipefail
 
 usage() {
    echo "usage: scripts/check.sh {build|prove|prove-partition <name>|" \
-        "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|all|reuse|" \
+        "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|clean-build|audit|all|reuse|" \
         "reuse-spark|reuse-lean}" >&2
    exit 2
 }
@@ -34,6 +35,26 @@ fi
 do_build() {
    header "build: alr build"
    alr -n build
+}
+
+#  A proof from scratch (make check) also builds from scratch: the build
+#  directories of the library, the harnesses and the command line go
+#  first. Alire's state (alire/, config/) and the Lean build
+#  (lean/.lake) stay; the Why3 session goes with obj/.
+do_clean_build() {
+   header "clean-build: the build directories removed"
+   rm -rf obj lib tests/obj tests/bin tests/relation/obj tests/relation/bin \
+      tests/checker/obj tests/checker/bin cli/obj cli/bin cli/out
+}
+
+#  The audit of the proof's output after the proof of make check: the
+#  files of every unit the run analysed add up to its summary, no check
+#  is unproved or justified, no unit has a pragma Assume
+#  (scripts/vc-count.py --all, which reads the run's directory by
+#  default).
+do_audit() {
+   header "audit: every unit of the proof, none unproved or justified, no pragma Assume (vc-count.py --all)"
+   python3 -I scripts/vc-count.py --all
 }
 
 partitions=scripts/prove-partitions.txt
@@ -791,17 +812,24 @@ case "${1:-}" in
    values)           do_values ;;
    bindings)         do_bindings ;;
    lint)             do_lint ;;
+   clean-build)      do_clean_build ;;
+   audit)            do_audit ;;
    lean)             do_lean ;;
    lean-source)      do_lean_source ;;
    all)
+      #  The checks of minutes first, so that a defect they find does
+      #  not wait for the hours of the proof; then the SPARK proof, its
+      #  audit and the Lean proofs.
+      do_clean_build
       do_build
       do_partitions_check
-      do_prove
-      do_lean
       do_test
       do_cli
       do_vectors
       do_lint
+      do_prove
+      do_audit
+      do_lean
       header "all checks passed"
       ;;
    reuse|reuse-spark|reuse-lean)
@@ -813,12 +841,12 @@ case "${1:-}" in
       #  it and names the proved commits in the status.
       do_build
       do_partitions_check
-      if [ "$1" = reuse-lean ]; then do_prove; fi
-      if [ "$1" = reuse-spark ]; then do_lean; fi
       do_test
       do_cli
       do_vectors
       do_lint
+      if [ "$1" = reuse-lean ]; then do_prove; do_audit; fi
+      if [ "$1" = reuse-spark ]; then do_lean; fi
       case "$1" in
          reuse)       header "all checks but the proofs passed; the SPARK and Lean proofs are reused (ADR 0088)" ;;
          reuse-spark) header "all checks but the SPARK proof passed; the SPARK proof is reused (ADR 0088)" ;;
