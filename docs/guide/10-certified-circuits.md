@@ -441,7 +441,7 @@ Where it is in the code:
 | D10.10 | [`Catalogue_Forms`](../../src/catalogue_forms.ads) | `Build`, `Lemma_Forms_Hold` | Gold; partition `catalogue` | through the check: `catalogue_kat`, the `cli` step | ADR 0095 | none |
 | D10.11 | [`Catalogue_Values`](../../src/catalogue_values.ads) | `Add`, `Scale`, `Mul`, `Is_Short` | Silver; partition `catalogue` | through the check: `catalogue_kat`, the `cli` step | ADR 0095 | none |
 | D10.12 | [`Catalogue_Engine`](../../src/catalogue_engine.ads) | `Point`, `Times`, `Assert0` | Silver; partition `catalogue` | `catalogue_kat` (one case per status) | ADR 0095 | none |
-| D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads) | `Run`, `Check`, `Check_Files`, `Lemma_Hash_Bits` | Silver on the run; `Check`'s postcondition proved (Gold); the lemmas at V Gold, over Lean lemmas where they use G1 (row L3); partition `catalogue` | the `cli` step: the registered pair accepted, three hostile cases refused (Section 5.4) | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
+| D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads) | `Run`, `Check`, `Check_Files`, `Lemma_Hash_Bits` | Silver on the run; `Check`'s postcondition proved (Gold); the lemmas at V Gold, over Lean lemmas where they use G1 (row L3); partition `catalogue` | the `cli` step: the registered pair accepted, four hostile cases refused (Section 5.4) | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
 | D10.14 | [`Catalogue_Hash.Blocks`](../../src/catalogue_hash-blocks.ads), [`Catalogue_Hash.Chain`](../../src/catalogue_hash-chain.ads), [`Catalogue_Hash.Steps`](../../src/catalogue_hash-steps.ads), [`Catalogue_Hash.Tail`](../../src/catalogue_hash-tail.ads), [`Catalogue_Hash.Theorem`](../../src/catalogue_hash-theorem.ads) | `Lemma_Transform_Block`, `Lemma_Assert_Hash`, `Lemma_Zero_Padding`, `Lemma_Extract_Vind`, `Lemma_Hash_Circuit` | Gold over Lean lemmas (rows L3, L4); partition `catalogue-clauses` | none: lemmas; their premises shown satisfiable by the `cli` step and `relation_cases` (Section 3.9) | ADR 0095 | `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
 
 ### 3.1 What the checker computes
@@ -667,31 +667,31 @@ What the proofs of this partition do not say: that the clauses are the generator
 
 The verification conditions of the partition, from a run on the proving machine:
 
-- **sources** the block's final sources, run as a working tree before the commit; the gate of the pull request proves them again from scratch;
+- **sources** the final sources of #222, which added `Lemma_Decode_Public` and the layout of the public inputs to `Mdoc_Relation.Hash`;
 - **toolchain** GNATprove 16.1.0 with gnat_native 16.1.0 (Alire); the prover configuration of `package Prove` in the project file, CVC5, Z3 and Alt-Ergo with `--steps=600000` and `--timeout=120` ([ADR 0020](../adr/0020-prover-configuration-step-budget.md)), unchanged by the block;
-- **command** `make prove-partition PARTITION=relation`, then `python3 -I scripts/vc-count.py --partition relation`;
-- **run** 24 November 2026, on the proving machine, from a clean session: proved, not reused from an earlier proof.
+- **command** `make check` (the gate, which proves every partition), then `python3 -I scripts/vc-count.py mdoc_relation mdoc_relation-hash mdoc_relation-hash-conditions sha256-trace`; `make prove-partition PARTITION=relation`, then `python3 -I scripts/vc-count.py --partition relation`, proves the partition alone and gives the same table;
+- **run** the gate of the pull request of #222, 13 and 14 December 2026, on the proving machine, from scratch: proved, not reused from an earlier proof.
 
 How to read the table: [B6.4](00-primer-spark.md#b64-reading-the-summary-table).
 
 | Check | `Mdoc_Relation` | `Mdoc_Relation.Hash` | `Mdoc_Relation.Hash.Conditions` | `Sha256.Trace` | Discharged by |
 |---|---|---|---|---|---|
-| Data dependencies (`Global`) | 0 | 59 | 15 | 10 | flow analysis |
+| Data dependencies (`Global`) | 0 | 61 | 15 | 10 | flow analysis |
 | Initialisation | 0 | 0 | 0 | 24 | flow analysis |
 | Termination | 0 | 56 | 11 | 8 | flow analysis |
-| Range checks | 0 | 25 | 31 | 23 | provers |
+| Range checks | 0 | 29 | 31 | 23 | provers |
 | Division checks (`/`, `mod`) | 0 | 15 | 15 | 1 | provers |
-| Overflow checks | 0 | 59 | 14 | 29 | provers |
-| Index checks | 0 | 46 | 13 | 31 | provers |
+| Overflow checks | 0 | 72 | 14 | 29 | provers |
+| Index checks | 0 | 54 | 13 | 31 | provers |
 | Length checks | 0 | 0 | 0 | 3 | provers |
-| Preconditions of the calls | 0 | 59 | 32 | 27 | provers |
-| Assertions | 0 | 53 | 11 | 13 | provers |
-| Loop invariants (base case and preservation) | 0 | 0 | 0 | 26 | provers |
-| Postconditions | 0 | 4 | 4 | 3 | provers |
+| Preconditions of the calls | 0 | 86 | 32 | 27 | provers |
+| Assertions | 0 | 57 | 11 | 13 | provers |
+| Loop invariants (base case and preservation) | 0 | 8 | 0 | 26 | provers |
+| Postconditions | 0 | 6 | 4 | 3 | provers |
 | Variants of the recursive functions | 0 | 1 | 0 | 5 | provers |
-| **Total** | **0** | **377** | **146** | **203** | all proved: none justified, none unproved, no `pragma Assume` |
+| **Total** | **0** | **445** | **146** | **203** | all proved: none justified, none unproved, no `pragma Assume` |
 
-In all, 726 checks, 543 discharged by the provers; the highest step count of a successful proof is 97,753, within the budget. `Mdoc_Relation` is the parent package, ghost, with no check. The flow analysis prints no warning for the partition.
+In all, 794 checks, 609 discharged by the provers; the highest step count of a successful proof in the whole run is 507,250, within the budget. `Mdoc_Relation` is the parent package, ghost, with no check. The flow analysis prints no warning for the partition.
 
 ### 4.1 The netlist and the gadgets
 
@@ -770,27 +770,53 @@ The partition `catalogue` holds the instances over GF(2^128) of `Catalogue_Polyn
 - **the lemmas at V and of the clauses** (Gold, over Lean lemmas where they use G1 or G3, rows L3 and L4): each template's record gives, at values where the facts hold, block 2's statement; each clause follows from the records;
 - **`Lemma_Hash_Circuit`** (Gold over Lean lemmas): the theorem of Section 3.9.
 
-The verification conditions of the partition `catalogue-clauses`, from a run on the proving machine on 13 December 2026, the block's final sources, with the same toolchain and prover configuration as above, from scratch; command `make prove-partition PARTITION=catalogue-clauses`, then `python3 -I scripts/vc-count.py --partition catalogue-clauses`:
+The verification conditions of the two partitions, from the gate of the pull request of #222 on the proving machine, 13 and 14 December 2026, the block's final sources, with the same toolchain and prover configuration as above, from scratch; command `make check`, then `python3 -I scripts/vc-count.py` with the units of each partition (`make prove-partition PARTITION=catalogue`, then `python3 -I scripts/vc-count.py --partition catalogue`, proves one partition alone and gives the same table). The partition `catalogue`:
+
+| Check | `Catalogue_Polynomials` | `Catalogue_Unfolding` | `Catalogue_Forms` | `Catalogue_Values` | `Catalogue_Engine` | `Catalogue_Hash` | Discharged by |
+|---|---|---|---|---|---|---|---|
+| Data dependencies (`Global`) | 61 | 30 | 32 | 58 | 32 | 271 | flow analysis |
+| Initialisation | 7 | 9 | 17 | 11 | 36 | 138 | flow analysis |
+| Non-aliasing | 0 | 0 | 0 | 0 | 9 | 12 | flow analysis |
+| Termination | 27 | 11 | 10 | 33 | 24 | 165 | flow analysis |
+| Range checks | 59 | 55 | 47 | 71 | 12 | 376 | provers |
+| Division checks (`/`, `mod`) | 0 | 0 | 0 | 0 | 1 | 75 | provers |
+| Overflow checks | 19 | 33 | 163 | 8 | 7 | 231 | provers |
+| Index checks | 117 | 35 | 154 | 96 | 75 | 414 | provers |
+| Length checks | 0 | 0 | 0 | 0 | 0 | 6 | provers |
+| Null dereferences | 0 | 0 | 72 | 0 | 87 | 200 | provers |
+| Type predicates | 0 | 0 | 0 | 0 | 0 | 2 | provers |
+| Preconditions of the calls | 367 | 277 | 329 | 271 | 170 | 1,842 | provers |
+| Assertions | 13 | 5 | 23 | 27 | 15 | 283 | provers |
+| Loop invariants (base case and preservation) | 56 | 28 | 54 | 32 | 14 | 276 | provers |
+| Loop variants | 0 | 0 | 0 | 0 | 1 | 0 | provers |
+| Postconditions | 41 | 21 | 21 | 30 | 21 | 188 | provers |
+| Variants of the recursive functions | 9 | 7 | 1 | 15 | 3 | 60 | provers |
+| Memory leaks (an allocation freed) | 0 | 0 | 28 | 0 | 1 | 16 | provers |
+| **Total** | **776** | **511** | **951** | **652** | **508** | **4,555** | all proved: none justified, none unproved, no `pragma Assume` |
+
+The first five columns are the instances over GF(2^128) (`Catalogue_Polynomials_GF2_128` and so on). In all, 7,953 checks, 6,960 discharged by the provers. The flow analysis prints 64 warnings, none about a check: 57 in `Catalogue_Hash`, outputs of calls not read after them (the last rows of the templates at the end of a run, the frees), initial values overwritten before they are read, statements with no effect and one variable not used; 4 in `Catalogue_Values` and 3 in `Catalogue_Engine`, statements with no effect.
+
+The partition `catalogue-clauses`:
 
 | Check | `Catalogue_Hash.Blocks` | `.Chain` | `.Steps` | `.Tail` | `.Theorem` | Discharged by |
 |---|---|---|---|---|---|---|
-| Data dependencies (`Global`) | 46 | 29 | 51 | 13 | 2 | flow analysis |
+| Data dependencies (`Global`) | 46 | 29 | 51 | 15 | 2 | flow analysis |
 | Initialisation | 14 | 0 | 0 | 0 | 2 | flow analysis |
 | Termination | 13 | 5 | 20 | 2 | 0 | flow analysis |
-| Range checks | 30 | 34 | 20 | 13 | 1 | provers |
+| Range checks | 30 | 34 | 20 | 14 | 1 | provers |
 | Division checks (`/`, `mod`) | 4 | 44 | 0 | 12 | 0 | provers |
 | Overflow checks | 5 | 76 | 0 | 5 | 1 | provers |
-| Index checks | 32 | 69 | 35 | 9 | 20 | provers |
+| Index checks | 32 | 69 | 35 | 11 | 20 | provers |
 | Length checks | 0 | 0 | 0 | 0 | 1 | provers |
 | Null dereferences | 0 | 0 | 0 | 0 | 16 | provers |
-| Preconditions of the calls | 429 | 285 | 186 | 116 | 29 | provers |
-| Assertions | 80 | 88 | 3 | 19 | 18 | provers |
+| Preconditions of the calls | 429 | 285 | 186 | 133 | 29 | provers |
+| Assertions | 80 | 88 | 3 | 18 | 18 | provers |
 | Loop invariants (base case and preservation) | 32 | 30 | 36 | 18 | 2 | provers |
-| Postconditions | 36 | 26 | 31 | 11 | 2 | provers |
+| Postconditions | 36 | 26 | 31 | 13 | 2 | provers |
 | Variants of the recursive functions | 6 | 0 | 0 | 0 | 0 | provers |
-| **Total** | **727** | **686** | **382** | **218** | **94** | all proved: none justified, none unproved, no `pragma Assume` |
+| **Total** | **727** | **686** | **382** | **241** | **94** | all proved: none justified, none unproved, no `pragma Assume` |
 
-In all, 2,107 checks, 1,910 discharged by the provers, in 88 minutes. The flow analysis prints 3 warnings in `Theorem`'s body, none about a check: a postcondition conjunct of a local lemma that does not name its output, and an initial value overwritten before it is read.
+In all, 2,130 checks, 1,931 discharged by the provers. The flow analysis prints 3 warnings in `Theorem`'s body, none about a check: a postcondition conjunct of a local lemma that does not name its output, and an initial value overwritten before it is read.
 
 **Which prover proves what.** In the end of `Catalogue_Hash.Run`, where the context of the proof is largest, only CVC5 proves anything: Z3 runs out of memory and Alt-Ergo out of time on every goal. Four checks took more than 100 seconds of CVC5 in the block's runs, near the timeout of 120: two in `Run` (the precondition of `Transform` and an invariant of the loop over the bits of the message) and two in `Lemma_Add_Node_Cells`. Their proofs were split into smaller steps (procedures of their own for the bytes of the message and for the records of the state before each block, and lemmas for the cells of a node), each proved in a smaller context; after the split, no check of `Run` takes more than 65 seconds. Two loops of `Tail.Lemma_Find_Len`, whose invariants only Alt-Ergo proved, one near the timeout, were split the same way. They rest on CVC5, so they are the first to watch at a change of toolchain.
 
@@ -942,7 +968,7 @@ What it shows:
 - **The status says where the unfolding stopped, not what is wrong.** A changed constant reads as "too deep", a changed binding as "mismatch". An evaluator reads any refusal as "the circuit does not realise the templates", and the status as a hint for the diagnosis.
 - **The bounds are tight on the honest circuit.** The deepest honest claim has 18 variables in a monomial, the bound, and it is a product of `BitAdder::add` in block 0 (`scripts/bindings.py`, which unfolds every claim by the same rule), the gadget of the sums that the round constants enter. A difference that does not cancel in such a claim goes past it.
 
-The results: `catalogue_kat` 18 cases, none failed; the step `cli` on the proving machine (run of 12 December 2026): the registered pair `walk: accepted`, `catalogue: accepted`; the first three hostile cases `walk: accepted` and refused as in the table, exit status 1 each; the fourth, added on 13 December 2026, is run by the gate of the block.
+The results: `catalogue_kat` 18 cases, none failed; the step `cli` on the proving machine (run of 12 December 2026): the registered pair `walk: accepted`, `catalogue: accepted`; the first three hostile cases `walk: accepted` and refused as in the table, exit status 1 each; the fourth, added on 13 December 2026, `walk: accepted` and `catalogue: not run`, exit status 1, in the gate of the pull request of #222 (14 December 2026).
 
 ## 6. What stays trusted
 
