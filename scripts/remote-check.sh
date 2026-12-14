@@ -421,9 +421,12 @@ lean_inputs() {  # commit
 
 #  The gnatprove command lines of the text on stdin: continuation lines
 #  (a backslash at the end) joined first, so that an option on a line of
-#  its own counts, comment lines dropped.
+#  its own counts, comment lines dropped. The assignments of the arrays
+#  of flags that a gnatprove line expands (partition_flags, cache_flags
+#  in scripts/check.sh) count too: their options are on another line.
 gnatprove_lines() {
-   sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -v -E '^[[:space:]]*#' | grep -F gnatprove
+   sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -v -E '^[[:space:]]*#' \
+      | grep -E 'gnatprove|^[[:space:]]*[a-z_]+_flags='
 }
 
 #  The digest of the inputs of one prover (spark or lean) of a commit;
@@ -464,8 +467,11 @@ proved_bases() {
          [ "$ld" = "$LEAN_DIGEST" ] || ld=""
       fi
       [ -n "$sd" ] || [ -n "$ld" ] || continue
-      if [ "$(gh api "repos/$(repo)/commits/$c/statuses" \
-                --jq "[.[] | select(.context == \"$CONTEXT\")][0].state" 2> /dev/null)" = success ]; then
+      #  The combined status gives the latest state of each context,
+      #  whatever the number of statuses; the list of statuses comes in
+      #  pages of 30, newest first, and a later page would be missed.
+      if [ "$(gh api "repos/$(repo)/commits/$c/status" \
+                --jq "[.statuses[] | select(.context == \"$CONTEXT\")][0].state" 2> /dev/null)" = success ]; then
          if [ -n "$sd" ]; then sb="$c"; fi
          if [ -n "$ld" ]; then lb="$c"; fi
       fi

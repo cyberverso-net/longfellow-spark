@@ -4,6 +4,8 @@
 
 Accepted. Amended 2026-10-15 by [ADR 0034](0034-proof-as-information-harnesses-in-parallel.md): the partition checks are not required for merging.
 
+Note of 14 December 2026, #233. `partitions-check` also counts as a unit every body under `src/` that has no spec and is not a subunit (`separate`): a library subprogram may be given as a body alone, and the specs alone would miss it. A separate body belongs to its parent's unit.
+
 ## Date
 
 2026-10-15
