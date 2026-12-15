@@ -12,7 +12,8 @@
 --  public inputs of the hash circuit are built from the attributes,
 --  the date, the tags and av, and the hash proof is verified
 --  (Verify_Received); e2 is computed from the session transcript and
---  the document type (Device_Auth), the public inputs of the signature
+--  the document type (Device_Auth) and taken modulo p, as upstream
+--  takes it (ADR 0098), the public inputs of the signature
 --  circuit are built from the issuer's key, e2, the tags and av, and
 --  the signature proof is verified. A relying party that accepts has
 --  checked both circuits on the same tags and the same av, hence on

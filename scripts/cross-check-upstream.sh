@@ -7,10 +7,14 @@
 #  2026) at the interop pin fde2947a (ADR 0097), on a working copy made
 #  from the clone of upstream that LONGFELLOW_UPSTREAM names, one copy per
 #  pin, and runs it on the mDoc proofs the cli step writes under
-#  cli/out/: the two from the witness
-#  files, the two from the same document (block 6) and the one from
-#  upstream's TEST_DATA document, all of which must be accepted, and on
-#  the altered copy of the version 6 proof, which must be refused.
+#  cli/out/: the two from the witness files, the two from the same
+#  document (block 6), the one from
+#  upstream's TEST_DATA document and the two of the session whose e2 is
+#  p or above (#231), all of which must be accepted, and on the altered
+#  copy of the version 6 proof, which must be refused. It also builds
+#  tests/vectors/upstream/prove_mdoc.rs and makes upstream's proofs of
+#  that session at both versions, which this project's verifier must
+#  accept.
 #
 #  Environment:
 #     LONGFELLOW_UPSTREAM         a clone of longfellow-zk/longfellow-zk that
@@ -35,6 +39,12 @@ DOC7=cli/out/mdoc_doc_v7_proof.bin
 DOC6=cli/out/mdoc_doc_v6_proof.bin
 TEST_DATA=cli/out/mdoc_doc_test_data_proof.bin
 ALTERED=cli/out/mdoc_v6_altered.bin
+#  The session whose e2 is p or above (#231, ADR 0098): this project's
+#  proofs of it, and the case upstream's prover reads.
+E2_DIR=tests/vectors/e2_session
+E2_V7=cli/out/mdoc_e2_v7_proof.bin
+E2_V6=cli/out/mdoc_e2_v6_proof.bin
+E2_ATTR=family_name:6a4d75737465726d616e6e
 
 if [ -z "${LONGFELLOW_UPSTREAM:-}" ]; then
    echo "cross-check: skipped, LONGFELLOW_UPSTREAM is not set;" \
@@ -42,7 +52,7 @@ if [ -z "${LONGFELLOW_UPSTREAM:-}" ]; then
    exit 0
 fi
 
-for f in "$V7" "$V6" "$DOC7" "$DOC6" "$TEST_DATA" "$ALTERED"; do
+for f in "$V7" "$V6" "$DOC7" "$DOC6" "$TEST_DATA" "$ALTERED" "$E2_V7" "$E2_V6"; do
    if [ ! -f "$f" ]; then
       echo "cross-check: $f is missing;" \
          "scripts/measure-mdoc.sh mdoc writes it" >&2
@@ -89,6 +99,7 @@ fi
 EXAMPLES="$UP/rust/examples"
 mkdir -p "$EXAMPLES"
 cp tests/vectors/upstream/verify_mdoc.rs "$EXAMPLES/verify_mdoc.rs"
+cp tests/vectors/upstream/prove_mdoc.rs "$EXAMPLES/prove_mdoc.rs"
 
 echo "cross-check: upstream $PIN in $UP, $(cargo --version)"
 #  The target directory is given, so that no CARGO_TARGET_DIR or cargo
@@ -96,9 +107,11 @@ echo "cross-check: upstream $PIN in $UP, $(cargo --version)"
 #  the one cargo reports for the example (a configured build target adds
 #  a directory that a fixed path would miss).
 TARGET="$UP/rust/target"
-BIN="$(cd "$UP/rust" && cargo build --release -p longfellow-zk \
-   --features testonly --example verify_mdoc --target-dir "$TARGET" \
-   --message-format=json-render-diagnostics \
+#  The executable of an example, as cargo reports it.
+example() {  # name
+   (cd "$UP/rust" && cargo build --release -p longfellow-zk \
+      --features testonly --example "$1" --target-dir "$TARGET" \
+      --message-format=json-render-diagnostics \
    | python3 -I -c '
 import json, sys
 path = ""
@@ -108,14 +121,19 @@ for line in sys.stdin:
     except ValueError:
         continue
     if (m.get("reason") == "compiler-artifact"
-            and m.get("target", {}).get("name") == "verify_mdoc"
+            and m.get("target", {}).get("name") == sys.argv[1]
             and m.get("executable")):
         path = m["executable"]
-print(path)')"
-if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
-   echo "cross-check: cargo did not report the executable of verify_mdoc" >&2
-   exit 1
-fi
+print(path)' "$1")
+}
+BIN="$(example verify_mdoc)"
+PROVE="$(example prove_mdoc)"
+for b in "$BIN" "$PROVE"; do
+   if [ -z "$b" ] || [ ! -x "$b" ]; then
+      echo "cross-check: cargo did not report the executable of an example" >&2
+      exit 1
+   fi
+done
 
 "$BIN" 7 "$V7"
 "$BIN" 6 "$V6"
@@ -136,5 +154,25 @@ if [ "$status" -ne 3 ]; then
    cat "$DIR/altered.log" >&2
    exit 1
 fi
-echo "cross-check: the five mDoc proofs accepted by upstream's run_mdoc_verifier" \
-   "at ${PIN:0:7}, the altered copy refused ($(tail -c 60 "$DIR/altered.log" | tr -d '\n' | sed 's/.*: //'))"
+#  The session whose e2 is p or above, both ways at both versions: this
+#  project's proofs accepted by upstream's verifier, and upstream's
+#  proofs, made by its prover from the same credential, accepted by this
+#  project's verifier (cli/bin, which the cli step has built).
+"$BIN" 7 "$E2_V7" "$E2_DIR" "$E2_ATTR"
+"$BIN" 6 "$E2_V6" "$E2_DIR" "$E2_ATTR"
+for v in 7 6; do
+   case $v in
+      7) spec=8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121 ;;
+      6) spec=137e5a75ce72735a37c8a72da1a8a0a5df8d13365c2ae3d2c2bd6a0e7197c7c6 ;;
+   esac
+   "$PROVE" "$v" "$E2_DIR" "$DIR/upstream_e2_v$v.bin" "$E2_ATTR"
+   cli/bin/longfellow_verify_mdoc --spec "$spec" --proof "$DIR/upstream_e2_v$v.bin" \
+      --pkx "$(sed -n 's/^pkx //p' "$E2_DIR/request.txt")" \
+      --pky "$(sed -n 's/^pky //p' "$E2_DIR/request.txt")" \
+      --transcript-file "$E2_DIR/transcript.bin" \
+      --now "$(sed -n 's/^now //p' "$E2_DIR/request.txt")" \
+      --doc-type "$(sed -n 's/^doc_type //p' "$E2_DIR/request.txt")" --attr "$E2_ATTR"
+done
+echo "cross-check: the seven mDoc proofs accepted by upstream's run_mdoc_verifier" \
+   "at ${PIN:0:7}, the altered copy refused ($(tail -c 60 "$DIR/altered.log" | tr -d '\n' | sed 's/.*: //'));" \
+   "upstream's proofs of the session whose e2 is p or above accepted here, at both versions"

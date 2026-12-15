@@ -20,8 +20,8 @@
 --       (Mdoc_Mac.Legacy_Tags).
 --    6. The public inputs of the hash circuit from the attributes, the
 --       date, the tags and av; those of the signature circuit from the
---       issuer's key, e2 (Device_Auth) and the same tags and av
---       (Mdoc_Inputs).
+--       issuer's key, e2 (Device_Auth) taken modulo p, as upstream
+--       takes it (ADR 0098), and the same tags and av (Mdoc_Inputs).
 --    7. Prove the hash circuit on its public inputs (Prove_Committed:
 --       the statement, the sumcheck, the Ligero proof).
 --    8. Prove the signature circuit the same way.

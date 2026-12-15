@@ -61,7 +61,7 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0055](0055-phase-d-scope-mdoc-scale.md) | Phase D scope: the mDoc scale and the proof of age | Accepted, amended by 0067 and 0082, M2 closed by 0078, closed by 0090 | 2026-10-19 |
 | [0056](0056-linear-input-constraint.md) | The input constraint in linear time | Accepted | 2026-10-19 |
 | [0057](0057-additive-fft.md) | The additive FFT for the Reed-Solomon code | Accepted | 2026-10-19 |
-| [0058](0058-mdoc-layer.md) | The mDoc layer: MACs, public inputs, transcript, proof format and witness | Accepted for block 5 | 2026-10-19 |
+| [0058](0058-mdoc-layer.md) | The mDoc layer: MACs, public inputs, transcript, proof format and witness | Accepted for block 5, amended by 0098 | 2026-10-19 |
 | [0059](0059-mdoc-vectors-and-measurement.md) | mDoc vectors, witness inputs and measurement | Accepted | 2026-10-19 |
 | [0060](0060-proving-machine-on-google-cloud.md) | A proving machine on Google Cloud: prove as one job, make check remote | Accepted, amended by 0062 | 2026-10-19 |
 | [0061](0061-readme-as-front-page.md) | The README as a front page, the trust model in the guide | Accepted | 2026-10-19 |
@@ -101,3 +101,4 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0095](0095-the-catalogue.md) | The catalogue: upstream's gadgets as templates, matched by bounded unfolding | Accepted | 2026-11-29 |
 | [0096](0096-the-lean-reference-at-fde2947a.md) | The Lean reference moves to upstream's fde2947a | Accepted | 2026-12-14 |
 | [0097](0097-the-interop-pin-at-fde2947a.md) | The interoperability pin moves to upstream's fde2947a; the code citations stay at d5e6be7 | Accepted | 2026-12-14 |
+| [0098](0098-e2-taken-modulo-p.md) | The device authentication digest is taken modulo p | Accepted | 2026-12-15 |
