@@ -1,5 +1,5 @@
 #!/bin/bash
-#  The tests of three rules of the proof's scripts (#233), on temporary
+#  The tests of five rules of the proof's scripts (#233, #239), on temporary
 #  trees. Run by the lint step of make check; needs only git, and runs
 #  remote-check.sh --digest with a stand-in for gh, so no network.
 #  - partitions-check: a body with no spec that is not a subunit is a
@@ -12,6 +12,11 @@
 #  - The walk for a proved ancestor reads the latest state of the status
 #    `prove` from the combined status of a commit, not from the first
 #    page of its list of statuses.
+#  - The status of a commit run that ended (remote-check-result.sh):
+#    success only with its log read and a known kind; a missing or
+#    unknown .targets, or a log not read, is an error.
+#  - scripts/tool-versions.sh starts with its header and ends with
+#    status 0 when a tool is missing.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -53,7 +58,7 @@ out="$(cd "$T/tree" && scripts/check.sh partitions-check 2>&1)" \
 #  status prove.
 mkdir -p "$T/repo/scripts" "$T/repo/src"
 cp longfellow_spark.gpr alire.toml Makefile README.md "$T/repo/"
-cp scripts/check.sh scripts/remote-check.sh scripts/prove-partitions.txt "$T/repo/scripts/"
+cp scripts/check.sh scripts/remote-check.sh scripts/remote-check-result.sh scripts/prove-partitions.txt "$T/repo/scripts/"
 printf 'package P is\nend P;\n' > "$T/repo/src/p.ads"
 g() { git -C "$T/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 g init -q || fail "cannot make the test repository"
@@ -99,4 +104,39 @@ out="$(digest "$F")"
 grep -q '^SPARK: no proved ancestor' <<< "$out" \
    || fail "a change to partition_flags reused the proof: $out"
 
-echo "proof-scripts-test: 3 rules, all as expected"
+#  4. The status a commit run's result gets (describe_result, #239):
+#  success only with the log read and a known kind.
+# shellcheck source=scripts/remote-check-result.sh
+. "$ROOT/scripts/remote-check-result.sh"
+expect() {  # state, description pattern, then describe_result's arguments
+   local state="$1" pattern="$2"; shift 2
+   describe_result "$@"
+   if [ "$RESULT_STATE" != "$state" ] || ! grep -q -- "$pattern" <<< "$RESULT_DESC"; then
+      fail "describe_result $*: $RESULT_STATE, $RESULT_DESC (expected $state, $pattern)"
+   fi
+   [ "${#RESULT_DESC}" -le 140 ] || fail "describe_result $*: a description of ${#RESULT_DESC} characters"
+}
+H=0123456789abcdef0123456789abcdef01234567
+G=fedcba9876543210fedcba9876543210fedcba98
+expect success '^make check passed on vm in 600 min$' 0 600 check yes prove vm
+expect success "^SPARK 01234567 as fedcba9, Lean fedcba98 as 0123456, proved" 0 25 "check-reuse $G $H $H $G" yes lint vm
+expect success "^proof inputs 0123456789ab as fedcba9, proved" 0 25 "check-reuse $G $H" yes lint vm
+expect success "^SPARK 0123456789ab as fedcba9, proved; lean" 0 30 "check-reuse-spark $G $H" yes lint vm
+expect success "^Lean 0123456789ab as fedcba9, proved; SPARK proof" 0 600 "check-reuse-lean $G $H" yes lint vm
+expect failure '^make check failed in step test on vm after 40 min$' 2 40 check yes test vm
+expect error 'missing' 0 600 none yes prove vm
+expect error 'missing' 0 600 "" yes prove vm
+expect error 'unknown (check-all)' 0 600 check-all yes prove vm
+expect error 'without its proved commit' 0 25 check-reuse-spark yes lint vm
+expect error 'log was not read' 0 600 check no "" vm
+expect error 'log was not read' 2 600 check no "" vm
+
+#  5. The tools' versions at the start of a run's log: a header first,
+#  status 0 with no tool on the path.
+out="$(PATH=/nonexistent /bin/bash scripts/tool-versions.sh)" \
+   || fail "tool-versions.sh failed with no tool on the path"
+[ "$(head -1 <<< "$out")" = "=== versions: the tools of this run ===" ] \
+   || fail "tool-versions.sh does not start with its header: $out"
+grep -q '^alr: not found$' <<< "$out" || fail "tool-versions.sh does not name a missing tool: $out"
+
+echo "proof-scripts-test: 5 rules, all as expected"
