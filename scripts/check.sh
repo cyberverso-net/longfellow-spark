@@ -695,6 +695,15 @@ do_vectors() {
          status=1
       fi
    done
+   #  The session whose e2 is p or above (#231): rebuilt from its
+   #  recorded counter, its signatures and e2 checked, and compared.
+   python3 -I tests/vectors/gen_e2_session.py --out "$scratch/e2_session" > /dev/null
+   for name in mdoc.bin transcript.bin request.txt; do
+      if ! cmp "tests/vectors/e2_session/$name" "$scratch/e2_session/$name"; then
+         echo "vectors: e2_session/$name differs from the generator's output" >&2
+         status=1
+      fi
+   done
    if [ "$status" -ne 0 ]; then
       exit "$status"
    fi

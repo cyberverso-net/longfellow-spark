@@ -18,9 +18,6 @@
 --                         (upstream's AttributeNumberMismatch): the
 --                         request names a number of attributes the
 --                         circuit was not compiled for.
---    E2_Not_In_Field      the device authentication digest is not
---                         below the prime of P-256, so it is no field
---                         element (upstream's builder panics there).
 --    Hash_Failed          the prover or the verifier of the hash
 --                         circuit reported Detail.
 --    Sig_Failed           the same for the signature circuit. On the
@@ -92,7 +89,6 @@ package Mdoc_Status is
       Transcript_Too_Long,
       Attribute_Invalid,
       Input_Count,
-      E2_Not_In_Field,
       Hash_Failed,
       Sig_Failed,
       Parse_Failed,
