@@ -20,7 +20,10 @@
 #     and whose kind (~/runs/<commit>.targets) is known; a missing or
 #     unknown kind, a log not read, a run lost, or a run that could not
 #     start (fetch or checkout failed) posts error
-#     (scripts/remote-check-result.sh). The log starts with the tools'
+#     (scripts/remote-check-result.sh). Each launch has an identifier,
+#     written with its result, and accepts only its own result: when a
+#     launch is not confirmed, an earlier run's result of the same
+#     commit left on the VM posts error, not that run's status. The log starts with the tools'
 #     versions (scripts/tool-versions.sh).
 #
 #  scripts/remote-check.sh --collect [commit]
@@ -173,12 +176,17 @@ vm_stop() {
 #  yet (~/runs/tree.reserved, made while its tree is copied); or
 #  ~/runs/current is set, by a run that is starting (written in the last
 #  30 minutes) or whose make is alive (make check for a commit, the
-#  process in ~/runs/tree.pid for a tree run, on the same boot). Each
+#  process in ~/runs/commit.pid or ~/runs/tree.pid, on the same boot). Each
 #  run removes ~/runs/current when it ends; one left by a lost run
 #  expires. A launch of either mode tests BUSY and takes the VM while it
 #  holds ~/runs/launch.lock (LOCK below, an atomic mkdir), so that two
 #  launches cannot both find the VM free.
-BUSY='{ [ -n "$(find ~/runs -maxdepth 1 -name tree.reserved -mmin -30 2> /dev/null)" ] || { [ -e ~/runs/current ] && { [ -n "$(find ~/runs -maxdepth 1 -name current -mmin -30 2> /dev/null)" ] || pgrep -f "[m]ake check" > /dev/null || { [ -e ~/runs/tree.pid ] && read -r p b < ~/runs/tree.pid && [ "$b" = "$(cat /proc/sys/kernel/random/boot_id)" ] && kill -0 "$p" 2> /dev/null; }; }; }; }'
+#  A commit run's worker, alive on this boot (~/runs/commit.pid): it
+#  holds the VM from its start, before make, while the tools' versions
+#  are read.
+# shellcheck disable=SC2016  # expanded on the VM
+COMMIT_ALIVE='{ [ -e ~/runs/commit.pid ] && read -r p b < ~/runs/commit.pid && [ "$b" = "$(cat /proc/sys/kernel/random/boot_id)" ] && kill -0 "$p" 2> /dev/null; }'
+BUSY='{ [ -n "$(find ~/runs -maxdepth 1 -name tree.reserved -mmin -30 2> /dev/null)" ] || { [ -e ~/runs/current ] && { [ -n "$(find ~/runs -maxdepth 1 -name current -mmin -30 2> /dev/null)" ] || pgrep -f "[m]ake check" > /dev/null || '"$COMMIT_ALIVE"' || { [ -e ~/runs/tree.pid ] && read -r p b < ~/runs/tree.pid && [ "$b" = "$(cat /proc/sys/kernel/random/boot_id)" ] && kill -0 "$p" 2> /dev/null; }; }; }; }'
 
 #  Taken before BUSY is tested, released once the run holds the VM
 #  (~/runs/current or ~/runs/tree.reserved written). A lock older than
@@ -245,17 +253,26 @@ collect() {
       fi
       if [ "$state" = "RUNNING" ] || [ "$state" = "TERMINATED" ]; then
          result="$(remote "if [ -e ~/runs/$SHA.done ]; then cat ~/runs/$SHA.done;
-                           elif [ \"\$(cat ~/runs/current 2> /dev/null)\" = $SHA ] && pgrep -f '[m]ake check' > /dev/null; then echo running;
+                           elif [ \"\$(cat ~/runs/current 2> /dev/null)\" = $SHA ] && { pgrep -f '[m]ake check' > /dev/null || $COMMIT_ALIVE; }; then echo running;
                            else echo lost; fi" 2> /dev/null || echo unreachable)"
          case "$result" in
             running|unreachable) ;;
             lost)
                fetch_log || true
-               remote "if [ \"\$(cat ~/runs/current 2> /dev/null)\" = $SHA ]; then rm -f ~/runs/current; fi" 2> /dev/null || true
+               remote "if [ \"\$(cat ~/runs/current 2> /dev/null)\" = $SHA ]; then rm -f ~/runs/current ~/runs/commit.pid; fi" 2> /dev/null || true
                post_status error "make check of this commit was lost on $VM; run remote-check.sh again"
                stop_if_idle
                exit 1 ;;
             [0-9]*\ [0-9]*)
+               local code minutes rid
+               read -r code minutes rid <<< "$result"
+               if [ -n "$LAUNCH_ID" ] && [ "${rid:-}" != "$LAUNCH_ID" ]; then
+                  #  An earlier run's result: this launch was not
+                  #  confirmed and did not replace it.
+                  post_status error "the launch on $VM was not confirmed and its result there is an earlier run's; run remote-check.sh again"
+                  stop_if_idle
+                  exit 1
+               fi
                local logged=yes
                fetch_log || logged=no
                #  What the run was (ADR 0088), from ~/runs/<commit>.targets;
@@ -263,7 +280,7 @@ collect() {
                #  (describe_result). A VM that cannot be reached is not a
                #  missing file: nothing is posted.
                if ! targets="$(fetch_targets)"; then
-                  echo "remote-check: the run of ${SHA:0:12} ended with status ${result%% *} but its kind could not be read from $VM; run --collect again" >&2
+                  echo "remote-check: the run of ${SHA:0:12} ended with status $code but its kind could not be read from $VM; run --collect again" >&2
                   exit 1
                fi
                stop_if_idle
@@ -271,7 +288,7 @@ collect() {
                if [ "$logged" = yes ]; then
                   step="$(grep '^=== ' remote-check.log | tail -1 | sed 's/^=== \([a-z-]*\).*/\1/')"
                fi
-               describe_result "${result%% *}" "${result##* }" "$targets" "$logged" "$step" "$VM"
+               describe_result "$code" "$minutes" "$targets" "$logged" "$step" "$VM"
                post_status "$RESULT_STATE" "$RESULT_DESC"
                if [ "$RESULT_STATE" = success ]; then
                   echo "remote-check: make ${targets%% *} passed (remote-check.log)"
@@ -288,6 +305,9 @@ collect() {
 
 MODE=commit
 FULL=""
+#  Set by a commit launch; empty for --collect, which takes the result
+#  on the VM whatever launch made it.
+LAUNCH_ID=""
 case "${1:-}" in
    --full)      FULL=yes; shift ;;
    --digest)    MODE=digest; shift ;;
@@ -609,6 +629,10 @@ if [ "$MODE" = commit ]; then
    #  Every target is spelt make "chec"k... so that no command line but
    #  the one of make itself matches the pattern [m]ake check of BUSY.
    MAKE_CMD='make "chec"k'"${TARGET#check}"
+   #  This launch's identifier, written with the result: the collector
+   #  of this launch accepts only its own result, never an earlier
+   #  run's of the same commit left on the VM.
+   LAUNCH_ID="launch-$(date +%Y%m%d-%H%M%S)-$$"
    vm_start
    #  The run, detached from this connection: the VM's own clone at
    #  exactly this commit (untracked files go, ignored ones such as the
@@ -632,7 +656,7 @@ if [ "$MODE" = commit ]; then
       echo '$TARGET $REUSE' > ~/runs/$SHA.targets
       cd ~/longfellow-spark && git fetch -q origin && git checkout -q -f --detach $SHA || { rm -f ~/runs/current; echo fetch-failed; exit 0; }
       if [ -x scripts/clean-checkout.sh ]; then scripts/clean-checkout.sh . $SHA > /dev/null 2>&1; else git clean -q -fd && [ \"\$(git rev-parse HEAD)\" = $SHA ] && git diff --quiet HEAD && [ -z \"\$(git ls-files --others --exclude-standard)\" ]; fi || { rm -f ~/runs/current; echo not-clean; exit 0; }
-      nohup setsid bash -c 'start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD) > ~/runs/$SHA.log 2>&1; code=\$?; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$SHA.done; rm -f ~/runs/current; $OFF' > /dev/null 2>&1 < /dev/null &
+      nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/commit.pid; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD) > ~/runs/$SHA.log 2>&1; code=\$?; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 )) $LAUNCH_ID\" > ~/runs/$SHA.done; rm -f ~/runs/current ~/runs/commit.pid; $OFF' > /dev/null 2>&1 < /dev/null &
       echo started" 2> /dev/null || echo unreachable)"
    case "$launched" in
       started)
