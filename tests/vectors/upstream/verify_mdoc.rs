@@ -31,7 +31,8 @@
 // made for (7 or 6, one attribute); the second the proof file; the third,
 // optional, the name of the test case in ALL_TEST_CASES (the issuer's
 // key, the session transcript, the date and the document type are the
-// case's), followed by the requested attributes as ID:CBORHEX, at least
+// case's), or a directory with transcript.bin and request.txt in their
+// place (tests/vectors/e2_session/, #231), followed by the requested attributes as ID:CBORHEX, at least
 // one, under the namespace upstream's own tests use (org.iso.18013.5.1
 // for an mDL, the document type otherwise). The program exits with
 // status 0 and prints "accepted" only if upstream's verifier accepts; a
@@ -57,15 +58,45 @@ fn main() {
     } else {
         "familyname_mustermann-mdoc[3].json"
     };
-    let case = longfellow_zk::mdoc::testcases::ALL_TEST_CASES
-        .iter()
-        .find(|c| c.name == case_name)
-        .unwrap_or_else(|| panic!("no test case named {}", case_name))
-        .data;
-    let ns = if case.doc_type.starts_with("org.iso.18013.5.1") {
+    // The case: one of upstream's test cases by name, or a directory
+    // holding transcript.bin and request.txt (pkx, pky, now, doc_type,
+    // one per line), as tests/vectors/e2_session/ does.
+    let dir = std::path::Path::new(case_name);
+    let (pkx, pky, transcript, now, doc_type): (String, String, Vec<u8>, String, String) =
+        if dir.is_dir() {
+            let request = std::fs::read_to_string(dir.join("request.txt")).expect("request.txt");
+            let field = |k: &str| -> String {
+                request
+                    .lines()
+                    .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix(' ')))
+                    .unwrap_or_else(|| panic!("no {} in request.txt", k))
+                    .to_string()
+            };
+            (
+                field("pkx"),
+                field("pky"),
+                std::fs::read(dir.join("transcript.bin")).expect("transcript.bin"),
+                field("now"),
+                field("doc_type"),
+            )
+        } else {
+            let case = longfellow_zk::mdoc::testcases::ALL_TEST_CASES
+                .iter()
+                .find(|c| c.name == case_name)
+                .unwrap_or_else(|| panic!("no test case named {}", case_name))
+                .data;
+            (
+                case.pkx.to_string(),
+                case.pky.to_string(),
+                case.transcript.to_vec(),
+                case.now.to_string(),
+                case.doc_type.to_string(),
+            )
+        };
+    let ns = if doc_type.starts_with("org.iso.18013.5.1") {
         "org.iso.18013.5.1"
     } else {
-        case.doc_type
+        doc_type.as_str()
     };
     let attrs: Vec<RequestedAttribute> = if args.len() > 4 {
         args[4..]
@@ -86,12 +117,12 @@ fn main() {
     if let Err(e) = run_mdoc_verifier(
         spec,
         &circuits,
-        case.pkx,
-        case.pky,
-        case.transcript,
+        &pkx,
+        &pky,
+        &transcript,
         &attrs,
-        case.now,
-        case.doc_type,
+        &now,
+        &doc_type,
         &proof,
     ) {
         eprintln!(
