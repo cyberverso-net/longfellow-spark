@@ -40,7 +40,8 @@ trap 'rm -rf "$T"' EXIT
 
 #  The reading: commit and name, one per line, sorted by name.
 #  Bounded: a read that stalls is stopped after LIMIT seconds and counts
-#  as not read, so that it cannot hold back the weekly proof.
+#  as not read, so that it cannot hold back the weekly proof. A read
+#  that ignores the request to stop is killed five seconds later.
 if [ -n "$LS_REMOTE" ]; then
    "$LS_REMOTE" > "$T/raw" 2> "$T/err" &
 else
@@ -54,6 +55,12 @@ while kill -0 "$pid" 2> /dev/null && [ "$waited" -lt "$LIMIT" ]; do
 done
 if kill -0 "$pid" 2> /dev/null; then
    kill "$pid" 2> /dev/null
+   waited=0
+   while kill -0 "$pid" 2> /dev/null && [ "$waited" -lt 5 ]; do
+      sleep 1
+      waited=$((waited + 1))
+   done
+   kill -KILL "$pid" 2> /dev/null
    wait "$pid" 2> /dev/null
    echo "no answer in $LIMIT s" > "$T/err"
    status=124

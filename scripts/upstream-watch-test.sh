@@ -75,7 +75,16 @@ out="$(UPSTREAM_WATCH_LS_REMOTE="$T/ls-stall" UPSTREAM_WATCH_TIMEOUT=2 scripts/u
 grep -q 'no answer in 2 s' <<< "$out" || fail "stalled: $out"
 grep -q '^longfellow-spark: Upstream not read' "$T/notified" || fail "stalled: no notification"
 
-#  7. --update into a directory that cannot be written: status 2, the
+#  7. A read that stalls and ignores the request to stop: killed, status 2.
+printf '#!/bin/bash\ntrap "" TERM\nsleep 30\n' > "$T/ls-deaf"
+chmod +x "$T/ls-deaf"
+start=$SECONDS
+out="$(UPSTREAM_WATCH_LS_REMOTE="$T/ls-deaf" UPSTREAM_WATCH_TIMEOUT=2 scripts/upstream-watch.sh)"; status=$?
+[ "$status" -eq 2 ] || fail "deaf: status $status"
+[ $((SECONDS - start)) -lt 20 ] || fail "deaf: not killed"
+grep -q 'no answer in 2 s' <<< "$out" || fail "deaf: $out"
+
+#  8. --update into a directory that cannot be written: status 2, the
 #  record unchanged.
 mkdir "$T/ro"
 cp "$T/refs.txt" "$T/ro/refs.txt"
@@ -87,7 +96,7 @@ chmod u+w "$T/ro"
 grep -q '^upstream-watch: could not write' <<< "$out" || fail "update not written: $out"
 cmp -s "$T/refs.txt" "$T/ro/refs.txt" || fail "update not written: the record changed"
 
-#  8. A record that cannot be read: status 2, not every ref reported as
+#  9. A record that cannot be read: status 2, not every ref reported as
 #  added.
 cp "$T/refs.txt" "$T/unreadable.txt"
 chmod a-r "$T/unreadable.txt"
@@ -96,7 +105,7 @@ chmod u+r "$T/unreadable.txt"
 [ "$status" -eq 2 ] || fail "record not read: status $status, $out"
 grep -q '^upstream-watch: could not read the record' <<< "$out" || fail "record not read: $out"
 
-#  9. --update writes the reading, and the next reading is unchanged.
+#  10. --update writes the reading, and the next reading is unchanged.
 printf '%s\tHEAD\n%s\trefs/tags/v1\n' "$D" "$B" > "$T/remote"
 run --update
 [ "$status" -eq 0 ] || fail "update: status $status"
@@ -104,4 +113,4 @@ run
 [ "$status" -eq 0 ] || fail "after update: status $status, $out"
 [ "$(grep -vc '^#' "$T/refs.txt")" -eq 2 ] || fail "update: the record has not two entries"
 
-echo "upstream-watch-test: 9 cases passed"
+echo "upstream-watch-test: 10 cases passed"
