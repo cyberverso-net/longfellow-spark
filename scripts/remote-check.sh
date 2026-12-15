@@ -179,7 +179,7 @@ vm_stop() {
 #  process in ~/runs/commit.pid or ~/runs/tree.pid, on the same boot). Each
 #  run removes ~/runs/current when it ends; one left by a lost run
 #  expires. A launch of either mode tests BUSY and takes the VM while it
-#  holds ~/runs/launch.lock (LOCK below, an atomic mkdir), so that two
+#  holds the lock on ~/runs/launch.lock (LOCK below, flock), so that two
 #  launches cannot both find the VM free.
 #  A commit run's worker, alive on this boot (~/runs/commit.pid): it
 #  holds the VM from its start, before make, while the tools' versions
@@ -189,10 +189,13 @@ COMMIT_ALIVE='{ [ -e ~/runs/commit.pid ] && read -r p b < ~/runs/commit.pid && [
 BUSY='{ [ -n "$(find ~/runs -maxdepth 1 -name tree.reserved -mmin -30 2> /dev/null)" ] || { [ -e ~/runs/current ] && { [ -n "$(find ~/runs -maxdepth 1 -name current -mmin -30 2> /dev/null)" ] || pgrep -f "[m]ake check" > /dev/null || '"$COMMIT_ALIVE"' || { [ -e ~/runs/tree.pid ] && read -r p b < ~/runs/tree.pid && [ "$b" = "$(cat /proc/sys/kernel/random/boot_id)" ] && kill -0 "$p" 2> /dev/null; }; }; }; }'
 
 #  Taken before BUSY is tested, released once the run holds the VM
-#  (~/runs/current or ~/runs/tree.reserved written). A lock older than
-#  five minutes was left by a launch that died, and goes.
-LOCK='find ~/runs -maxdepth 1 -name launch.lock -mmin +5 -exec rm -rf {} +; mkdir ~/runs/launch.lock 2> /dev/null'
-UNLOCK='rmdir ~/runs/launch.lock 2> /dev/null'
+#  (~/runs/current or ~/runs/tree.reserved written): flock on file
+#  descriptor 9 of the launch's shell. The lock belongs to that shell,
+#  so a launch that dies releases it, and none is ever stale. The
+#  descriptor is closed before the detached worker starts, so that the
+#  worker does not hold it.
+LOCK='exec 9> ~/runs/launch.lock && flock -n 9'
+UNLOCK='flock -u 9; exec 9>&-'
 
 USER_NAME=""
 need_user() {
@@ -267,6 +270,14 @@ collect() {
                local code minutes rid
                read -r code minutes rid <<< "$result"
                if [ -n "$LAUNCH_ID" ] && [ "${rid:-}" != "$LAUNCH_ID" ]; then
+                  #  Identifiers begin with the date and time of the
+                  #  launch, so they sort in the order of the launches.
+                  if [[ "${rid:-}" > "$LAUNCH_ID" ]]; then
+                     #  A later launch of the same commit replaced this
+                     #  one; its own collector posts the status.
+                     echo "remote-check: a later launch ($rid) replaced this one on $VM; its collector posts the status" >&2
+                     exit 1
+                  fi
                   #  An earlier run's result: this launch was not
                   #  confirmed and did not replace it.
                   post_status error "the launch on $VM was not confirmed and its result there is an earlier run's; run remote-check.sh again"
