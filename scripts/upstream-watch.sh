@@ -91,7 +91,13 @@ if [ ! -f "$REFS" ]; then
    echo "upstream-watch: no record $REFS"
    exit 2
 fi
-grep -v '^#' "$REFS" | sort -t $'\t' -k 2 > "$T/then"
+#  grep's status 1 is a record with no entry; 2 is a record not read.
+grep -v '^#' "$REFS" > "$T/then.raw" 2> /dev/null
+if [ $? -gt 1 ]; then
+   echo "upstream-watch: could not read the record $REFS"
+   exit 2
+fi
+sort -t $'\t' -k 2 "$T/then.raw" > "$T/then"
 
 #  What moved: main, and each tag added, moved or removed.
 changes="$(join -t $'\t' -1 2 -2 2 -a 1 -a 2 -e - -o 0,1.1,2.1 "$T/then" "$T/now" \

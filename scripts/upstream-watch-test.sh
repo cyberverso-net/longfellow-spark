@@ -2,8 +2,8 @@
 #  The tests of scripts/upstream-watch.sh (#236), with a stand-in for
 #  git ls-remote and for the notification, so no network: unchanged,
 #  main moved, a tag added, a tag moved and one removed, upstream not
-#  read, a read that stalls, --update, and an --update that cannot be
-#  written. Run by the lint step of make check.
+#  read, a read that stalls, a record that cannot be read, --update,
+#  and an --update that cannot be written. Run by the lint step of make check.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -87,7 +87,16 @@ chmod u+w "$T/ro"
 grep -q '^upstream-watch: could not write' <<< "$out" || fail "update not written: $out"
 cmp -s "$T/refs.txt" "$T/ro/refs.txt" || fail "update not written: the record changed"
 
-#  8. --update writes the reading, and the next reading is unchanged.
+#  8. A record that cannot be read: status 2, not every ref reported as
+#  added.
+cp "$T/refs.txt" "$T/unreadable.txt"
+chmod a-r "$T/unreadable.txt"
+out="$(UPSTREAM_WATCH_REFS="$T/unreadable.txt" scripts/upstream-watch.sh)"; status=$?
+chmod u+r "$T/unreadable.txt"
+[ "$status" -eq 2 ] || fail "record not read: status $status, $out"
+grep -q '^upstream-watch: could not read the record' <<< "$out" || fail "record not read: $out"
+
+#  9. --update writes the reading, and the next reading is unchanged.
 printf '%s\tHEAD\n%s\trefs/tags/v1\n' "$D" "$B" > "$T/remote"
 run --update
 [ "$status" -eq 0 ] || fail "update: status $status"
@@ -95,4 +104,4 @@ run
 [ "$status" -eq 0 ] || fail "after update: status $status, $out"
 [ "$(grep -vc '^#' "$T/refs.txt")" -eq 2 ] || fail "update: the record has not two entries"
 
-echo "upstream-watch-test: 8 cases passed"
+echo "upstream-watch-test: 9 cases passed"
