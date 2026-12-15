@@ -145,11 +145,24 @@ digests and the proved ancestor of each without starting anything.
 The proof from scratch stays the rule at three points, with `scripts/remote-check.sh --full`:
 every release tag, every milestone close, and once a week on `main`, started on Monday at
 03:00 by a scheduled job on the maintainer's machine (`scripts/weekly-proof.plist`, a
-launchd agent that runs `--full origin/main`); the run is detached on the machine and its
-status is posted on the head of `main` when it ends.
+launchd agent that runs `scripts/weekly-proof.sh`, which runs `--full origin/main`); the run is
+detached on the machine and its status is posted on the head of `main` when it ends. A desktop
+notification on the maintainer's machine gives the result: passed, or did not pass with the
+status, the log saying whether the proof failed or the run did not start or was not collected.
 The job was installed and loaded on 14 December 2026, its first run on Monday 21 December;
 it was not installed before, although its file was in the repository from 9 November 2026,
 so until then no weekly proof from scratch ran.
+
+Before the proof, the same job reads upstream's `main` and tags (`scripts/upstream-watch.sh`,
+#236). It runs `git ls-remote` on upstream's public repository, with no credential, and compares
+the result with `scripts/upstream-refs.txt`, the last reading. It writes one line in the job's log,
+"unchanged" or what moved, and shows a notification when something moved or upstream could not
+be read. Its result does not stop the proof. The record changes only by a pull request, once what
+moved has been read and its consequences for the pins considered (ADR 0097):
+`scripts/upstream-watch.sh --update` rewrites it. Upstream's tags come without GitHub releases
+and a push to its `main` is not notified, so watching its releases on GitHub would not be
+enough. The job's file changed with the watch: after the merge, the maintainer installs it
+again, as its header says (`launchctl unload`, then the same two commands).
 
 ## The proving machine
 
