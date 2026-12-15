@@ -14,8 +14,10 @@
 #  been read and its consequences for the pins considered (ADR 0097).
 #
 #  Exit status: 0 unchanged, 1 something moved, 2 upstream could not be
-#  read. For the tests, UPSTREAM_WATCH_LS_REMOTE names a command run in
-#  place of git ls-remote, and UPSTREAM_WATCH_REFS another record.
+#  read, or the record could not be read or written. A read is stopped
+#  after UPSTREAM_WATCH_TIMEOUT seconds, 120 by default. For the tests,
+#  UPSTREAM_WATCH_LS_REMOTE names a command run in place of git
+#  ls-remote, and UPSTREAM_WATCH_REFS another record.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -23,6 +25,7 @@ cd "$(dirname "$0")/.." || exit 2
 URL=https://github.com/longfellow-zk/longfellow-zk
 REFS="${UPSTREAM_WATCH_REFS:-scripts/upstream-refs.txt}"
 LS_REMOTE="${UPSTREAM_WATCH_LS_REMOTE:-}"
+LIMIT="${UPSTREAM_WATCH_TIMEOUT:-120}"
 
 mode=report
 case "${1:-}" in
@@ -36,12 +39,28 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
 #  The reading: commit and name, one per line, sorted by name.
+#  Bounded: a read that stalls is stopped after LIMIT seconds and counts
+#  as not read, so that it cannot hold back the weekly proof.
 if [ -n "$LS_REMOTE" ]; then
-   "$LS_REMOTE" > "$T/raw" 2> "$T/err"
+   "$LS_REMOTE" > "$T/raw" 2> "$T/err" &
 else
-   GIT_TERMINAL_PROMPT=0 git ls-remote "$URL" HEAD 'refs/tags/*' > "$T/raw" 2> "$T/err"
+   GIT_TERMINAL_PROMPT=0 git ls-remote "$URL" HEAD 'refs/tags/*' > "$T/raw" 2> "$T/err" &
 fi
-status=$?
+pid=$!
+waited=0
+while kill -0 "$pid" 2> /dev/null && [ "$waited" -lt "$LIMIT" ]; do
+   sleep 1
+   waited=$((waited + 1))
+done
+if kill -0 "$pid" 2> /dev/null; then
+   kill "$pid" 2> /dev/null
+   wait "$pid" 2> /dev/null
+   echo "no answer in $LIMIT s" > "$T/err"
+   status=124
+else
+   wait "$pid"
+   status=$?
+fi
 if [ "$status" -ne 0 ] || ! grep -q $'\tHEAD$' "$T/raw"; then
    echo "upstream-watch: could not read $URL ($(head -1 "$T/err"))"
    if [ "$mode" = notify ]; then
@@ -52,12 +71,18 @@ fi
 awk -F '\t' 'NF == 2 { print $1 "\t" $2 }' "$T/raw" | sort -t $'\t' -k 2 > "$T/now"
 
 if [ "$mode" = update ]; then
-   {
+   #  Written beside the record, then renamed over it: a failure at
+   #  either step leaves the record as it was and is reported.
+   if ! { {
       echo "# Upstream's main (HEAD) and tags at the last reading, as git ls-remote"
       echo "# gives them: commit, a tab, the name. Written by"
       echo "# scripts/upstream-watch.sh --update and changed only by a commit (#236)."
       cat "$T/now"
-   } > "$REFS"
+   } > "$REFS.new"; } 2> /dev/null || ! mv -f "$REFS.new" "$REFS" 2> /dev/null; then
+      rm -f "$REFS.new" 2> /dev/null
+      echo "upstream-watch: could not write $REFS"
+      exit 2
+   fi
    echo "upstream-watch: $REFS updated, main at $(awk -F '\t' '$2 == "HEAD" { print substr($1, 1, 12) }' "$T/now")"
    exit 0
 fi

@@ -2,7 +2,8 @@
 #  The tests of scripts/upstream-watch.sh (#236), with a stand-in for
 #  git ls-remote and for the notification, so no network: unchanged,
 #  main moved, a tag added, a tag moved and one removed, upstream not
-#  read, and --update. Run by the lint step of make check.
+#  read, a read that stalls, --update, and an --update that cannot be
+#  written. Run by the lint step of make check.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -63,7 +64,30 @@ run --notify
 grep -q '^upstream-watch: could not read' <<< "$out" || fail "not read: $out"
 grep -q '^longfellow-spark: Upstream not read' "$T/notified" || fail "not read: no notification"
 
-#  6. --update writes the reading, and the next reading is unchanged.
+#  6. A read that stalls: stopped after the limit, status 2, a notification.
+rm -f "$T/notified"
+printf '#!/bin/bash\nexec sleep 30\n' > "$T/ls-stall"
+chmod +x "$T/ls-stall"
+start=$SECONDS
+out="$(UPSTREAM_WATCH_LS_REMOTE="$T/ls-stall" UPSTREAM_WATCH_TIMEOUT=2 scripts/upstream-watch.sh --notify)"; status=$?
+[ "$status" -eq 2 ] || fail "stalled: status $status"
+[ $((SECONDS - start)) -lt 15 ] || fail "stalled: not stopped at the limit"
+grep -q 'no answer in 2 s' <<< "$out" || fail "stalled: $out"
+grep -q '^longfellow-spark: Upstream not read' "$T/notified" || fail "stalled: no notification"
+
+#  7. --update into a directory that cannot be written: status 2, the
+#  record unchanged.
+mkdir "$T/ro"
+cp "$T/refs.txt" "$T/ro/refs.txt"
+chmod a-w "$T/ro"
+printf '%s\tHEAD\n' "$D" > "$T/remote"
+out="$(UPSTREAM_WATCH_REFS="$T/ro/refs.txt" scripts/upstream-watch.sh --update)"; status=$?
+chmod u+w "$T/ro"
+[ "$status" -eq 2 ] || fail "update not written: status $status, $out"
+grep -q '^upstream-watch: could not write' <<< "$out" || fail "update not written: $out"
+cmp -s "$T/refs.txt" "$T/ro/refs.txt" || fail "update not written: the record changed"
+
+#  8. --update writes the reading, and the next reading is unchanged.
 printf '%s\tHEAD\n%s\trefs/tags/v1\n' "$D" "$B" > "$T/remote"
 run --update
 [ "$status" -eq 0 ] || fail "update: status $status"
@@ -71,4 +95,4 @@ run
 [ "$status" -eq 0 ] || fail "after update: status $status, $out"
 [ "$(grep -vc '^#' "$T/refs.txt")" -eq 2 ] || fail "update: the record has not two entries"
 
-echo "upstream-watch-test: 6 cases passed"
+echo "upstream-watch-test: 8 cases passed"

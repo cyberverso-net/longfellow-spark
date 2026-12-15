@@ -6,8 +6,8 @@
 #  2. scripts/upstream-watch.sh --notify: one line in the log, unchanged
 #     or what moved in upstream's main and tags, and a notification when
 #     something moved. Its result does not stop the proof.
-#  3. scripts/remote-check.sh --full origin/main, which posts the status
-#     prove on the head of main.
+#  3. scripts/remote-check.sh --full on the head of main, read once, which
+#     posts the status prove on it.
 #  4. A notification of the result, with the commit: passed, or did not
 #     pass with remote-check.sh's status. A status other than 0 is a
 #     failed proof or a run that did not start or was not collected (the
@@ -24,8 +24,10 @@ if ! git fetch -q origin; then
    exit 1
 fi
 scripts/upstream-watch.sh --notify
-head="$(git rev-parse --short=12 origin/main)"
-scripts/remote-check.sh --full origin/main
+#  The commit is read once: the proof and the notification name the same.
+sha="$(git rev-parse origin/main)"
+head="${sha:0:12}"
+scripts/remote-check.sh --full "$sha"
 status=$?
 if [ "$status" -eq 0 ]; then
    scripts/notify.sh "Weekly proof passed" "main at $head proved from scratch"
