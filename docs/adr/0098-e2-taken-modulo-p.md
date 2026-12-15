@@ -37,8 +37,9 @@ Accepted (2026-12-15, with #231; decided by the maintainer on 14 December 2026, 
    - **What a cheating prover could do.** Make the circuit check a signature on E = e + p in place of e, where e is the digest of the session.
    - **What it would need.** A valid signature of the device on an integer that is not the digest of the session it is proving. A device signs only digests of structures it was shown. So the prover would need a second structure whose SHA-256 digest is the first digest plus or minus p, and a signature the device made on it.
    - **Why that is out of reach.** Finding such a pair of messages is a problem about SHA-256 no easier than a second preimage up to a fixed difference. Nothing is known to make it feasible. It is an assumption on SHA-256 of the kind of register row S5, here for the device's digest.
+   - **The digest p.** Its public input is 0, the same as for the digest 0, so the circuit accepts a witness whose scalar is 0, for which the signature equation holds without the device's key. Before, this project refused it with the other digests at or above p. The soundness row "e2 not 0 modulo n" of chapter 9 Section 6 assumes that no one finds a structure whose digest is 0 or n; it now names p too. Finding one is a preimage of one of three fixed values, infeasible on the same assumption on SHA-256. The scalar is 0 modulo n only for the digests 0, n and p: the bits give the public input e or e + p, n is below p, and 2n is above 2^256.
    - **The issuer's signature** is untouched. Its digest is computed inside the hash circuit, not given as a public input.
-4. **The completeness condition "e2 below p" goes** from chapter 9 Section 6. In its place, a soundness row, "e2 bound modulo p", on SHA-256, states the assumption of point 3. The soundness condition "e2 not 0 modulo n" stays.
+4. **The completeness condition "e2 below p" goes** from chapter 9 Section 6. In its place, a soundness row, "e2 bound modulo p", on SHA-256, states the assumption of point 3. The soundness condition "e2 not 0 modulo n" stays, and names the digest p beside 0 and n (point 3).
 5. **The test is a session with e2 ≥ p, both ways, at both versions.** No test document of upstream has such a session, and a session needs the device's signature on its e2. So `tests/vectors/gen_e2_session.py` makes a credential of its own:
    - upstream's Mustermann document;
    - test keys for the issuer and the device;
@@ -58,7 +59,7 @@ Accepted (2026-12-15, with #231; decided by the maintainer on 14 December 2026, 
 ## Consequences
 
 - **The code.** `Mdoc_Prover` and `Mdoc_Verifier` (partition `mdoc`) lose one branch each and gain `Digest_Element` as a function with its postcondition. `Mdoc_Status` has 17 statuses.
-- **The guide.** Chapter 9 Section 3.1 lists 17 statuses. In Section 6, the row "e2 below p" becomes the soundness row "e2 bound modulo p", and chapter 10 Section 1 follows.
+- **The guide.** Chapter 9 Section 3.1 lists 17 statuses. In Section 6, the row "e2 below p" becomes the soundness row "e2 bound modulo p", the row "e2 not 0 modulo n" names the digest p, and chapter 10 Section 1 follows.
 - **The tests.**
   - The `cli` step proves and verifies the session at both versions (`scripts/measure-mdoc.sh`).
   - The vectors step rebuilds the session from its counter and compares it byte for byte.
