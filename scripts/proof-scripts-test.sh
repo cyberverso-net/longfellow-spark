@@ -1,7 +1,8 @@
 #!/bin/bash
-#  The tests of five rules of the proof's scripts (#233, #239), on temporary
-#  trees. Run by the lint step of make check; needs only git, and runs
-#  remote-check.sh --digest with a stand-in for gh, so no network.
+#  The tests of six rules of the proof's scripts (#233, #239, #262), on
+#  temporary trees. Run by the lint step of make check; needs only git,
+#  and runs remote-check.sh with stand-ins for gh and gcloud, so no
+#  network.
 #  - partitions-check: a body with no spec that is not a subunit is a
 #    unit, and must be in a partition; a separate body is not one, with
 #    or without a context clause before it, its header on one line or
@@ -20,6 +21,9 @@
 #    unknown .targets, or a log not read, is an error.
 #  - scripts/tool-versions.sh starts with its header and ends with
 #    status 0 when a tool is missing.
+#  - An expired gcloud session ends remote-check.sh with status 3 before
+#    the launch and 4 while waiting for a run, naming gcloud auth login,
+#    and posts no status.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -199,4 +203,41 @@ out="$(PATH=/nonexistent /bin/bash scripts/tool-versions.sh)" \
    || fail "tool-versions.sh does not start with its header: $out"
 grep -q '^alr: not found$' <<< "$out" || fail "tool-versions.sh does not name a missing tool: $out"
 
-echo "proof-scripts-test: 5 rules, all as expected"
+#  6. gcloud's session expired. The stand-in for gcloud answers as an
+#  expired session does, for every command or for the description of
+#  the machine only; the one for gh records what it is asked.
+cat > "$T/bin/gcloud" <<'EOF'
+#!/bin/bash
+case "$*" in
+   *os-login*) if [ "$EXPIRED" = all ]; then :; else echo user; exit 0; fi ;;
+esac
+echo "ERROR: (gcloud) There was a problem refreshing your current auth tokens: Reauthentication failed. Please run:" >&2
+echo "  \$ gcloud auth login" >&2
+exit 1
+EOF
+cat > "$T/bin/gh" <<EOF
+#!/bin/bash
+echo "\$*" >> "$T/gh-calls"
+echo test/repo
+EOF
+chmod +x "$T/bin/gcloud" "$T/bin/gh"
+expired() {  # all|describe, arguments of remote-check.sh
+   local which="$1"
+   shift
+   rm -f "$T/gh-calls"
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" EXPIRED="$which" \
+             bash scripts/remote-check.sh "$@" 2>&1)"
+   status=$?
+}
+expired all --full "$R"
+[ "$status" -eq 3 ] || fail "a session expired at the start: status $status, $out"
+grep -q "gcloud's session has expired; nothing was started: run gcloud auth login" <<< "$out" \
+   || fail "a session expired at the start: $out"
+! grep -q statuses "$T/gh-calls" 2> /dev/null || fail "a status was posted with the session expired: $(cat "$T/gh-calls")"
+expired describe --collect "$R"
+[ "$status" -eq 4 ] || fail "a session expired while waiting: status $status, $out"
+grep -q "the run goes on on prove-runner: run gcloud auth login, then scripts/remote-check.sh --collect ${R:0:12}" <<< "$out" \
+   || fail "a session expired while waiting: $out"
+! grep -q statuses "$T/gh-calls" 2> /dev/null || fail "a status was posted with the session expired: $(cat "$T/gh-calls")"
+
+echo "proof-scripts-test: 6 rules, all as expected"

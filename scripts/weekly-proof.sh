@@ -16,11 +16,26 @@
 #     something moved. Its result does not stop the proof.
 #  3. scripts/remote-check.sh --full on the head of main, read once, which
 #     posts the status prove on it.
-#  4. A notification of the result, with the commit: passed, or did not
-#     pass with remote-check.sh's status. A status other than 0 is a
-#     failed proof or a run that did not start or was not collected (the
-#     machine busy, a gcloud timeout); the log says which, and
-#     remote-check.sh --collect picks up a run that was not collected.
+#  4. A notification of the result, with the commit, by remote-check.sh's
+#     status:
+#     - 0, passed;
+#     - 2, not started: the machine busy with another run, or the commit
+#       not on GitHub;
+#     - 3, not started: gcloud's session had expired at the start;
+#     - 4, not collected: gcloud's session expired during the proof. The
+#       proof goes on and the machine stops itself; the status on main
+#       stays pending, not a failure. The notification names the two
+#       commands that pick the result up;
+#     - any other, did not pass: a failed proof, or a run lost or that
+#       could not start on the machine (the status on main and the log
+#       say which).
+#
+#  gcloud is needed at the start of the proof and at its collection,
+#  not in between. Its session expires SESSION_HOURS after each login
+#  (the organisation's session control, 16 hours by default). A login
+#  covers the proof when it is still valid when the proof ends, about
+#  PROOF_MINUTES after 03:00 on Monday: the check gives the time from
+#  which a login does.
 #
 #  The check starts no machine and posts nothing. It reports, one line
 #  each and in one notification: the clone at the head of main, the
@@ -37,13 +52,19 @@
 #  from Monday to Saturday; if the laptop sleeps until Sunday, that
 #  week's proof is not run, and the next is the following Monday's.
 #
-#  For the tests (scripts/weekly-proof-test.sh): WEEKLY_PROOF_NOW, the
+#  For the tests (scripts/weekly-proof-test.sh): WEEKLY_PROOF_SESSION_HOURS
+#  in place of SESSION_HOURS; WEEKLY_PROOF_NOW, the
 #  day of the week (1 Monday to 7 Sunday) and the hour, in place of the
 #  clock; WEEKLY_PROOF_REMOTE_CHECK, a command in place of
 #  scripts/remote-check.sh for the proof.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+
+#  The length of gcloud's session, in hours, and the proof's duration
+#  from scratch, in minutes (694 on 15 December 2026, with a margin).
+SESSION_HOURS="${WEEKLY_PROOF_SESSION_HOURS:-16}"
+PROOF_MINUTES=700
 
 mode=proof
 case "${1:-}" in
@@ -64,8 +85,24 @@ setting() {
    printf '%s\n' "${v//\$HOME/$HOME}"
 }
 
+#  From when, before the proof of 03:00 on Monday, a gcloud login is
+#  still valid at its end.
+login_window() {
+   local m=$(( 3 * 60 + PROOF_MINUTES - SESSION_HOURS * 60 ))
+   if [ "$m" -ge $(( 3 * 60 )) ]; then
+      echo "no login before 03:00 on Monday lasts the whole proof (session ${SESSION_HOURS} h)"
+   elif [ "$m" -lt 0 ]; then
+      m=$(( m + 24 * 60 ))
+      printf 'a gcloud login after Sunday %02d:%02d lasts the whole proof (session %s h)\n' $(( m / 60 )) $(( m % 60 )) "$SESSION_HOURS"
+   else
+      printf 'a gcloud login after Monday %02d:%02d lasts the whole proof (session %s h)\n' $(( m / 60 )) $(( m % 60 )) "$SESSION_HOURS"
+   fi
+}
+
 if [ "$mode" = check ]; then
    echo "weekly-check: $(date -u '+%Y-%m-%d %H:%M UTC')"
+   window="$(login_window); otherwise the proof runs all the same and Monday's notification says how to collect it"
+   echo "weekly-check: $window"
    failed=()
    if git fetch -q origin && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
       echo "weekly-check: clone at main, $(git rev-parse --short=12 HEAD)"
@@ -105,11 +142,11 @@ if [ "$mode" = check ]; then
       failed+=("ssh key missing")
    fi
    if [ "${#failed[@]}" -eq 0 ]; then
-      scripts/notify.sh "Weekly check passed" "clone, upstream, gcloud, gh and the ssh key ready"
+      scripts/notify.sh "Weekly check passed" "clone, upstream, gcloud, gh and the ssh key ready; $window"
       exit 0
    fi
    message="$(IFS=';'; echo "${failed[*]}")"
-   scripts/notify.sh "Weekly check failed" "${message//;/; }"
+   scripts/notify.sh "Weekly check failed" "${message//;/; }; $window"
    exit 1
 fi
 
@@ -125,9 +162,12 @@ sha="$(git rev-parse origin/main)"
 head="${sha:0:12}"
 "${WEEKLY_PROOF_REMOTE_CHECK:-scripts/remote-check.sh}" --full "$sha"
 status=$?
-if [ "$status" -eq 0 ]; then
-   scripts/notify.sh "Weekly proof passed" "main at $head proved from scratch"
-else
-   scripts/notify.sh "Weekly proof did not pass" "main at $head, status $status: see ~/Library/Logs/longfellow-spark-weekly-proof.log"
-fi
+log="see ~/Library/Logs/longfellow-spark-weekly-proof.log"
+case "$status" in
+   0) scripts/notify.sh "Weekly proof passed" "main at $head proved from scratch" ;;
+   2) scripts/notify.sh "Weekly proof not started" "main at $head: the machine busy with another run, or the commit not on GitHub; $log" ;;
+   3) scripts/notify.sh "Weekly proof not started" "gcloud's session had expired: gcloud auth login, then scripts/weekly-proof.sh" ;;
+   4) scripts/notify.sh "Weekly proof not collected" "main at $head: gcloud's session expired during the proof, which goes on; status pending. gcloud auth login, then scripts/remote-check.sh --collect $head" ;;
+   *) scripts/notify.sh "Weekly proof did not pass" "main at $head, status $status: $log" ;;
+esac
 exit "$status"
