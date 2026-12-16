@@ -117,7 +117,10 @@ digests each list:
 
 - **the SPARK proof**, every file gnatprove reads: the project file and the source directories
   it names, `alire.toml` (the toolchain pins), the partition list, every configuration pragma
-  file, and the gnatprove command lines of `scripts/check.sh` and the Makefile;
+  file, the gnatprove command lines of `scripts/check.sh` and the Makefile, and the steps of the
+  proof (#238): the functions of `scripts/check.sh` that run the SPARK proof and its audit, the
+  steps of `all` and of the `reuse` targets in their order, and the Makefile's rules of those
+  targets, each without comment lines;
 - **the Lean proofs**: the tree of `lean/` (the Lake project, its pinned versions, the sources
   and the scripts of the step), the vectors `tests/vectors/lean_gf2_128.txt` that the step
   compares with the model's output, and the text of the step `lean` of `scripts/check.sh`.
