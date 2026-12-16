@@ -111,7 +111,8 @@ PROJECT=longfellow-512114
 ZONE=europe-west4-c
 VM=prove-runner
 CONTEXT=prove
-POLL=60
+#  REMOTE_CHECK_POLL, for the tests only (scripts/proof-scripts-test.sh).
+POLL="${REMOTE_CHECK_POLL:-60}"
 
 PROXY="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --zone $ZONE --project $PROJECT --quiet"
 KEY="$HOME/.ssh/google_compute_engine"
@@ -158,7 +159,10 @@ commit_preconditions() {
 #  each login (the organisation's session control; 16 hours by default).
 #  gcloud then refuses every command and asks for gcloud auth login,
 #  which no script can do. An expired session is told apart from a
-#  network that is down by that request in gcloud's message, and ends
+#  network or a token service that is down by the reason in gcloud's
+#  message, "Reauthentication failed", or Google's error invalid_grant
+#  or invalid_rapt (a failure to reach the token service also asks for
+#  gcloud auth login, and is retried like any other), and ends
 #  the script with a status of its own instead of retrying forever:
 #  - 3 before the run is launched: nothing started, nothing posted;
 #  - 4 while waiting for a run: the run goes on and the machine stops
@@ -172,7 +176,9 @@ RECOVER="run gcloud auth login, then this command again"
 GCLOUD_ERR="$(mktemp)"
 cleanup() { rm -f "$GCLOUD_ERR"; }
 trap cleanup EXIT
-gcloud_expired() { grep -q 'gcloud auth login' "$GCLOUD_ERR" 2> /dev/null; }
+gcloud_expired() {
+   grep -Eq 'Reauthentication failed|invalid_grant|invalid_rapt' "$GCLOUD_ERR" 2> /dev/null
+}
 session_expired() {
    if [ "$EXPIRED_STATUS" -eq 3 ]; then
       echo "remote-check: gcloud's session has expired; nothing was started: $RECOVER" >&2

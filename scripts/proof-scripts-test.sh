@@ -23,7 +23,8 @@
 #    status 0 when a tool is missing.
 #  - An expired gcloud session ends remote-check.sh with status 3 before
 #    the launch and 4 while waiting for a run, naming gcloud auth login,
-#    and posts no status.
+#    and posts no status; a token service that cannot be reached is
+#    retried.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -205,14 +206,23 @@ grep -q '^alr: not found$' <<< "$out" || fail "tool-versions.sh does not name a 
 
 #  6. gcloud's session expired. The stand-in for gcloud answers as an
 #  expired session does, for every command or for the description of
-#  the machine only; the one for gh records what it is asked.
-cat > "$T/bin/gcloud" <<'EOF'
+#  the machine only; with "transient", its first description fails as a
+#  token service out of reach does, which also asks for gcloud auth
+#  login, and the next ones as an expired session. The one for gh
+#  records what it is asked.
+cat > "$T/bin/gcloud" <<EOF
 #!/bin/bash
-case "$*" in
-   *os-login*) if [ "$EXPIRED" = all ]; then :; else echo user; exit 0; fi ;;
+case "\$*" in
+   *os-login*) if [ "\$EXPIRED" = all ]; then :; else echo user; exit 0; fi ;;
 esac
-echo "ERROR: (gcloud) There was a problem refreshing your current auth tokens: Reauthentication failed. Please run:" >&2
-echo "  \$ gcloud auth login" >&2
+echo "\$*" >> "$T/gcloud-calls"
+if [ "\$EXPIRED" = transient ] && [ "\$(wc -l < "$T/gcloud-calls")" -eq 1 ]; then
+   echo "ERROR: (gcloud) There was a problem refreshing your current auth tokens: HTTPSConnectionPool(host='oauth2.googleapis.com', port=443): Max retries exceeded with url: /token" >&2
+else
+   echo "ERROR: (gcloud) There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution." >&2
+fi
+echo "Please run:" >&2
+echo "  \\\$ gcloud auth login" >&2
 exit 1
 EOF
 cat > "$T/bin/gh" <<EOF
@@ -224,8 +234,8 @@ chmod +x "$T/bin/gcloud" "$T/bin/gh"
 expired() {  # all|describe, arguments of remote-check.sh
    local which="$1"
    shift
-   rm -f "$T/gh-calls"
-   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" EXPIRED="$which" \
+   rm -f "$T/gh-calls" "$T/gcloud-calls"
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" EXPIRED="$which" REMOTE_CHECK_POLL=1 \
              bash scripts/remote-check.sh "$@" 2>&1)"
    status=$?
 }
@@ -239,5 +249,9 @@ expired describe --collect "$R"
 grep -q "the run goes on on prove-runner: run gcloud auth login, then scripts/remote-check.sh --collect ${R:0:12}" <<< "$out" \
    || fail "a session expired while waiting: $out"
 ! grep -q statuses "$T/gh-calls" 2> /dev/null || fail "a status was posted with the session expired: $(cat "$T/gh-calls")"
+expired transient --collect "$R"
+[ "$status" -eq 4 ] || fail "a token service out of reach: status $status, $out"
+[ "$(grep -c 'instances describe' "$T/gcloud-calls")" -eq 2 ] \
+   || fail "a token service out of reach was not retried: $(cat "$T/gcloud-calls")"
 
 echo "proof-scripts-test: 6 rules, all as expected"

@@ -200,9 +200,10 @@ is a setting of `scripts/weekly-proof.sh` (`SESSION_HOURS`), and the check's not
 the time worked out from it. A login made earlier does not stop the proof: it runs, and its
 result is picked up on Monday.
 
-`scripts/remote-check.sh` tells an expired session from a network that is down by gcloud's
-message, which asks for `gcloud auth login`, and stops with a status of its own instead of
-retrying:
+`scripts/remote-check.sh` tells an expired session from a network or a token service that is
+down by the reason in gcloud's message ("Reauthentication failed", or Google's error
+`invalid_grant` or `invalid_rapt`), since both ask for `gcloud auth login`, and stops with a
+status of its own instead of retrying:
 
 - 3, before the launch: nothing started, nothing posted;
 - 4, while waiting for the run: the run goes on and the machine stops itself at its end. The
