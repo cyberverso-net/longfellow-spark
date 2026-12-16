@@ -165,7 +165,8 @@ commit_preconditions() {
 #  gcloud auth login, and is retried like any other), and ends
 #  the script with a status of its own instead of retrying forever:
 #  - 3 before the run is launched: nothing started, nothing posted;
-#  - 4 while waiting for a run: the run goes on and the machine stops
+#  - 4 while waiting for a run, or in --collect and --tree-collect: the
+#    run goes on and the machine stops
 #    itself at its end, the status posted at the launch (pending) stays,
 #    and the run is picked up with gcloud auth login and --collect, or
 #    --tree-collect.
@@ -183,7 +184,7 @@ session_expired() {
    if [ "$EXPIRED_STATUS" -eq 3 ]; then
       echo "remote-check: gcloud's session has expired; nothing was started: $RECOVER" >&2
    else
-      echo "remote-check: gcloud's session expired while waiting; the run goes on on $VM: $RECOVER" >&2
+      echo "remote-check: gcloud's session has expired before the run was collected; the run goes on on $VM: $RECOVER" >&2
    fi
    exit "$EXPIRED_STATUS"
 }
@@ -403,6 +404,12 @@ case "${1:-}" in
    *)           ;;
 esac
 
+#  The collectors pick up a run that exists: an expired session there
+#  is status 4 from the first call of gcloud on, not "nothing started".
+case "$MODE" in
+   collect)      waiting "--collect${1:+ $1}" ;;
+   tree-collect) waiting "--tree-collect${1:+ $1}" ;;
+esac
 if [ "$MODE" != digest ]; then
    need_user
 fi

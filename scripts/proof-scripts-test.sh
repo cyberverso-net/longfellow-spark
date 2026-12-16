@@ -248,6 +248,16 @@ expired describe --collect "$R"
 [ "$status" -eq 4 ] || fail "a session expired while waiting: status $status, $out"
 grep -q "the run goes on on prove-runner: run gcloud auth login, then scripts/remote-check.sh --collect ${R:0:12}" <<< "$out" \
    || fail "a session expired while waiting: $out"
+#  Expired before the collector's first call of gcloud: still a run not
+#  collected, for both collectors.
+expired all --collect "$R"
+[ "$status" -eq 4 ] || fail "--collect with a session already expired: status $status, $out"
+grep -q "before the run was collected; .*--collect $R" <<< "$out" \
+   || fail "--collect with a session already expired: $out"
+expired all --tree-collect run-1
+[ "$status" -eq 4 ] || fail "--tree-collect with a session already expired: status $status, $out"
+grep -q "then scripts/remote-check.sh --tree-collect run-1" <<< "$out" \
+   || fail "--tree-collect with a session already expired: $out"
 ! grep -q statuses "$T/gh-calls" 2> /dev/null || fail "a status was posted with the session expired: $(cat "$T/gh-calls")"
 expired transient --collect "$R"
 [ "$status" -eq 4 ] || fail "a token service out of reach: status $status, $out"

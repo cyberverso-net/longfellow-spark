@@ -206,7 +206,7 @@ down by the reason in gcloud's message ("Reauthentication failed", or Google's e
 status of its own instead of retrying:
 
 - 3, before the launch: nothing started, nothing posted;
-- 4, while waiting for the run: the run goes on and the machine stops itself at its end. The
+- 4, while waiting for the run, or in `--collect`: the run goes on and the machine stops itself at its end. The
   status `prove` stays `pending`, as posted at the launch, not a failure. `gcloud auth login`,
   then `scripts/remote-check.sh --collect <commit>`, post the result.
 
