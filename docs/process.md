@@ -191,7 +191,11 @@ No case returned an old result for a changed check. Whether the key also covers 
 
 A run with the cache is not a proof that counts: its log says "proof cache: on", and a slice of work is called proved only on a run from scratch or on the gate. `make check` and the commit modes never use it, and `scripts/check.sh prove` refuses to run with it set. The Why3 session under `obj/` is still deleted before every proof: the session matched old results to checks by its own identifiers and returned stale results three times in stage 4, while the cache matches by the generated text.
 
-No run depends on the connection: the laptop may sleep. The machine keeps the result and shuts itself down; the script reads the result when it next reaches it, and for a pushed commit posts the status. A tree run started while another run holds the machine is refused. Two runs launched at the same moment are not kept apart, so one job at a time is a rule to follow.
+No run depends on the connection: the laptop may sleep. The machine keeps the result and shuts itself down; the script reads the result when it next reaches it, and for a pushed commit posts the status. It then stops the machine, unless another run holds it.
+
+- **Success only with the evidence read.** The status is `success` only for a run whose log was read back and whose kind (`make check` or a reuse, with the commit and digest reused) is known. A missing or unknown kind, a log that could not be read, a run lost, or a run that could not start (the fetch or the checkout failed) posts `error`.
+- **One run at a time.** A run started while another holds the machine is refused, in either mode. Both modes take the machine under one lock on it, so two runs launched at the same moment cannot both start. One job at a time stays the rule, since a refused run must be started again.
+- **The tools' versions** start each run's log (`scripts/tool-versions.sh`): the system, Alire, GNAT, gnatprove with Why3 and each prover, Lean, Rust, Python, and the commit of upstream's clone.
 
 ## Proof rules
 
