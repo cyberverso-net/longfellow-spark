@@ -3,10 +3,14 @@
 <!--
   The weekly proof from scratch of main on the proving machine (ADR 0088):
   a launchd agent on the maintainer's machine that runs
-  scripts/remote-check.sh with the option full on origin/main every Monday
-  at 03:00. The run is detached on the machine; this job waits for it and
-  posts the status prove on the head of main. Install, with the path of
-  the checkout and the home directory in place of the two placeholders:
+  scripts/weekly-proof.sh every Monday at 03:00. That script reads
+  upstream's main and tags (scripts/upstream-watch.sh), then runs
+  scripts/remote-check.sh with the option full on origin/main, and shows
+  a desktop notification of each result. The run is detached on the
+  machine; the job waits for it and posts the status prove on the head
+  of main. Install, with the path of the checkout and the home directory
+  in place of the two placeholders, and again after any change to this
+  file (launchctl unload first):
 
      sed "s|CHECKOUT|$PWD|g; s|HOMEDIR|$HOME|g" scripts/weekly-proof.plist \
         > ~/Library/LaunchAgents/net.cyberverso.longfellow-spark.weekly-proof.plist
@@ -24,7 +28,7 @@
    <array>
       <string>/bin/bash</string>
       <string>-lc</string>
-      <string>cd CHECKOUT &amp;&amp; git fetch -q origin &amp;&amp; scripts/remote-check.sh --full origin/main</string>
+      <string>cd CHECKOUT &amp;&amp; scripts/weekly-proof.sh</string>
    </array>
    <key>StartCalendarInterval</key>
    <dict>

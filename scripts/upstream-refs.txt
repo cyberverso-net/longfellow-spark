@@ -1,0 +1,11 @@
+# Upstream's main (HEAD) and tags at the last reading, as git ls-remote
+# gives them: commit, a tab, the name. Written by
+# scripts/upstream-watch.sh --update and changed only by a commit (#236).
+fde2947ad7d3b9a7ea603711da63739faf26ae21	HEAD
+87474f308020535e57a778a82394a14106f8be5b	refs/tags/v0.8.1
+a7a9b02c12527c83ec10ea913409513806299b61	refs/tags/v0.8.2
+902a955fbb22323123aac5b69bdf3442e6ea6f80	refs/tags/v0.8.3
+2dcdcf91b950d9e2bd521dc608f91a730d5cdf12	refs/tags/v0.8.4
+901c856ad9091a1ea6c16de823f3fad4f4b3df19	refs/tags/v0.8.5
+4d2e8fa9644723870e7cc27ecec2ef80d3d5b428	refs/tags/v0.8.6
+fe83ec6c4efa5f98bc2439c8b06e5eccd153aca0	refs/tags/v0.9
