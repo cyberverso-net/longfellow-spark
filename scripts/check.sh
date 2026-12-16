@@ -695,6 +695,15 @@ do_vectors() {
          status=1
       fi
    done
+   #  The session whose e2 is p or above (#231): rebuilt from its
+   #  recorded counter, its signatures and e2 checked, and compared.
+   python3 -I tests/vectors/gen_e2_session.py --out "$scratch/e2_session" > /dev/null
+   for name in mdoc.bin transcript.bin request.txt; do
+      if ! cmp "tests/vectors/e2_session/$name" "$scratch/e2_session/$name"; then
+         echo "vectors: e2_session/$name differs from the generator's output" >&2
+         status=1
+      fi
+   done
    if [ "$status" -ne 0 ]; then
       exit "$status"
    fi
@@ -748,6 +757,9 @@ do_lint() {
    #  a unit, the flags in the proof inputs, the status read by the walk.
    header "lint: the proof's scripts (proof-scripts-test.sh)"
    scripts/proof-scripts-test.sh
+   #  The watch on upstream, with stand-ins: no network.
+   header "lint: the watch on upstream (upstream-watch-test.sh)"
+   scripts/upstream-watch-test.sh
    #  Every relative link of docs/ and the README resolves, anchors
    #  included; this step reads files only, so it runs everywhere.
    header "lint: relative links of docs/ and the README (check-links.py)"

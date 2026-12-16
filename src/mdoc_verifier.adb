@@ -1,25 +1,36 @@
 pragma SPARK_Mode (On);
 
+with Ada.Numerics.Big_Numbers.Big_Integers;
+use type Ada.Numerics.Big_Numbers.Big_Integers.Big_Integer;
+with Interfaces;
+use type Interfaces.Unsigned_8;
 with GF2_128;
 with Mdoc_Mac;
 with Mdoc_Proof;
 
 package body Mdoc_Verifier is
 
-   procedure Digest_Element
-     (D : Bytes_32; E : out P256_Field.Element; Ok : out Boolean)
+   --  The digest's bytes in the reverse order: little-endian, as
+   --  Limbs_Of_Bytes reads them.
+   function Reversed (D : Bytes_32) return Bytes_32 is
+     ([for I in Bytes_32'Range => D (31 - I)])
    with Global => null;
 
-   procedure Digest_Element
-     (D : Bytes_32; E : out P256_Field.Element; Ok : out Boolean)
-   is
-      LE : Bytes_32;
-   begin
-      for I in LE'Range loop
-         LE (I) := D (31 - I);
-      end loop;
-      P256_Field.From_Bytes (LE, E, Ok);
-   end Digest_Element;
+   --  e2 as a P-256 element: the digest, big-endian, read as an integer
+   --  below 2^256 and reduced modulo p, as upstream's C++ and, since
+   --  its pull request 232, its Rust do (ADR 0098). From_Canonical
+   --  takes any four limbs and gives the element of their integer
+   --  modulo p.
+   function Digest_Element (D : Bytes_32) return P256_Field.Element
+   with Global => null,
+        Post   => (Proof_Only => P256_Field.To_Int
+                     (P256_Field.Limbs (Digest_Element'Result))
+                   = (P256_Field.To_Int (P256_Field.Limbs_Of_Bytes
+                        (Reversed (D)))
+                      * P256_Field.Two_256) mod P256_Field.P);
+
+   function Digest_Element (D : Bytes_32) return P256_Field.Element is
+     (P256_Field.From_Canonical (P256_Field.Limbs_Of_Bytes (Reversed (D))));
 
    procedure Verify
      (Version    : Version_Number;
@@ -106,12 +117,7 @@ package body Mdoc_Verifier is
                return;
             end if;
             --  e2, then the signature circuit.
-            Digest_Element (Device_Auth.Digest (Session, Doc_Type), E2, Ok);
-            if not Ok then
-               ZVS.Release (RS);
-               St := Mdoc_Status.E2_Not_In_Field;
-               return;
-            end if;
+            E2 := Digest_Element (Device_Auth.Digest (Session, Doc_Type));
             Sig_Inputs (Pk_X, Pk_Y, E2, T, Av, PubS);
             ZVS.Verify_Received (SI.Id, SI.Cfg, Sig_P, PubS, RS, VSt);
             if VSt /= Verifier_Status.Ok then

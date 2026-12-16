@@ -289,6 +289,27 @@ mdoc_from_documents() {
          --pkx "$TD_PKX" --pky "$TD_PKY" --transcript-file "$TD_DIR/transcript.bin" \
          --now "$TD_NOW" --doc-type "$CASE_DOC_TYPE" --attr "$TD_ATTR"
    fi
+   #  The session whose e2 is p or above (#231, ADR 0098), at each
+   #  version: tests/vectors/e2_session/, the Mustermann document with
+   #  test keys and a transcript found by search (gen_e2_session.py). e2
+   #  is taken modulo p, as upstream does; the proofs stay under cli/out/
+   #  for the cross-check with upstream's verifier.
+   local E2_DIR=tests/vectors/e2_session E2_PKX E2_PKY
+   E2_PKX=$(sed -n 's/^pkx //p' "$E2_DIR/request.txt")
+   E2_PKY=$(sed -n 's/^pky //p' "$E2_DIR/request.txt")
+   for v in $VERSIONS; do
+      h=$(hash_of "$v")
+      proof=cli/out/mdoc_e2_${v}_proof.bin
+      echo "=== $v mdoc: prove the session whose e2 is p or above ==="
+      run mdoc_e2_${v}_prove "$BIN/longfellow_prove_mdoc" --spec "$h" --mdoc "$E2_DIR/mdoc.bin" \
+         --pkx "$E2_PKX" --pky "$E2_PKY" --transcript-file "$E2_DIR/transcript.bin" \
+         --now "$CASE_NOW" --doc-type "$CASE_DOC_TYPE" --attr "$CASE_ATTR" \
+         --seed 1 --out "$proof"
+      echo "=== $v mdoc: verify it ==="
+      run mdoc_e2_${v}_verify "$BIN/longfellow_verify_mdoc" --spec "$h" --proof "$proof" \
+         --pkx "$E2_PKX" --pky "$E2_PKY" --transcript-file "$E2_DIR/transcript.bin" \
+         --now "$CASE_NOW" --doc-type "$CASE_DOC_TYPE" --attr "$CASE_ATTR"
+   done
    echo "=== mdoc: the refusals of the document path ==="
    expect_refused "two attributes from the document" "attribute_count" "$BIN/longfellow_prove_mdoc" --spec "$h7" \
       --mdoc "$CASE_DIR/mdoc.bin" --pkx "$CASE_PKX" --pky "$CASE_PKY" --transcript "$CASE_TRANSCRIPT" \
