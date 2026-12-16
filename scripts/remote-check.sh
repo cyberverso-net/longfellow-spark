@@ -472,8 +472,8 @@ proof_steps() {  # commit
       [ -n "$part" ] || { echo "no branch $x in scripts/check.sh of $c" >&2; return 1; }
       text+="$part"$'\n'
    done
-   if printf '%s\n' "$make" | grep -q 'RECIPEPREFIX'; then
-      echo "the Makefile of $c sets .RECIPEPREFIX: its rules are not read" >&2; return 1
+   if printf '%s\n' "$make" | grep -q -E 'RECIPEPREFIX|^[[:space:]]*(-?include|sinclude|ifeq|ifneq|ifdef|ifndef|else|endif|define|endef)([[:space:]]|$)'; then
+      echo "the Makefile of $c uses a directive whose rules are not read" >&2; return 1
    fi
    for x in $PROOF_RULES; do
       part="$(printf '%s\n' "$make" | make_rules "$x")" \
@@ -483,9 +483,9 @@ proof_steps() {  # commit
    printf '%s' "$text" | grep -v -E '^[[:space:]]*#' | shasum -a 256 | cut -d' ' -f1
 }
 
-#  Every rule of a Makefile, on standard input, whose target list starts
-#  with the target given, with its recipe, as make reads it: a recipe
-#  goes on across blank lines and comment lines, and a line ending in a
+#  Every rule of a Makefile, on standard input, whose target list holds
+#  the target given, with its recipe, as make reads it: a recipe goes on
+#  across blank lines and comment lines, and a line ending in a
 #  backslash goes on into the next one. Blank and comment lines after
 #  the last line of a recipe are left out. Fails when there is no rule.
 make_rules() {  # target
@@ -493,8 +493,11 @@ make_rules() {  # target
       p && (c || /^\t/) { printf "%s", b; b = ""; print; c = /\\$/; next }
       p && (/^[[:space:]]*$/ || /^[[:space:]]*#/) { b = b $0 "\n"; next }
       { p = 0; b = "" }
-      index($0, t) == 1 && substr($0, length(t) + 1) ~ /^[[:space:]]*::?([^=]|$)/ {
-         p = 1; n++; print; c = /\\$/
+      !/^\t/ && (i = index($0, ":")) > 0 && substr($0, i + 1, 1) != "=" \
+         && substr($0, i + 1, 2) != ":=" && substr($0, i + 1, 3) != "::=" {
+         k = split(substr($0, 1, i - 1), w, /[[:space:]]+/); h = 0
+         for (j = 1; j <= k; j++) if (w[j] == t) h = 1
+         if (h && index(substr($0, 1, i - 1), "=") == 0) { p = 1; n++; print; c = /\\$/ }
       }
       END { if (!n) exit 1 }'
 }
