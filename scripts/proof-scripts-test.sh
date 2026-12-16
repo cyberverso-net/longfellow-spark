@@ -135,6 +135,26 @@ out="$(digest "$S")"
 grep -q "^SPARK: inputs [0-9a-f]* proved at $R: reused" <<< "$out" \
    || fail "a change to do_test did not reuse the proof: $out"
 
+#  The Makefile's rules, each a commit on R: a recipe line of check
+#  after a blank line, which make still runs, and a second rule of check
+#  that adds a prerequisite. Neither reuses the proof.
+make_commit() {  # message, awk program that rewrites the Makefile
+   g checkout -q "$R"
+   awk "$2" "$T/repo/Makefile" > "$T/Makefile.new"
+   cmp -s "$T/Makefile.new" "$T/repo/Makefile" && fail "the test could not change the Makefile: $1"
+   mv "$T/Makefile.new" "$T/repo/Makefile"
+   g commit -q -a -m "$1"
+   g rev-parse HEAD
+}
+S="$(make_commit after-blank '{ print } $0 == "\tscripts/check.sh all" { print ""; print "\tfalse" }')"
+out="$(digest "$S")"
+grep -q '^SPARK: no proved ancestor' <<< "$out" \
+   || fail "a recipe line of check after a blank line reused the proof: $out"
+S="$(make_commit prerequisite '{ print } END { print ""; print "check: extra"; print "extra:"; print "\tfalse" }')"
+out="$(digest "$S")"
+grep -q '^SPARK: no proved ancestor' <<< "$out" \
+   || fail "a prerequisite added to check reused the proof: $out"
+
 #  4. The status a commit run's result gets (describe_result, #239):
 #  success only with the log read and a known kind.
 # shellcheck source=scripts/remote-check-result.sh

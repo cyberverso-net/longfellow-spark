@@ -472,13 +472,31 @@ proof_steps() {  # commit
       [ -n "$part" ] || { echo "no branch $x in scripts/check.sh of $c" >&2; return 1; }
       text+="$part"$'\n'
    done
+   if printf '%s\n' "$make" | grep -q 'RECIPEPREFIX'; then
+      echo "the Makefile of $c sets .RECIPEPREFIX: its rules are not read" >&2; return 1
+   fi
    for x in $PROOF_RULES; do
-      part="$(printf '%s\n' "$make" \
-         | awk -v h="$x:" '$0 == h { p = 1; print; next } p && /^\t/ { print; next } p { exit }')"
-      [ -n "$part" ] || { echo "no rule $x in the Makefile of $c" >&2; return 1; }
+      part="$(printf '%s\n' "$make" | make_rules "$x")" \
+         || { echo "no rule $x in the Makefile of $c" >&2; return 1; }
       text+="$part"$'\n'
    done
    printf '%s' "$text" | grep -v -E '^[[:space:]]*#' | shasum -a 256 | cut -d' ' -f1
+}
+
+#  Every rule of a Makefile, on standard input, whose target list starts
+#  with the target given, with its recipe, as make reads it: a recipe
+#  goes on across blank lines and comment lines, and a line ending in a
+#  backslash goes on into the next one. Blank and comment lines after
+#  the last line of a recipe are left out. Fails when there is no rule.
+make_rules() {  # target
+   awk -v t="$1" '
+      p && (c || /^\t/) { printf "%s", b; b = ""; print; c = /\\$/; next }
+      p && (/^[[:space:]]*$/ || /^[[:space:]]*#/) { b = b $0 "\n"; next }
+      { p = 0; b = "" }
+      index($0, t) == 1 && substr($0, length(t) + 1) ~ /^[[:space:]]*::?([^=]|$)/ {
+         p = 1; n++; print; c = /\\$/
+      }
+      END { if (!n) exit 1 }'
 }
 
 #  The inputs of the Lean proofs of a commit (ADR 0091): the tree of
