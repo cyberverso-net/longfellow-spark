@@ -111,7 +111,8 @@ PROJECT=longfellow-512114
 ZONE=europe-west4-c
 VM=prove-runner
 CONTEXT=prove
-POLL=60
+#  REMOTE_CHECK_POLL, for the tests only (scripts/proof-scripts-test.sh).
+POLL="${REMOTE_CHECK_POLL:-60}"
 
 PROXY="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --zone $ZONE --project $PROJECT --quiet"
 KEY="$HOME/.ssh/google_compute_engine"
@@ -154,13 +155,65 @@ commit_preconditions() {
    fi
 }
 
+#  gcloud's session on the developer's account expires some hours after
+#  each login (the organisation's session control; 16 hours by default).
+#  gcloud then refuses every command and asks for gcloud auth login,
+#  which no script can do. An expired session is told apart from a
+#  network or a token service that is down by the reason in gcloud's
+#  message, "Reauthentication failed", or Google's error invalid_grant
+#  or invalid_rapt (a failure to reach the token service also asks for
+#  gcloud auth login, and is retried like any other), and ends
+#  the script with a status of its own instead of retrying forever:
+#  - 3 before the run is launched: nothing started, nothing posted;
+#  - 4 while waiting for a run, or in --collect and --tree-collect: the
+#    run goes on and the machine stops
+#    itself at its end, the status posted at the launch (pending) stays,
+#    and the run is picked up with gcloud auth login and --collect, or
+#    --tree-collect.
+#  EXPIRED_STATUS is 3 until the wait starts, and the recovery that the
+#  message names is set with it.
+EXPIRED_STATUS=3
+RECOVER="run gcloud auth login, then this command again"
+GCLOUD_ERR="$(mktemp)"
+cleanup() { rm -f "$GCLOUD_ERR"; }
+trap cleanup EXIT
+gcloud_expired() {
+   grep -Eq 'Reauthentication failed|invalid_grant|invalid_rapt' "$GCLOUD_ERR" 2> /dev/null
+}
+session_expired() {
+   if [ "$EXPIRED_STATUS" -eq 3 ]; then
+      echo "remote-check: gcloud's session has expired; nothing was started: $RECOVER" >&2
+   else
+      echo "remote-check: gcloud's session has expired before the run was collected; the run goes on on $VM: $RECOVER" >&2
+   fi
+   exit "$EXPIRED_STATUS"
+}
+#  The state of the VM, or UNKNOWN when gcloud did not answer, or
+#  EXPIRED when its session has expired.
 vm_status() {
-   gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" \
-      --format='value(status)' 2> /dev/null || echo UNKNOWN
+   local state
+   if state="$(gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" \
+                  --format='value(status)' 2> "$GCLOUD_ERR")"; then
+      echo "$state"
+   elif gcloud_expired; then
+      echo EXPIRED
+   else
+      echo UNKNOWN
+   fi
+}
+#  Waiting for a run from now on: an expired session leaves it running.
+waiting() {  # the command that picks the run up
+   EXPIRED_STATUS=4
+   RECOVER="run gcloud auth login, then scripts/remote-check.sh $1; the status stays as posted at the launch"
 }
 
 vm_start() {
-   if [ "$(vm_status)" != "RUNNING" ]; then
+   local state
+   state="$(vm_status)"
+   if [ "$state" = EXPIRED ]; then
+      session_expired
+   fi
+   if [ "$state" != "RUNNING" ]; then
       echo "remote-check: starting $VM"
       gcloud compute instances start "$VM" --zone "$ZONE" --project "$PROJECT" --quiet
       sleep 30
@@ -202,8 +255,14 @@ UNLOCK='flock -u 9; exec 9>&-'
 
 USER_NAME=""
 need_user() {
-   USER_NAME="$(gcloud compute os-login describe-profile --project "$PROJECT" \
-                  --format='value(posixAccounts[0].username)')"
+   if ! USER_NAME="$(gcloud compute os-login describe-profile --project "$PROJECT" \
+                        --format='value(posixAccounts[0].username)' 2> "$GCLOUD_ERR")"; then
+      if gcloud_expired; then
+         session_expired
+      fi
+      cat "$GCLOUD_ERR" >&2
+      exit 1
+   fi
 }
 remote() { ssh "${SSH_OPTS[@]}" "$USER_NAME@$VM" "$1"; }
 
@@ -249,9 +308,13 @@ fetch_targets() {
 #  to reach the VM (the laptop asleep, the network gone) is retried.
 collect() {
    echo "remote-check: waiting for the run of ${SHA:0:12} (checked every $POLL s)"
+   waiting "--collect ${SHA:0:12}"
    local state result targets
    while true; do
       state="$(vm_status)"
+      if [ "$state" = EXPIRED ]; then
+         session_expired
+      fi
       if [ "$state" = "TERMINATED" ]; then
          #  The run ended and the VM shut itself down, or the VM was
          #  stopped under it: start it to read what is on its disk.
@@ -298,6 +361,9 @@ collect() {
                #  (describe_result). A VM that cannot be reached is not a
                #  missing file: nothing is posted.
                if ! targets="$(fetch_targets)"; then
+                  if [ "$(vm_status)" = EXPIRED ]; then
+                     session_expired
+                  fi
                   echo "remote-check: the run of ${SHA:0:12} ended with status $code but its kind could not be read from $VM; run --collect again" >&2
                   exit 1
                fi
@@ -338,6 +404,12 @@ case "${1:-}" in
    *)           ;;
 esac
 
+#  The collectors pick up a run that exists: an expired session there
+#  is status 4 from the first call of gcloud on, not "nothing started".
+case "$MODE" in
+   collect)      waiting "--collect${1:+ $1}" ;;
+   tree-collect) waiting "--tree-collect${1:+ $1}" ;;
+esac
 if [ "$MODE" != digest ]; then
    need_user
 fi
@@ -785,9 +857,13 @@ fetch_tree_log() {
 #  failure to reach the VM is retried, as in collect.
 collect_tree() {
    echo "remote-check: waiting for the tree run $RUN (checked every $POLL s)"
+   waiting "--tree-collect $RUN"
    local state result logged targets
    while true; do
       state="$(vm_status)"
+      if [ "$state" = EXPIRED ]; then
+         session_expired
+      fi
       if [ "$state" = "TERMINATED" ]; then
          vm_start
       fi
@@ -887,7 +963,7 @@ if [ "$reserved" != reserved ]; then
 fi
 #  Until the run starts, any exit releases the reservation and stops
 #  the VM if nothing else holds it.
-trap 'remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reserved; fi" 2> /dev/null || true; stop_if_idle' EXIT
+trap 'remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reserved; fi" 2> /dev/null || true; stop_if_idle; cleanup' EXIT
 #  What .gitignore ignores is neither sent nor deleted: the machine keeps
 #  its own build, toolchain state and lean/.lake between tree runs, as
 #  its clone does for the commit mode. The rules go in with
@@ -923,15 +999,15 @@ launched="$(remote "{ [ -n \"\$(find ~/runs/tree.reserved -maxdepth 1 -name $RUN
    echo started" 2> /dev/null || echo unreachable)"
 case "$launched" in
    started)
-      trap - EXIT ;;
+      trap cleanup EXIT ;;
    *started*|unreachable)
       #  The answer was lost, not necessarily the run: read the state.
-      trap - EXIT
+      trap cleanup EXIT
       echo "remote-check: no answer from the launch; reading the state of $VM" >&2 ;;
    *)
       echo "remote-check: could not start the tree run on $VM: ${launched:-no answer}" >&2
       remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reserved; fi" 2> /dev/null || true
-      trap - EXIT
+      trap cleanup EXIT
       stop_if_idle
       exit 1 ;;
 esac
