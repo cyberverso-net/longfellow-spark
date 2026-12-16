@@ -25,14 +25,17 @@
 #  The check starts no machine and posts nothing. It reports, one line
 #  each and in one notification: the clone at the head of main, the
 #  watch on upstream, gcloud able to describe the machine, gh able to
-#  post a status on the repository, and the ssh key of remote-check.sh.
+#  post a status on the repository (the account's access and the
+#  token's scopes), and the ssh key of remote-check.sh.
 #  Its status is 0 when every item passed, 1 otherwise. The machine's
 #  name, zone, project and key are read from remote-check.sh.
 #
 #  --scheduled chooses by the day and the hour: launchd runs a missed
 #  entry when the laptop wakes, so a check missed on Sunday evening may
 #  run on Monday night, and must not start a proof before the one of
-#  03:00. A run missed on Monday runs the proof when the laptop wakes.
+#  03:00. A run missed on Monday runs the proof when the laptop wakes,
+#  from Monday to Saturday; if the laptop sleeps until Sunday, that
+#  week's proof is not run, and the next is the following Monday's.
 #
 #  For the tests (scripts/weekly-proof-test.sh): WEEKLY_PROOF_NOW, the
 #  day of the week (1 Monday to 7 Sunday) and the hour, in place of the
@@ -83,11 +86,17 @@ if [ "$mode" = check ]; then
       echo "weekly-check: FAILED gcloud: ${state%%$'\n'*}"
       failed+=("gcloud: run gcloud auth login")
    fi
-   if [ "$(gh api 'repos/{owner}/{repo}' --jq .permissions.push 2> /dev/null)" = true ]; then
-      echo "weekly-check: gh can post a status"
+   #  Two conditions: the account may write to the repository, and the
+   #  token's scopes include repo or repo:status. A token whose scopes
+   #  are not given (a fine-grained token) is not confirmed: it fails.
+   answer="$(gh api -i 'repos/{owner}/{repo}' 2> /dev/null | tr -d '\r')"
+   scopes="$(grep -i -m 1 '^x-oauth-scopes:' <<< "$answer" | cut -d : -f 2-)"
+   if grep -q '"push":true' <<< "$answer" \
+      && grep -Eq '(^|[ ,])repo(:status)?(,|$)' <<< "$scopes"; then
+      echo "weekly-check: gh can post a status (scopes:$scopes)"
    else
-      echo "weekly-check: FAILED gh: no write access to the repository"
-      failed+=("gh: run gh auth login")
+      echo "weekly-check: FAILED gh: no write access, or no scope repo or repo:status (scopes:${scopes:- not given})"
+      failed+=("gh: run gh auth login with the scope repo")
    fi
    if [ -r "$key" ]; then
       echo "weekly-check: ssh key present"

@@ -2,8 +2,8 @@
 #  The tests of scripts/weekly-proof.sh (#254, #248), with no network and
 #  no machine: a repository of its own with a local origin, and stand-ins
 #  for gcloud, gh, git ls-remote, remote-check.sh and the notification.
-#  The check (every item passing; gcloud failing, with what to do;
-#  everything failing), the choice of --scheduled by the day and the hour,
+#  The check (every item passing; gcloud failing, with what to do; a
+#  token without the scope repo; everything failing), the choice of --scheduled by the day and the hour,
 #  and the proof (the commit passed to --full, a failed proof, a fetch
 #  that fails). Run by the lint step of make check.
 
@@ -41,7 +41,7 @@ if [ -e "$T/gcloud-fails" ]; then
 fi
 echo TERMINATED
 EOF
-printf '#!/bin/bash\ncat "%s/gh-push"\n' "$T" > "$T/bin/gh"
+printf '#!/bin/bash\nprintf "HTTP/2.0 200 OK\\r\\nX-Oauth-Scopes: %%s\\r\\n\\r\\n{\\"permissions\\":{\\"push\\":%%s}}\\n" "$(cat "%s/gh-scopes")" "$(cat "%s/gh-push")"\n' "$T" "$T" > "$T/bin/gh"
 printf '#!/bin/bash\n[ -e "%s/upstream-fails" ] && exit 128\nprintf "%%s\\tHEAD\\n" %s\n' "$T" "$MAIN" > "$T/ls-remote"
 # shellcheck disable=SC2016
 printf '#!/bin/bash\necho "$*" > "%s/proved"\nexit "$(cat "%s/proof-status")"\n' "$T" "$T" > "$T/remote-check"
@@ -57,6 +57,7 @@ export PATH="$T/bin:$PATH" HOME="$T/home" NOTIFY_COMMAND="$T/notify" \
 reset() {
    rm -f "$T/notified" "$T/proved" "$T/gcloud-calls" "$T/gcloud-fails" "$T/upstream-fails"
    echo true > "$T/gh-push"
+   echo "gist, repo, workflow" > "$T/gh-scopes"
    echo 0 > "$T/proof-status"
 }
 run() { out="$(cd "$R" && scripts/weekly-proof.sh "$@" 2>&1)"; status=$?; }
@@ -80,7 +81,15 @@ grep -q 'Weekly check failed | gcloud: run gcloud auth login$' "$T/notified" || 
 grep -q 'FAILED gcloud: ERROR: (gcloud.compute.instances.describe) Reauthentication failed.' <<< "$out" \
    || fail "gcloud: $out"
 
-#  3. Everything failing: the clone behind main, upstream not read, gh
+#  3. A token without the scope repo, on an account that may write:
+#  status 1.
+reset
+echo "gist, read:org" > "$T/gh-scopes"
+run --check
+[ "$status" -eq 1 ] || fail "token: status $status"
+grep -q 'Weekly check failed | gh: run gh auth login with the scope repo$' "$T/notified" || fail "token: $(cat "$T/notified")"
+
+#  4. Everything failing: the clone behind main, upstream not read, gh
 #  without write access, no key. One notification names all five.
 reset
 touch "$T/gcloud-fails" "$T/upstream-fails"
@@ -91,13 +100,13 @@ rm "$T/home/.ssh/key"
 git -C "$T/other" push -q origin main
 run --check
 [ "$status" -eq 1 ] || fail "all: status $status"
-grep -q 'Weekly check failed | clone not at main (see the log); upstream not read; gcloud: run gcloud auth login; gh: run gh auth login; ssh key missing$' "$T/notified" \
+grep -q 'Weekly check failed | clone not at main (see the log); upstream not read; gcloud: run gcloud auth login; gh: run gh auth login with the scope repo; ssh key missing$' "$T/notified" \
    || fail "all: $(cat "$T/notified")"
 git -C "$R" checkout -q --detach origin/main
 MAIN="$(git -C "$R" rev-parse HEAD)"
 touch "$T/home/.ssh/key"
 
-#  4. --scheduled: the check on Sunday evening and on Monday before
+#  5. --scheduled: the check on Sunday evening and on Monday before
 #  03:00; the proof on Monday at 03:00 and on a later day.
 for now in "7 20" "1 02"; do
    reset
@@ -111,21 +120,21 @@ for now in "1 03" "2 09"; do
    [ -e "$T/proved" ] || fail "scheduled $now: no proof"
 done
 
-#  5. The proof: --full on the head of main, a notification naming it.
+#  6. The proof: --full on the head of main, a notification naming it.
 reset
 run
 [ "$status" -eq 0 ] || fail "proof: status $status"
 [ "$(cat "$T/proved")" = "--full $MAIN" ] || fail "proof: $(cat "$T/proved")"
 grep -q "Weekly proof passed | main at ${MAIN:0:12} proved from scratch" "$T/notified" || fail "proof: $(cat "$T/notified")"
 
-#  6. A failed proof: its status is the job's, and the notification's.
+#  7. A failed proof: its status is the job's, and the notification's.
 reset
 echo 3 > "$T/proof-status"
 run
 [ "$status" -eq 3 ] || fail "failed proof: status $status"
 grep -q "Weekly proof did not pass | main at ${MAIN:0:12}, status 3" "$T/notified" || fail "failed proof: $(cat "$T/notified")"
 
-#  7. A fetch that fails: no proof, a notification.
+#  8. A fetch that fails: no proof, a notification.
 reset
 git -C "$R" remote set-url origin "$T/nowhere.git"
 run
@@ -134,4 +143,4 @@ run
 grep -q 'Weekly proof not started' "$T/notified" || fail "fetch: no notification"
 
 cd "$SRC" || exit 1
-echo "weekly-proof-test: 7 cases passed"
+echo "weekly-proof-test: 8 cases passed"

@@ -172,7 +172,8 @@ part of the job that `main` cannot update. The job runs twice a week:
 
 - on Sunday at 20:00, the check (`scripts/weekly-proof.sh --check`): the clone at the head of
   `main`, the watch on upstream, gcloud able to describe the machine, gh able to post a status on
-  the repository (nothing is posted), the ssh key of `scripts/remote-check.sh` present. It starts
+  the repository (the account's access and the token's scope `repo` or `repo:status`; nothing is
+  posted), the ssh key of `scripts/remote-check.sh` present. It starts
   no machine. One notification says what passed, or names what did not and what to do, so that an
   expired gcloud session is known before Monday;
 - on Monday at 03:00, the proof described above.
@@ -189,11 +190,11 @@ What happens when something fails:
 | --- | --- |
 | The clone cannot be fetched or checked out (no network, the clone removed or damaged) | Runs nothing; a notification "weekly job not run"; the log has git's error. The clone is made again by the plist's first install command |
 | gcloud's session expired | Sunday's check notifies "gcloud: run gcloud auth login"; if it is not renewed, Monday's proof does not start and its notification says it did not pass, with the status |
-| gh cannot write to the repository | Sunday's check notifies "gh: run gh auth login"; Monday's proof cannot post its status |
+| gh cannot write to the repository, or its token lacks the scope `repo` | Sunday's check notifies "gh: run gh auth login with the scope repo"; Monday's proof cannot post its status |
 | The ssh key is missing | Sunday's check notifies it; Monday's proof cannot reach the machine |
 | Upstream cannot be read | A notification; the proof runs all the same |
 | The proof fails, or the run is lost | The status `prove` on the head of `main` says so; a notification "did not pass" with the status; `scripts/remote-check.sh --collect` picks up a run that was not collected |
-| The laptop is asleep or off at the hour | launchd runs the job when it wakes; a run missed on Monday starts the proof then |
+| The laptop is asleep or off at the hour | launchd runs the job when it wakes; a proof missed on Monday starts then, from Monday to Saturday. If the laptop sleeps until Sunday, that week's proof is not run: the next is the following Monday's |
 | `scripts/weekly-proof.sh` on `main` is faulty | As for any script of `main`: it passed the gate and its tests; the clone runs it as merged |
 
 ## The proving machine
