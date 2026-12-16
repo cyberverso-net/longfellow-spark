@@ -91,7 +91,7 @@ if [ "$mode" = check ]; then
    #  are not given (a fine-grained token) is not confirmed: it fails.
    answer="$(gh api -i 'repos/{owner}/{repo}' 2> /dev/null | tr -d '\r')"
    scopes="$(grep -i -m 1 '^x-oauth-scopes:' <<< "$answer" | cut -d : -f 2-)"
-   if grep -q '"push":true' <<< "$answer" \
+   if grep -Eq '"push"[[:space:]]*:[[:space:]]*true' <<< "$answer" \
       && grep -Eq '(^|[ ,])repo(:status)?(,|$)' <<< "$scopes"; then
       echo "weekly-check: gh can post a status (scopes:$scopes)"
    else

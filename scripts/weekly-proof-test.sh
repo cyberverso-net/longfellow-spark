@@ -29,8 +29,10 @@ R="$T/clone"
 MAIN="$(git -C "$R" rev-parse HEAD)"
 
 #  The stand-ins. gcloud records its arguments and fails when
-#  $T/gcloud-fails exists; gh prints $T/gh-push; git ls-remote prints a
-#  reading of upstream, or fails when $T/upstream-fails exists;
+#  $T/gcloud-fails exists; gh prints an answer with its headers, the
+#  scopes of $T/gh-scopes and the JSON pretty-printed with the access of
+#  $T/gh-push; git ls-remote prints a reading of upstream, or fails when
+#  $T/upstream-fails exists;
 #  remote-check.sh records its arguments and exits with $T/proof-status;
 #  the notification appends its arguments to $T/notified.
 cat > "$T/bin/gcloud" << EOF
@@ -41,7 +43,7 @@ if [ -e "$T/gcloud-fails" ]; then
 fi
 echo TERMINATED
 EOF
-printf '#!/bin/bash\nprintf "HTTP/2.0 200 OK\\r\\nX-Oauth-Scopes: %%s\\r\\n\\r\\n{\\"permissions\\":{\\"push\\":%%s}}\\n" "$(cat "%s/gh-scopes")" "$(cat "%s/gh-push")"\n' "$T" "$T" > "$T/bin/gh"
+printf '#!/bin/bash\nprintf "HTTP/2.0 200 OK\\r\\nX-Oauth-Scopes: %%s\\r\\n\\r\\n{\\n  \\"permissions\\": {\\n    \\"push\\": %%s\\n  }\\n}\\n" "$(cat "%s/gh-scopes")" "$(cat "%s/gh-push")"\n' "$T" "$T" > "$T/bin/gh"
 printf '#!/bin/bash\n[ -e "%s/upstream-fails" ] && exit 128\nprintf "%%s\\tHEAD\\n" %s\n' "$T" "$MAIN" > "$T/ls-remote"
 # shellcheck disable=SC2016
 printf '#!/bin/bash\necho "$*" > "%s/proved"\nexit "$(cat "%s/proof-status")"\n' "$T" "$T" > "$T/remote-check"
