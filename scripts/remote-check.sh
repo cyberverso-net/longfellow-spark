@@ -643,7 +643,7 @@ if [ "$MODE" = commit ]; then
    #  This launch's identifier, written with the result: the collector
    #  of this launch accepts only its own result, never an earlier
    #  run's of the same commit left on the VM.
-   LAUNCH_ID="launch-$(date +%Y%m%d-%H%M%S)-$$"
+   LAUNCH_ID="launch-$(date -u +%Y%m%d-%H%M%S)-$$"
    vm_start
    #  The run, detached from this connection: the VM's own clone at
    #  exactly this commit (untracked files go, ignored ones such as the

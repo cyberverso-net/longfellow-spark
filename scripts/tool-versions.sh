@@ -8,10 +8,16 @@
 
 cd "${BASH_SOURCE[0]%/*}/.." || exit 0
 echo "=== versions: the tools of this run ==="
-#  Found as the steps find them: lake in ~/.elan/bin (check.sh, step
-#  lean), cargo through ~/.cargo/env (cross-check-upstream.sh).
-if [ -x "$HOME/.elan/bin/lake" ]; then PATH="$HOME/.elan/bin:$PATH"; fi
-if [ -d "$HOME/.cargo/bin" ]; then PATH="$HOME/.cargo/bin:$PATH"; fi
+#  Found as the steps find them: lake on PATH, else in ~/.elan/bin
+#  (check.sh, step lean); cargo on PATH, else through ~/.cargo/env
+#  (cross-check-upstream.sh).
+if ! command -v lake > /dev/null 2>&1 && [ -x "$HOME/.elan/bin/lake" ]; then
+   PATH="$HOME/.elan/bin:$PATH"
+fi
+if ! command -v cargo > /dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+   # shellcheck source=/dev/null
+   . "$HOME/.cargo/env"
+fi
 v() {  # label, command...
    local label="$1"; shift
    if command -v "$1" > /dev/null 2>&1; then
