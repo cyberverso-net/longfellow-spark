@@ -161,8 +161,41 @@ be read. Its result does not stop the proof. The record changes only by a pull r
 moved has been read and its consequences for the pins considered (ADR 0097):
 `scripts/upstream-watch.sh --update` rewrites it. Upstream's tags come without GitHub releases
 and a push to its `main` is not notified, so watching its releases on GitHub would not be
-enough. The job's file changed with the watch: after the merge, the maintainer installs it
-again, as its header says (`launchctl unload`, then the same two commands).
+enough.
+
+**The clone and the check (#254).** The job does not run from a working checkout, which can lag
+behind `main` (on 16 December 2026 the maintainer's was two days behind, without
+`scripts/weekly-proof.sh`). It runs from a clone of its own, read-only over https, which no one
+works in. Before each run, the plist's one command line brings the clone to `origin/main` (a fetch,
+then a detached checkout), then runs `scripts/weekly-proof.sh --scheduled`; that line is the only
+part of the job that `main` cannot update. The job runs twice a week:
+
+- on Sunday at 20:00, the check (`scripts/weekly-proof.sh --check`): the clone at the head of
+  `main`, the watch on upstream, gcloud able to describe the machine, gh able to post a status on
+  the repository (the account's access and the token's scope `repo` or `repo:status`; nothing is
+  posted), the ssh key of `scripts/remote-check.sh` present. It starts
+  no machine. One notification says what passed, or names what did not and what to do, so that an
+  expired gcloud session is known before Monday;
+- on Monday at 03:00, the proof described above.
+
+`--scheduled` chooses by the day and the hour: the check on Sunday and on Monday before 03:00, the
+proof otherwise, since launchd runs a missed entry when the laptop wakes. The maintainer runs the
+check once by hand after installing (the plist's header); the job is installed again only when
+the plist changes. `scripts/weekly-proof-test.sh` tests the check, the choice and the proof with
+stand-ins, in the lint step.
+
+What happens when something fails:
+
+| Failure | What the job does |
+| --- | --- |
+| The clone cannot be fetched or checked out (no network, the clone removed or damaged) | Runs nothing; a notification "weekly job not run"; the log has git's error. The clone is made again by the plist's first install command |
+| gcloud's session expired | Sunday's check notifies "gcloud: run gcloud auth login"; if it is not renewed, Monday's proof does not start and its notification says it did not pass, with the status |
+| gh cannot write to the repository, or its token lacks the scope `repo` | Sunday's check notifies "gh: run gh auth login with the scope repo"; Monday's proof cannot post its status |
+| The ssh key is missing | Sunday's check notifies it; Monday's proof cannot reach the machine |
+| Upstream cannot be read | A notification; the proof runs all the same |
+| The proof fails, or the run is lost | The status `prove` on the head of `main` says so; a notification "did not pass" with the status; `scripts/remote-check.sh --collect` picks up a run that was not collected |
+| The laptop is asleep or off at the hour | launchd runs the job when it wakes; a proof missed on Monday starts then, from Monday to Saturday. If the laptop sleeps until Sunday, that week's proof is not run: the next is the following Monday's |
+| `scripts/weekly-proof.sh` on `main` is faulty | As for any script of `main`: it passed the gate and its tests; the clone runs it as merged |
 
 ## The proving machine
 
