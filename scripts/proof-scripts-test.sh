@@ -8,7 +8,10 @@
 #    two; a generic spec is not one.
 #  - The proof inputs (ADR 0088) count the assignments of the arrays of
 #    flags that a gnatprove line expands: a change to partition_flags
-#    changes the SPARK digest, so no ancestor's proof is reused.
+#    changes the SPARK digest, so no ancestor's proof is reused. They
+#    count the steps of the proof too (#238): a change to the function
+#    that runs the proof, or to the order of the steps of all, is not
+#    reused; a change to another function of check.sh still is.
 #  - The walk for a proved ancestor reads the latest state of the status
 #    `prove` from the combined status of a commit, not from the first
 #    page of its list of statuses.
@@ -103,6 +106,34 @@ F="$(g rev-parse HEAD)"
 out="$(digest "$F")"
 grep -q '^SPARK: no proved ancestor' <<< "$out" \
    || fail "a change to partition_flags reused the proof: $out"
+
+#  The steps of the proof (#238), each a commit on R: one changes the
+#  function that runs the proof, one the order of the steps of all,
+#  both without a gnatprove line; one changes another function.
+step_commit() {  # message, sed expression, line the change leaves
+   g checkout -q "$R"
+   sed -i.bak "$2" "$T/repo/scripts/check.sh"
+   rm -f "$T/repo/scripts/check.sh.bak"
+   grep -q -x -- "$3" "$T/repo/scripts/check.sh" || fail "the test could not make the change: $1"
+   g commit -q -a -m "$1"
+   g rev-parse HEAD
+}
+S="$(step_commit prove-function '/^do_prove() {$/a\
+   echo "the proof starts"' '   echo "the proof starts"')"
+out="$(digest "$S")"
+grep -q '^SPARK: no proved ancestor' <<< "$out" \
+   || fail "a change to do_prove reused the proof: $out"
+S="$(step_commit order '/^   all)$/,/^      ;;$/{/^      do_audit$/d;}' '      do_prove')"
+grep -q -x '      do_audit' <(sed -n '/^   all)$/,/^      ;;$/p' "$T/repo/scripts/check.sh") \
+   && fail "the test did not take the audit out of all"
+out="$(digest "$S")"
+grep -q '^SPARK: no proved ancestor' <<< "$out" \
+   || fail "a change to the steps of all reused the proof: $out"
+S="$(step_commit other-function '/^do_test() {$/a\
+   echo "the tests start"' '   echo "the tests start"')"
+out="$(digest "$S")"
+grep -q "^SPARK: inputs [0-9a-f]* proved at $R: reused" <<< "$out" \
+   || fail "a change to do_test did not reuse the proof: $out"
 
 #  4. The status a commit run's result gets (describe_result, #239):
 #  success only with the log read and a known kind.

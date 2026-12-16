@@ -37,8 +37,11 @@
 #     hash, and digests each list:
 #     - the SPARK proof: the project file and the source directories it
 #       names, the toolchain pins alire.toml and alire.lock, the
-#       partition list, every configuration pragma file, and the
-#       gnatprove command lines of scripts/check.sh and the Makefile;
+#       partition list, every configuration pragma file, the
+#       gnatprove command lines of scripts/check.sh and the Makefile,
+#       and the steps of the proof: the functions of check.sh that run
+#       the SPARK proof and its audit, the steps of all and of the reuse
+#       targets in their order, and the Makefile's rules of those targets;
 #     - the Lean proofs: the tree of lean/, the vectors the step lean
 #       compares with the model's output, and the text of the step.
 #     For each prover, if an ancestor, along every parent, has the same
@@ -385,7 +388,7 @@ gpr_source_dirs() {
 }
 
 spark_inputs() {  # commit
-   local c="$1" gpr dirs d f
+   local c="$1" gpr dirs d f steps
    gpr="$(git show "$c:longfellow_spark.gpr" 2> /dev/null)" || {
       echo "no longfellow_spark.gpr in $c" >&2; return 1; }
    echo "longfellow_spark.gpr $(git rev-parse "$c:longfellow_spark.gpr")"
@@ -438,6 +441,44 @@ spark_inputs() {  # commit
    done
    echo "gnatprove-lines $( { git show "$c:scripts/check.sh"; git show "$c:Makefile"; } \
       | gnatprove_lines | shasum -a 256 | cut -d' ' -f1)"
+   steps="$(proof_steps "$c")" || return 1
+   echo "proof-steps $steps"
+}
+
+#  The steps of the proof of a commit (#238): a change to them can change
+#  what a gate proves without changing a gnatprove line. The text, comment
+#  lines dropped, of the functions of scripts/check.sh that run the SPARK
+#  proof and its audit; of the branches all and reuse of its dispatch,
+#  which give the order of the steps; and of the Makefile's rules of
+#  check and of the check-reuse targets. Fails when one is not found, so
+#  that the proof runs.
+PROOF_FUNCTIONS="clean_session prove_summary do_prove do_audit"
+PROOF_BRANCHES="all) reuse|reuse-spark|reuse-lean)"
+PROOF_RULES="check check-reuse check-reuse-spark check-reuse-lean"
+proof_steps() {  # commit
+   local c="$1" check make x part text=""
+   check="$(git show "$c:scripts/check.sh" 2> /dev/null)" \
+      || { echo "no scripts/check.sh in $c" >&2; return 1; }
+   make="$(git show "$c:Makefile" 2> /dev/null)" \
+      || { echo "no Makefile in $c" >&2; return 1; }
+   for x in $PROOF_FUNCTIONS; do
+      part="$(printf '%s\n' "$check" | sed -n "/^$x() {\$/,/^}\$/p")"
+      [ -n "$part" ] || { echo "no function $x in scripts/check.sh of $c" >&2; return 1; }
+      text+="$part"$'\n'
+   done
+   for x in $PROOF_BRANCHES; do
+      part="$(printf '%s\n' "$check" \
+         | awk -v h="   $x" '$0 == h { p = 1 } p { print } p && /^      ;;$/ { exit }')"
+      [ -n "$part" ] || { echo "no branch $x in scripts/check.sh of $c" >&2; return 1; }
+      text+="$part"$'\n'
+   done
+   for x in $PROOF_RULES; do
+      part="$(printf '%s\n' "$make" \
+         | awk -v h="$x:" '$0 == h { p = 1; print; next } p && /^\t/ { print; next } p { exit }')"
+      [ -n "$part" ] || { echo "no rule $x in the Makefile of $c" >&2; return 1; }
+      text+="$part"$'\n'
+   done
+   printf '%s' "$text" | grep -v -E '^[[:space:]]*#' | shasum -a 256 | cut -d' ' -f1
 }
 
 #  The inputs of the Lean proofs of a commit (ADR 0091): the tree of
