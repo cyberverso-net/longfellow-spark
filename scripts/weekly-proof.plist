@@ -1,20 +1,33 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  The weekly proof from scratch of main on the proving machine (ADR 0088):
-  a launchd agent on the maintainer's machine that runs
-  scripts/weekly-proof.sh every Monday at 03:00. That script reads
-  upstream's main and tags (scripts/upstream-watch.sh), then runs
-  scripts/remote-check.sh with the option full on origin/main, and shows
-  a desktop notification of each result. The run is detached on the
-  machine; the job waits for it and posts the status prove on the head
-  of main. Install, with the path of the checkout and the home directory
-  in place of the two placeholders, and again after any change to this
-  file (launchctl unload first):
+  The weekly job of the maintainer's machine (ADR 0088, #254): a launchd
+  agent that runs scripts/weekly-proof.sh with the option scheduled, on
+  Sunday at 20:00 the check (everything but the proof: the clone,
+  upstream, gcloud, gh, the ssh key), on Monday at 03:00 the proof from
+  scratch of main on the proving machine. Each ends with a desktop
+  notification; docs/process.md describes both and their failures.
 
-     sed "s|CHECKOUT|$PWD|g; s|HOMEDIR|$HOME|g" scripts/weekly-proof.plist \
+  The job runs from a clone of its own, read-only over https, which no
+  one works in. Before each run the line below brings it to the head of
+  main, so that the scripts that run are always main's; this line is the
+  one part of the job that main cannot update. If it fails, the job
+  shows a notification and runs nothing.
+
+  Install, the first time:
+
+     clone="$HOME/Library/Application Support/longfellow-spark-weekly"
+     git clone -q https://github.com/cyberverso-net/longfellow-spark.git "$clone"
+     git -C "$clone" config remote.origin.pushurl no-push
+     sed "s|HOMEDIR|$HOME|g" "$clone/scripts/weekly-proof.plist" \
         > ~/Library/LaunchAgents/net.cyberverso.longfellow-spark.weekly-proof.plist
      launchctl load ~/Library/LaunchAgents/net.cyberverso.longfellow-spark.weekly-proof.plist
+     "$clone/scripts/weekly-proof.sh" --check
+
+  The last command is the check, run once by hand: it must end with
+  "Weekly check passed". Install again, the same way without the clone
+  (launchctl unload first), only after a change to this file. Do not
+  start the job by hand with launchctl: on a weekday it starts a proof.
 
   The log is ~/Library/Logs/longfellow-spark-weekly-proof.log. The job
   needs gcloud, gh and the ssh key of scripts/remote-check.sh, as the
@@ -28,17 +41,27 @@
    <array>
       <string>/bin/bash</string>
       <string>-lc</string>
-      <string>cd CHECKOUT &amp;&amp; scripts/weekly-proof.sh</string>
+      <string>cd 'HOMEDIR/Library/Application Support/longfellow-spark-weekly' &amp;&amp; git fetch -q origin &amp;&amp; git checkout -q --force --detach origin/main &amp;&amp; exec scripts/weekly-proof.sh --scheduled; osascript -e 'display notification "The clone was not updated: see the log" with title "longfellow-spark: weekly job not run"'</string>
    </array>
    <key>StartCalendarInterval</key>
-   <dict>
-      <key>Weekday</key>
-      <integer>1</integer>
-      <key>Hour</key>
-      <integer>3</integer>
-      <key>Minute</key>
-      <integer>0</integer>
-   </dict>
+   <array>
+      <dict>
+         <key>Weekday</key>
+         <integer>0</integer>
+         <key>Hour</key>
+         <integer>20</integer>
+         <key>Minute</key>
+         <integer>0</integer>
+      </dict>
+      <dict>
+         <key>Weekday</key>
+         <integer>1</integer>
+         <key>Hour</key>
+         <integer>3</integer>
+         <key>Minute</key>
+         <integer>0</integer>
+      </dict>
+   </array>
    <key>StandardOutPath</key>
    <string>HOMEDIR/Library/Logs/longfellow-spark-weekly-proof.log</string>
    <key>StandardErrorPath</key>

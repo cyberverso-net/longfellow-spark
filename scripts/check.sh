@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #  check.sh: the single definition of the project's checks, used locally
 #  (make check before every commit and before every pull request, ADR
-#  0041, ADR 0044) and in continuous integration (build, test, vectors,
-#  lint on every push; prove on pull requests, weekly and on demand).
+#  0041, ADR 0044), in continuous integration (the checks verify and
+#  lean of GitHub Actions on every push) and on the proving machine
+#  (scripts/remote-check.sh: the status prove of every pull request, and
+#  the proof from scratch of main every week, docs/process.md).
 #  Run from the repository root. Every step prints a header and the
 #  script stops at the first failure with a non-zero exit status.
 #
@@ -760,6 +762,9 @@ do_lint() {
    #  The watch on upstream, with stand-ins: no network.
    header "lint: the watch on upstream (upstream-watch-test.sh)"
    scripts/upstream-watch-test.sh
+   #  The weekly job's check and proof, with stand-ins: no network.
+   header "lint: the weekly job (weekly-proof-test.sh)"
+   scripts/weekly-proof-test.sh
    #  Every relative link of docs/ and the README resolves, anchors
    #  included; this step reads files only, so it runs everywhere.
    header "lint: relative links of docs/ and the README (check-links.py)"
