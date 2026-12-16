@@ -271,11 +271,15 @@ collect() {
                read -r code minutes rid <<< "$result"
                if [ -n "$LAUNCH_ID" ] && [ "${rid:-}" != "$LAUNCH_ID" ]; then
                   #  Identifiers begin with the date and time of the
-                  #  launch, so they sort in the order of the launches.
+                  #  launch in UTC, so they sort in the order of the
+                  #  launches.
                   if [[ "${rid:-}" > "$LAUNCH_ID" ]]; then
                      #  A later launch of the same commit replaced this
                      #  one; its own collector posts the status.
+                     #  The VM may have been started again to read the
+                     #  result: it is stopped if nothing runs on it.
                      echo "remote-check: a later launch ($rid) replaced this one on $VM; its collector posts the status" >&2
+                     stop_if_idle
                      exit 1
                   fi
                   #  An earlier run's result: this launch was not
