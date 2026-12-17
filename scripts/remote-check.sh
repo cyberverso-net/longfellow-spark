@@ -841,6 +841,19 @@ fi
 #  targets are ~/runs/$RUN.log, .done and .targets on the VM, so that a
 #  collector reads its own run and no later one. ~/runs/tree.last names
 #  the latest run for --tree-collect.
+#
+#  The results of each run are kept (#264): when the run ends, the
+#  .spark files and gnatprove.out that it wrote (newer than its
+#  .targets) are copied to ~/runs/$RUN.gnatprove/, which no later run's
+#  gnatprove --clean reaches; the latest 20 such copies stay. The
+#  collector fetches them to remote-check-results.tgz.
+#
+#  A run is marked ~/runs/$RUN.uncollected when it ends, and the
+#  collector removes the mark once it has read the log (or reported the
+#  run lost). --tree does not start while the latest tree run carries
+#  the mark: a sequence of tree runs stops at the first collection that
+#  fails, and the results of the run not collected stay to be read with
+#  --tree-collect. The commit runs of the gate are not held back.
 
 #  The log of the tree run, with retries; false if it cannot be read.
 fetch_tree_log() {
@@ -850,6 +863,33 @@ fetch_tree_log() {
       sleep 20
    done
    echo "remote-check: could not read the log of $RUN from $VM" >&2
+   return 1
+}
+
+#  The results kept for the tree run, if it has any, to
+#  remote-check-results.tgz; an earlier run's file goes first. True when
+#  they were fetched or the run kept none; false when they could not be
+#  fetched, so that the run is not counted as collected.
+fetch_tree_results() {
+   local kept
+   rm -f remote-check-results.tgz
+   kept="$(remote "if [ -e ~/runs/$RUN.keep-failed ]; then echo failed; elif [ -d ~/runs/$RUN.gnatprove ]; then echo yes; else echo no; fi" 2> /dev/null || true)"
+   if [ "$kept" = failed ]; then
+      echo "remote-check: the machine could not keep the proof results of $RUN; they are in ~/remote-check/obj on $VM until the next tree run" >&2
+      return 1
+   fi
+   case "$kept" in
+      no)
+         return 0 ;;
+      yes)
+         if remote "cd ~/runs && tar czf - $RUN.gnatprove" > remote-check-results.tgz 2> /dev/null \
+               && tar tzf remote-check-results.tgz > /dev/null 2>&1; then
+            echo "remote-check: the proof results of $RUN in remote-check-results.tgz, and on $VM in ~/runs/$RUN.gnatprove"
+            return 0
+         fi ;;
+   esac
+   rm -f remote-check-results.tgz
+   echo "remote-check: could not fetch the proof results of $RUN; they stay on $VM in ~/runs/$RUN.gnatprove: scripts/remote-check.sh --tree-collect $RUN" >&2
    return 1
 }
 
@@ -879,7 +919,8 @@ collect_tree() {
                fetch_tree_log || true
                #  Its own markers only: another run's stay.
                remote "if [ \"\$(cat ~/runs/current 2> /dev/null)\" = $RUN ]; then rm -f ~/runs/current ~/runs/tree.pid; fi
-                       if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reserved; fi" 2> /dev/null || true
+                       if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reserved; fi
+                       rm -f ~/runs/$RUN.uncollected" 2> /dev/null || true
                stop_if_idle
                echo "remote-check: the tree run $RUN was lost on $VM (remote-check.log)" >&2
                exit 1 ;;
@@ -887,9 +928,29 @@ collect_tree() {
                logged=yes
                fetch_tree_log || logged=no
                targets="$(remote "cat ~/runs/$RUN.targets 2> /dev/null" || true)"
+               local fetched=yes
+               fetch_tree_results || fetched=no
+               local cleared=no i
+               if [ "$logged" = yes ] && [ "$fetched" = yes ]; then
+                  for i in 1 2 3 4 5; do
+                     if [ "$(remote "rm -f ~/runs/$RUN.uncollected && [ ! -e ~/runs/$RUN.uncollected ] && echo cleared" 2> /dev/null)" = cleared ]; then
+                        cleared=yes
+                        break
+                     fi
+                     sleep "$POLL"
+                  done
+               fi
                stop_if_idle
                if [ "$logged" = no ]; then
                   echo "remote-check: make $targets ended with status ${result%% *}, log not read" >&2
+                  exit 1
+               fi
+               if [ "$fetched" = no ]; then
+                  echo "remote-check: make $targets ended with status ${result%% *}, its proof results not fetched" >&2
+                  exit 1
+               fi
+               if [ "$cleared" = no ]; then
+                  echo "remote-check: make $targets ended with status ${result%% *} and was collected, but its mark on $VM could not be cleared: scripts/remote-check.sh --tree-collect $RUN" >&2
                   exit 1
                fi
                if [ "${result%% *}" = 0 ]; then
@@ -937,6 +998,8 @@ remote "mkdir -p ~/remote-check ~/runs"
 #  markers left by a lost run (BUSY is false, so they are stale) go.
 reserved="$(remote "$LOCK || { echo busy launching; exit 0; }
    if $BUSY; then $UNLOCK; echo busy \$(cat ~/runs/current 2> /dev/null); exit 0; fi
+   last=\$(cat ~/runs/tree.last 2> /dev/null)
+   if [ -n \"\$last\" ] && [ -e ~/runs/\$last.uncollected ]; then $UNLOCK; echo uncollected \$last; exit 0; fi
    find ~/runs -maxdepth 1 -name tree.reserved -mmin +30 -exec rm -rf {} +
    if mkdir ~/runs/tree.reserved 2> /dev/null; then
       touch ~/runs/tree.reserved/$RUN
@@ -946,6 +1009,10 @@ reserved="$(remote "$LOCK || { echo busy launching; exit 0; }
       echo reserved
    else $UNLOCK; echo busy; fi" 2> /dev/null || echo unreachable)"
 case "$reserved" in
+   uncollected\ *)
+      stop_if_idle
+      echo "remote-check: the tree run ${reserved#uncollected } ended but was not collected; collect it first: scripts/remote-check.sh --tree-collect ${reserved#uncollected }" >&2
+      exit 2 ;;
    reserved|busy*) ;;
    *) reserved=unreachable ;;
 esac
@@ -973,7 +1040,7 @@ trap 'remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reser
 #  destination (#218). --exclude-from reads the root .gitignore alone;
 #  the check before the VM is reserved refuses a tree it cannot follow.
 echo "remote-check: copying the working tree"
-rsync -az --delete --exclude .git --exclude remote-check.log \
+rsync -az --delete --exclude .git --exclude remote-check.log --exclude remote-check-results.tgz \
    --exclude-from=.gitignore -e "$SSH_STRING" ./ "$USER_NAME@$VM:remote-check/"
 TARGETS="${*:-check}"
 if [ -n "${REMOTE_CHECK_CACHE:-}" ]; then
@@ -995,7 +1062,7 @@ launched="$(remote "{ [ -n \"\$(find ~/runs/tree.reserved -maxdepth 1 -name $RUN
    echo $RUN > ~/runs/current
    echo $RUN > ~/runs/tree.last
    cd ~/remote-check
-   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\") > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\") > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; kept=\$(find obj/development/gnatprove -maxdepth 1 \\( -name \"*.spark\" -o -name gnatprove.out \\) -newer ~/runs/$RUN.targets 2> /dev/null); if [ -n \"\$kept\" ]; then { mkdir -p ~/runs/$RUN.gnatprove && cp \$kept ~/runs/$RUN.gnatprove/; } || { touch ~/runs/$RUN.keep-failed; echo \"results not kept\" >> ~/runs/$RUN.log; }; fi; ls -dt ~/runs/tree-*.gnatprove 2> /dev/null | tail -n +21 | xargs rm -rf; touch ~/runs/$RUN.uncollected; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
    echo started" 2> /dev/null || echo unreachable)"
 case "$launched" in
    started)
