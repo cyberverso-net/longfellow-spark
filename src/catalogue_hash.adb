@@ -75,6 +75,32 @@ package body Catalogue_Hash is
                 and then S (4) = R.Oe and then S (0) = R.Oa,
         Post => S_Ports (S, Tw, Hw, Bk, T + 1);
 
+   --  A word of the state before round T at its port does not change
+   --  when a word of round T or later is put into the trace records:
+   --  S_Port reads only the words of the earlier rounds and H0's.
+   procedure Lemma_S_Port_Tw_Put
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Round_Index;
+      P  : State_Word; N : Trace_Word; Wr : Word_Rec)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => N >= 48 + 2 * T,
+        Post => S_Port (Tw_Put (Tw, Bk, N, Wr), Hw, Bk, T, P)
+                = S_Port (Tw, Hw, Bk, T, P);
+
+   --  Round_Ports from its six parts, so that Round_Step can keep it
+   --  hidden and give each part its own check.
+   procedure Lemma_Round_Ports_Intro
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T  : Round_Index)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => (for all P in State_Word =>
+                   Same_Word (R.Sv (P), S_Port (Tw, Hw, Bk, T, P)))
+                and then Same_Word (R.L (0), S_Port (Tw, Hw, Bk, T, 7))
+                and then Same_Word (R.L (3), K_Port (T))
+                and then Same_Word (R.L (4), W_Port (Tw, Bk, T))
+                and then Same_Word (R.Oe, Tw (Bk, 48 + 2 * T).W)
+                and then Same_Word (R.Oa, Tw (Bk, 49 + 2 * T).W),
+        Post => Round_Ports (R, Tw, Hw, Bk, T);
+
    ---------
    -- Run --
    ---------
@@ -799,17 +825,31 @@ package body Catalogue_Hash is
               (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
             pragma Annotate
               (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
+            pragma Annotate
+              (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ports);
             V1, V2, Ed, T1v, T2v, Sig0, Vmaj : Value;
             Kt : Unsigned_64;
             R  : Round_Rec := No_Round_Rec with Ghost => Proof_Only;
          begin
             --  t1 = h + Sigma1 (e) + Ch (e, f, g) + K_t + w_t.
             Bl.Terms (0) := Bl.S (7);
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (Bl.Terms (0),
+                            S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             Xor3_Rot (Bl.S (4), 6, 11, 25, False, Bl.Terms (1));
             pragma Assert (Proof_Only => Shape_Kept);
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (Bl.Terms (0),
+                            S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             R.Q1 := Gd.Last_Xor3;
             Gd.Ch_Word (Cx, K, Bl.S (4), Bl.S (5), Bl.S (6), Bl.Terms (2));
             pragma Assert (Proof_Only => Shape_Kept);
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (Bl.Terms (0),
+                            S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             R.Chs := Gd.Last_Chs;
             Kt := Unsigned_64 (Sha256.Round_Constant (T));
             Gd.Vbit (Kt, Bl.Terms (3));
@@ -819,6 +859,9 @@ package body Catalogue_Hash is
             Gd.Add_List_Range (Cx, K, 0, 5, Bl.Terms, T1v);
             pragma Assert (Proof_Only => Shape_Kept);
             R.L := Bl.Terms;
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (R.L (0), S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             R.Ad := Gd.Last_Add;
             R.T1 := T1v;
             --  t2 = Sigma0 (a) + Maj (a, b, c).
@@ -864,7 +907,12 @@ package body Catalogue_Hash is
             Lemma_Fn_Tw_Put
               (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, 0, 48 + 2 * T,
                Last_Word);
+            Lemma_S_Port_Tw_Put
+              (Shape.Tw, Shape.Hw, Bk, T, 7, 48 + 2 * T, Last_Word);
             Shape.Tw := Tw_Put (Shape.Tw, Bk, 48 + 2 * T, Last_Word);
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (R.L (0), S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             Lemma_Same_Word_Refl (Last_Word.W);
             R.Oe := Bl.S (4);
             Gd.As_Field_Element (Cx, K, Bl.S (3), Ed);
@@ -901,7 +949,12 @@ package body Catalogue_Hash is
             Lemma_Fn_Tw_Put
               (Shape.Fn, Shape.Tw, Shape.Hw, Cx, Bk, 0, 49 + 2 * T,
                Last_Word);
+            Lemma_S_Port_Tw_Put
+              (Shape.Tw, Shape.Hw, Bk, T, 7, 49 + 2 * T, Last_Word);
             Shape.Tw := Tw_Put (Shape.Tw, Bk, 49 + 2 * T, Last_Word);
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (R.L (0), S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             Lemma_Same_Word_Refl (Last_Word.W);
             pragma Assert
               (Proof_Only =>
@@ -990,9 +1043,23 @@ package body Catalogue_Hash is
               (Proof_Only =>
                  (if E.St = CE.Running then
                    Round_Inst (R, Cx)));
+            --  Round_Ports, a part at a time.
             pragma Assert
               (Proof_Only =>
-                 Round_Ports (R, Shape.Tw, Shape.Hw, Bk, T));
+                 (for all P in State_Word =>
+                    Same_Word (R.Sv (P),
+                               S_Port (Shape.Tw, Shape.Hw, Bk, T, P))));
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (R.L (0), S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
+            pragma Assert (Proof_Only => Same_Word (R.L (3), K_Port (T)));
+            pragma Assert
+              (Proof_Only => Same_Word (R.L (4), W_Port (Shape.Tw, Bk, T)));
+            pragma Assert
+              (Proof_Only => Same_Word (R.Oe, Shape.Tw (Bk, 48 + 2 * T).W));
+            pragma Assert
+              (Proof_Only => Same_Word (R.Oa, Shape.Tw (Bk, 49 + 2 * T).W));
+            Lemma_Round_Ports_Intro (R, Shape.Tw, Shape.Hw, Bk, T);
             Lemma_S_Ports_Next (Bl.S, R, Shape.Tw, Shape.Hw, Bk, T);
             Close_Round (Shape.Rd, Shape.Tw, Shape.Hw, R, T);
             pragma Assert
@@ -3201,6 +3268,16 @@ package body Catalogue_Hash is
       end loop;
    end Lemma_S_Ports_Next;
 
+   procedure Lemma_S_Port_Tw_Put
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Round_Index;
+      P  : State_Word; N : Trace_Word; Wr : Word_Rec)
+   is null;
+
+   procedure Lemma_Round_Ports_Intro
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+      T  : Round_Index)
+   is null;
+
    -----------------------
    -- Lemma_Round_Intro --
    -----------------------
@@ -3970,26 +4047,38 @@ package body Catalogue_Hash is
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+      M : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
    begin
-      if J1 /= J0 + 1 then
+      --  A cell at a time: a cell of add holds a whole table of
+      --  as_field_element. The rows up to Im are those of Lo. The leaf
+      --  and the node are proved apart, each from the step of Add_Ok
+      --  on both tables.
+      pragma Assert (M (J1) = Lo (J1));
+      pragma Assert (M (J1) (J0) = Lo (J1) (J0));
+      Lemma_Add_Step (Lo, J0, J1, L, Cx);
+      Lemma_Add_Step (M, J0, J1, L, Cx);
+      if J1 = J0 + 1 then
+         pragma Assert
+           (Add_Leaf_Ok (M (J1) (J0), L (J0), Cx)
+            = Add_Leaf_Ok (Lo (J1) (J0), L (J0), Cx));
+         pragma Assert
+           (Add_Ok (M, J0, J1, L, Cx) = Add_Ok (Lo, J0, J1, L, Cx));
+      else
          Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
          Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
+         pragma Assert (M (Mid (J0, J1)) = Lo (Mid (J0, J1)));
+         pragma Assert (M (Mid (J0, J1)) (J0) = Lo (Mid (J0, J1)) (J0));
+         pragma Assert (M (J1) (Mid (J0, J1)) = Lo (J1) (Mid (J0, J1)));
+         pragma Assert
+           (Add_Node_Ok (M (J1) (J0), M (Mid (J0, J1)) (J0),
+                         M (J1) (Mid (J0, J1)), Cx)
+            = Add_Node_Ok (Lo (J1) (J0), Lo (Mid (J0, J1)) (J0),
+                           Lo (J1) (Mid (J0, J1)), Cx));
+         pragma Assert
+           (if Add_Ok (Lo, J0, J1, L, Cx) then
+              Add_Ok (M, J0, Mid (J0, J1), L, Cx)
+              and then Add_Ok (M, Mid (J0, J1), J1, L, Cx));
       end if;
-      --  A cell at a time: a cell of add holds a whole table of
-      --  as_field_element. The rows up to Im are those of Lo.
-      declare
-         M : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
-      begin
-         pragma Assert (M (J1) = Lo (J1));
-         pragma Assert (M (J1) (J0) = Lo (J1) (J0));
-         if J1 /= J0 + 1 then
-            pragma Assert (M (Mid (J0, J1)) = Lo (Mid (J0, J1)));
-            pragma Assert (M (Mid (J0, J1)) (J0) = Lo (Mid (J0, J1)) (J0));
-            pragma Assert (M (J1) (Mid (J0, J1)) = Lo (J1) (Mid (J0, J1)));
-         end if;
-      end;
-      Lemma_Add_Step (Lo, J0, J1, L, Cx);
-      Lemma_Add_Step (Add_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, L, Cx);
    end Lemma_Add_Lo;
 
    procedure Lemma_Add_Hi
@@ -4008,14 +4097,24 @@ package body Catalogue_Hash is
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
+      M : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
    begin
-      if J1 /= J0 + 1 then
-         Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
-         Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
-      end if;
+      --  The cells from Lemma_Add_Hi_Cells, the leaf and the node apart,
+      --  each from the step of Add_Ok on both tables.
       Lemma_Add_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, L, Cx);
       Lemma_Add_Step (Hi, J0, J1, L, Cx);
-      Lemma_Add_Step (Add_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, L, Cx);
+      Lemma_Add_Step (M, J0, J1, L, Cx);
+      if J1 = J0 + 1 then
+         pragma Assert
+           (Add_Ok (M, J0, J1, L, Cx) = Add_Ok (Hi, J0, J1, L, Cx));
+      else
+         Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
+         Lemma_Add_Hi (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
+         pragma Assert
+           (if Add_Ok (Hi, J0, J1, L, Cx) then
+              Add_Ok (M, J0, Mid (J0, J1), L, Cx)
+              and then Add_Ok (M, Mid (J0, J1), J1, L, Cx));
+      end if;
    end Lemma_Add_Hi;
 
    --------------------------------------------
