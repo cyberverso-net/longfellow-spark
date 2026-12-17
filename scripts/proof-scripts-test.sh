@@ -1,5 +1,6 @@
 #!/bin/bash
-#  The tests of six rules of the proof's scripts (#233, #239, #262), on
+#  The tests of seven rules of the proof's scripts (#233, #239, #262,
+#  #264), on
 #  temporary trees. Run by the lint step of make check; needs only git,
 #  and runs remote-check.sh with stand-ins for gh and gcloud, so no
 #  network.
@@ -25,6 +26,10 @@
 #    the launch and 4 while waiting for a run, naming gcloud auth login,
 #    and posts no status; a token service that cannot be reached is
 #    retried.
+#  - A tree run keeps its own proof results, out of the next run's
+#    reach, and the collector fetches them; a run that only builds keeps
+#    none of an earlier run's. --tree does not start while the latest
+#    tree run was not collected, and does once it is (#264).
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -264,4 +269,73 @@ expired transient --collect "$R"
 [ "$(grep -c 'instances describe' "$T/gcloud-calls")" -eq 2 ] \
    || fail "a token service out of reach was not retried: $(cat "$T/gcloud-calls")"
 
-echo "proof-scripts-test: 6 rules, all as expected"
+#  7. The tree runs' results and the run not collected. The machine is a
+#  directory, $T/vm: the stand-in for ssh runs the remote command there
+#  with bash, the one for rsync copies the tree into it, and make writes
+#  proof results when its targets prove something.
+mkdir -p "$T/vm/runs"
+cat > "$T/bin/gcloud" <<'EOF'
+#!/bin/bash
+case "$*" in
+   *os-login*) echo user ;;
+   *describe*) echo RUNNING ;;
+esac
+exit 0
+EOF
+cat > "$T/bin/ssh" <<EOF
+#!/bin/bash
+cmd="\${*: -1}"
+cd "$T/vm" && HOME="$T/vm" bash -c "\$cmd"
+EOF
+cat > "$T/bin/rsync" <<EOF
+#!/bin/bash
+mkdir -p "$T/vm/remote-check" && tar cf - --exclude .git . | tar xf - -C "$T/vm/remote-check"
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$T/bin/flock"
+printf '#!/bin/bash\n"$@"\n' > "$T/bin/setsid"
+cat > "$T/bin/make" <<'EOF'
+#!/bin/bash
+case "$*" in
+   *prove*) mkdir -p obj/development/gnatprove
+            echo "{}" > obj/development/gnatprove/unit.spark
+            echo summary > obj/development/gnatprove/gnatprove.out ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/gcloud" "$T/bin/ssh" "$T/bin/rsync" "$T/bin/flock" "$T/bin/setsid" "$T/bin/make"
+touch "$T/repo/.gitignore"
+tree() {  # arguments of remote-check.sh
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" REMOTE_CHECK_KEEP=1 REMOTE_CHECK_POLL=1 \
+             bash scripts/remote-check.sh "$@" 2>&1)"
+   status=$?
+}
+tree --tree prove-partition
+[ "$status" -eq 0 ] || fail "a tree run that proves: status $status, $out"
+run1="$(cat "$T/vm/runs/tree.last")"
+[ -e "$T/vm/runs/$run1.gnatprove/unit.spark" ] && [ -e "$T/vm/runs/$run1.gnatprove/gnatprove.out" ] \
+   || fail "a tree run's results were not kept: $(ls "$T/vm/runs")"
+tar tzf "$T/repo/remote-check-results.tgz" 2> /dev/null | grep -q "^$run1.gnatprove/unit.spark$" \
+   || fail "a tree run's results were not fetched: $out"
+[ ! -e "$T/vm/runs/$run1.uncollected" ] || fail "a collected run kept its mark"
+sleep 1
+tree --tree build
+[ "$status" -eq 0 ] || fail "a tree run that builds: status $status, $out"
+run2="$(cat "$T/vm/runs/tree.last")"
+[ "$run2" != "$run1" ] || fail "the second tree run has the first one's name"
+[ ! -e "$T/vm/runs/$run2.gnatprove" ] && [ ! -e "$T/repo/remote-check-results.tgz" ] \
+   || fail "a run that only builds kept an earlier run's results"
+[ -e "$T/vm/runs/$run1.gnatprove/unit.spark" ] || fail "a later run removed an earlier run's results"
+#  A run that ended without being collected: --tree refuses, naming it,
+#  and starts again once --tree-collect has picked it up.
+touch "$T/vm/runs/$run2.uncollected"
+tree --tree build
+[ "$status" -eq 2 ] || fail "a tree run after one not collected: status $status, $out"
+grep -q "the tree run $run2 ended but was not collected; collect it first: scripts/remote-check.sh --tree-collect $run2" <<< "$out" \
+   || fail "a tree run after one not collected: $out"
+[ "$(cat "$T/vm/runs/tree.last")" = "$run2" ] || fail "a refused tree run was started"
+tree --tree-collect "$run2"
+[ "$status" -eq 0 ] && [ ! -e "$T/vm/runs/$run2.uncollected" ] || fail "--tree-collect did not clear the mark: $out"
+tree --tree build
+[ "$status" -eq 0 ] || fail "a tree run after a collection: status $status, $out"
+
+echo "proof-scripts-test: 7 rules, all as expected"
