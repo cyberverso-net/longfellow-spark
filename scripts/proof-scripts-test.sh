@@ -288,6 +288,7 @@ cat > "$T/bin/ssh" <<EOF
 cmd="\${*: -1}"
 case "\$cmd" in
    *"tar czf"*) if [ -e "$T/tar-fails" ]; then exit 255; fi ;;
+   *"echo cleared"*) if [ -e "$T/clear-fails" ]; then exit 255; fi ;;
 esac
 cd "$T/vm" && HOME="$T/vm" bash -c "\$cmd"
 EOF
@@ -296,6 +297,14 @@ cat > "$T/bin/rsync" <<EOF
 mkdir -p "$T/vm/remote-check" && tar cf - --exclude .git . | tar xf - -C "$T/vm/remote-check"
 EOF
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/flock"
+#  cp fails on the copy of a run's results when $T/cp-fails exists.
+cat > "$T/bin/cp" <<EOF
+#!/bin/bash
+case "\$*" in
+   *.gnatprove/) if [ -e "$T/cp-fails" ]; then exit 1; fi ;;
+esac
+exec /bin/cp "\$@"
+EOF
 printf '#!/bin/bash\n"$@"\n' > "$T/bin/setsid"
 cat > "$T/bin/make" <<'EOF'
 #!/bin/bash
@@ -306,7 +315,7 @@ case "$*" in
 esac
 exit 0
 EOF
-chmod +x "$T/bin/gcloud" "$T/bin/ssh" "$T/bin/rsync" "$T/bin/flock" "$T/bin/setsid" "$T/bin/make"
+chmod +x "$T/bin/gcloud" "$T/bin/ssh" "$T/bin/rsync" "$T/bin/flock" "$T/bin/setsid" "$T/bin/make" "$T/bin/cp"
 touch "$T/repo/.gitignore"
 tree() {  # arguments of remote-check.sh
    out="$(cd "$T/repo" && PATH="$T/bin:$PATH" REMOTE_CHECK_KEEP=1 REMOTE_CHECK_POLL=1 \
@@ -353,6 +362,24 @@ tree --tree build
 rm "$T/tar-fails"
 tree --tree-collect "$run3"
 [ "$status" -eq 0 ] && [ ! -e "$T/vm/runs/$run3.uncollected" ] || fail "--tree-collect after results not fetched: $out"
+#  Results the machine could not keep: not collected either.
+touch "$T/cp-fails"
+tree --tree prove-partition
+[ "$status" -eq 1 ] || fail "results not kept: status $status, $out"
+run4="$(cat "$T/vm/runs/tree.last")"
+grep -q "the machine could not keep the proof results of $run4" <<< "$out" && [ -e "$T/vm/runs/$run4.uncollected" ] \
+   || fail "results not kept: counted as collected: $out"
+rm "$T/cp-fails" "$T/vm/runs/$run4.keep-failed" "$T/vm/runs/$run4.uncollected"
+#  A mark that cannot be cleared: the collector says so and fails.
+touch "$T/clear-fails"
+tree --tree build
+[ "$status" -eq 1 ] || fail "a mark not cleared: status $status, $out"
+run5="$(cat "$T/vm/runs/tree.last")"
+grep -q "its mark on prove-runner could not be cleared: scripts/remote-check.sh --tree-collect $run5" <<< "$out" \
+   || fail "a mark not cleared: $out"
+rm "$T/clear-fails"
+tree --tree-collect "$run5"
+[ "$status" -eq 0 ] || fail "--tree-collect after a mark not cleared: $out"
 tree --tree build
 [ "$status" -eq 0 ] || fail "a tree run after a collection: status $status, $out"
 
