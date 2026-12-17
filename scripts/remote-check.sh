@@ -867,15 +867,26 @@ fetch_tree_log() {
 }
 
 #  The results kept for the tree run, if it has any, to
-#  remote-check-results.tgz; an earlier run's file goes first.
+#  remote-check-results.tgz; an earlier run's file goes first. True when
+#  they were fetched or the run kept none; false when they could not be
+#  fetched, so that the run is not counted as collected.
 fetch_tree_results() {
+   local kept
    rm -f remote-check-results.tgz
-   if remote "cd ~/runs && [ -d $RUN.gnatprove ] && tar czf - $RUN.gnatprove" \
-         > remote-check-results.tgz 2> /dev/null && [ -s remote-check-results.tgz ]; then
-      echo "remote-check: the proof results of $RUN in remote-check-results.tgz, and on $VM in ~/runs/$RUN.gnatprove"
-   else
-      rm -f remote-check-results.tgz
-   fi
+   kept="$(remote "if [ -d ~/runs/$RUN.gnatprove ]; then echo yes; else echo no; fi" 2> /dev/null || true)"
+   case "$kept" in
+      no)
+         return 0 ;;
+      yes)
+         if remote "cd ~/runs && tar czf - $RUN.gnatprove" > remote-check-results.tgz 2> /dev/null \
+               && tar tzf remote-check-results.tgz > /dev/null 2>&1; then
+            echo "remote-check: the proof results of $RUN in remote-check-results.tgz, and on $VM in ~/runs/$RUN.gnatprove"
+            return 0
+         fi ;;
+   esac
+   rm -f remote-check-results.tgz
+   echo "remote-check: could not fetch the proof results of $RUN; they stay on $VM in ~/runs/$RUN.gnatprove: scripts/remote-check.sh --tree-collect $RUN" >&2
+   return 1
 }
 
 #  Wait for the detached tree run $RUN, fetch its log and report. Every
@@ -913,13 +924,18 @@ collect_tree() {
                logged=yes
                fetch_tree_log || logged=no
                targets="$(remote "cat ~/runs/$RUN.targets 2> /dev/null" || true)"
-               fetch_tree_results
-               if [ "$logged" = yes ]; then
+               local fetched=yes
+               fetch_tree_results || fetched=no
+               if [ "$logged" = yes ] && [ "$fetched" = yes ]; then
                   remote "rm -f ~/runs/$RUN.uncollected" 2> /dev/null || true
                fi
                stop_if_idle
                if [ "$logged" = no ]; then
                   echo "remote-check: make $targets ended with status ${result%% *}, log not read" >&2
+                  exit 1
+               fi
+               if [ "$fetched" = no ]; then
+                  echo "remote-check: make $targets ended with status ${result%% *}, its proof results not fetched" >&2
                   exit 1
                fi
                if [ "${result%% *}" = 0 ]; then

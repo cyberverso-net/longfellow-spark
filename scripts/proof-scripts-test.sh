@@ -29,7 +29,8 @@
 #  - A tree run keeps its own proof results, out of the next run's
 #    reach, and the collector fetches them; a run that only builds keeps
 #    none of an earlier run's. --tree does not start while the latest
-#    tree run was not collected, and does once it is (#264).
+#    tree run was not collected, or its results could not be fetched,
+#    and does once it is (#264).
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -285,6 +286,9 @@ EOF
 cat > "$T/bin/ssh" <<EOF
 #!/bin/bash
 cmd="\${*: -1}"
+case "\$cmd" in
+   *"tar czf"*) if [ -e "$T/tar-fails" ]; then exit 255; fi ;;
+esac
 cd "$T/vm" && HOME="$T/vm" bash -c "\$cmd"
 EOF
 cat > "$T/bin/rsync" <<EOF
@@ -335,6 +339,20 @@ grep -q "the tree run $run2 ended but was not collected; collect it first: scrip
 [ "$(cat "$T/vm/runs/tree.last")" = "$run2" ] || fail "a refused tree run was started"
 tree --tree-collect "$run2"
 [ "$status" -eq 0 ] && [ ! -e "$T/vm/runs/$run2.uncollected" ] || fail "--tree-collect did not clear the mark: $out"
+#  Results kept but not fetched: the run is not collected, and the next
+#  one does not start.
+touch "$T/tar-fails"
+tree --tree prove-partition
+[ "$status" -eq 1 ] || fail "results not fetched: status $status, $out"
+run3="$(cat "$T/vm/runs/tree.last")"
+grep -q "could not fetch the proof results of $run3" <<< "$out" || fail "results not fetched: $out"
+[ -e "$T/vm/runs/$run3.uncollected" ] && [ -e "$T/vm/runs/$run3.gnatprove/unit.spark" ] \
+   || fail "results not fetched: the run was counted as collected"
+tree --tree build
+[ "$status" -eq 2 ] || fail "a tree run after results not fetched: status $status, $out"
+rm "$T/tar-fails"
+tree --tree-collect "$run3"
+[ "$status" -eq 0 ] && [ ! -e "$T/vm/runs/$run3.uncollected" ] || fail "--tree-collect after results not fetched: $out"
 tree --tree build
 [ "$status" -eq 0 ] || fail "a tree run after a collection: status $status, $out"
 
