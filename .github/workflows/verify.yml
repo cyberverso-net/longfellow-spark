@@ -42,7 +42,7 @@ jobs:
           echo "toolchain=gnat_native=$gnat gprbuild=$gpr" >> "$GITHUB_OUTPUT"
 
       - name: Set up Alire and the pinned toolchain
-        uses: alire-project/setup-alire@fc4c8ce471aa30b3af0d39ce15add1ee9eaf28f2 # v6.0.0
+        uses: alire-project/setup-alire@7722fe52c9265b4b20b97e21872cf88cf697d249 # v6.1.0
         with:
           toolchain: ${{ steps.pins.outputs.toolchain }}
 
