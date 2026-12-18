@@ -1598,10 +1598,11 @@ package body Catalogue_Hash is
                        (if J2 < J then
                           CV.Same_Value (Ln (J2), Ends_Lg.Ln (I, J2).S)))));
             --  Bit J of Ln before this block, taken from the invariant
-            --  and carried across each call: after a call of a template
-            --  the provers must read its postcondition, written with the
-            --  instance's Ok, Wit and Kept, and pick this bit out of the
-            --  quantifier, and they do not do both at once.
+            --  before the calls and asserted again after the template:
+            --  after a call of a template the provers must read its
+            --  postcondition, written with the instance's Ok, Wit and
+            --  Kept, and pick this bit out of the quantifier, and they
+            --  do not do both at once.
             pragma Assert
               (Proof_Only =>
                  (if E.St = CE.Running then
@@ -1610,13 +1611,6 @@ package body Catalogue_Hash is
                        Before (Ends_Lg.Ln (Natural'Max (I, 1) - 1, J).S,
                                I))));
             Byte_At (64 * I + 63 - J / 8, Bv);
-            pragma Assert
-              (Proof_Only =>
-                 (if E.St = CE.Running then
-                    CV.Same_Value
-                      (Ln (J),
-                       Before (Ends_Lg.Ln (Natural'Max (I, 1) - 1, J).S,
-                               I))));
             Gd.Land (Cx, K, Isblk, Bv (J mod 8), T);
             pragma Assert
               (Proof_Only =>
@@ -3858,8 +3852,6 @@ package body Catalogue_Hash is
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Leaf_Ok);
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Add_Node_Ok);
-      M : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
-      S : constant Add_Row := Add_Set (Hi (I1), I0, C);
    begin
       --  A cell at a time: the three cells are large records, and the
       --  provers do not find the three identities at once. Row I1 of
@@ -3868,19 +3860,26 @@ package body Catalogue_Hash is
       --  apart.
       pragma Assert (J1 > Im and then J0 /= I0);
       if J1 = J0 + 1 then
-         if J1 = I1 then
-            pragma Assert (M (J1) = S);
-            pragma Assert (S (J0) = Hi (J1) (J0));
-         else
-            pragma Assert (M (J1) = Hi (J1));
-         end if;
-         pragma Assert (M (J1) (J0) = Hi (J1) (J0));
-         pragma Assert
-           (Add_Leaf_Ok (M (J1) (J0), L (J0), Cx)
-            = Add_Leaf_Ok (Hi (J1) (J0), L (J0), Cx));
+         declare
+            M : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
+            S : constant Add_Row := Add_Set (Hi (I1), I0, C);
+         begin
+            if J1 = I1 then
+               pragma Assert (M (J1) = S);
+               pragma Assert (S (J0) = Hi (J1) (J0));
+            else
+               pragma Assert (M (J1) = Hi (J1));
+            end if;
+            pragma Assert (M (J1) (J0) = Hi (J1) (J0));
+            pragma Assert
+              (Add_Leaf_Ok (M (J1) (J0), L (J0), Cx)
+               = Add_Leaf_Ok (Hi (J1) (J0), L (J0), Cx));
+         end;
       else
          declare
+            M  : constant Add_Table := Add_Merge (Lo, Hi, I0, Im, I1, C);
             Jm : constant Red_Pos := Mid (J0, J1);
+            S  : constant Add_Row := Add_Set (Hi (I1), I0, C);
          begin
             pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
             pragma Assert (J0 /= I0 and then Jm /= I0);
