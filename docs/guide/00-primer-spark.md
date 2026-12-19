@@ -420,7 +420,7 @@ It quantifies over every value the variables could take, which is why a proof sa
 
 The formulas go, through an intermediate tool called Why3, to automatic provers called **SMT solvers**. This project uses three: CVC5, Z3 and Alt-Ergo. Each tries to show that the formula is true, that is, that no assignment of values makes the hypotheses true and the check false.
 
-A VC is **proved** when one solver closes it within the budget fixed for the whole project (ADR 0020; `longfellow_spark.gpr`): 600,000 steps, a measure of work that does not depend on the machine, 120 seconds and 1,000 MB.
+A VC is **proved** when one solver closes it within the budget fixed for the whole project (ADR 0020; `longfellow_spark.gpr`): 600,000 steps, a measure of work that does not depend on the machine, and 1,000 MB, with a timeout of 120 seconds as a guard. What the timeout counts is in [B9.5](#b95-a-slower-machine).
 
 When none does, the VC is **unproved**, which does not mean the check is false: the solvers may lack budget or a fact. The author then adds an assertion or a lemma ([B3.4](#b34-lemmas-theorems-the-provers-use)) and proves again. The author may not **assume** the fact: the project uses no `pragma Assume` and no justification, a comment that marks an unproved check as reviewed, so every check is proved: by flow analysis, trivially by GNATprove itself, or by a solver.
 
@@ -806,6 +806,24 @@ For a certification:
 | The commands | `Makefile`, `scripts/check.sh` |
 | The gate and the reuse of a proof | `scripts/remote-check.sh`; ADR 0088; `docs/process.md` |
 | A clean checkout | `scripts/clean-checkout.sh` |
+
+### B9.5 A slower machine
+
+A check proved on the proving machine can fail on another one, with the same sources and the same tools. This section says when, and how to tell that from a defect of the proof.
+
+**The bound is the step budget.** A step is a unit of a prover's own work. With the same toolchain, the same prover on the same formula takes the same steps on every machine, so a proof that fits 600,000 steps on one machine fits them on all.
+
+**The timeout is a guard**, for a prover that would run on without an answer. Three facts about it, from the source of Why3, the tool that runs the provers for GNATprove ([AdaCore/why3](https://github.com/AdaCore/why3), branch `adacore/gcc-fsf-16`, read at commit 0c0f1f2):
+
+- **It counts processor time,** the time a processor works for the prover, not the time on the clock. A machine busy with other work makes a proof last longer, and changes this figure little (`src/server/server-unix.c`, the limit `RLIMIT_CPU`).
+- **The prover is stopped at 241 seconds, not at 120.** When a step budget is set, as here, Why3 allows twice the timeout plus one second (`src/driver/call_provers.ml`, `adapt_limits`). A proof found before that is accepted.
+- **The times recorded are processor time too.** GNATprove writes one for each attempt of a prover in `obj/development/gnatprove/<unit>.spark`. An attempt reported as a timeout is recorded as exactly 120 seconds, whatever it used.
+
+**The rule of the project:** no check above 60 seconds of processor time in the per-check results of the proving machine, a c4-standard-24 of Google Cloud with an Intel Xeon Platinum 8581C. Sixty seconds are a quarter of the limit. A check that keeps the rule is therefore proved again on a processor up to four times slower.
+
+**Ten checks do not keep it yet** (the proof from scratch of 19 December 2026, commit 8a435ce). The weakest is the postcondition of `Bind_H` in its P-256 instance (`sumcheck_hquad.ads:197`), which CVC5 alone proves in 151 seconds: on a processor 1.6 times slower it would reach the limit. The issue [#268](https://github.com/cyberverso-net/longfellow-spark/issues/268) lists the ten and shortens the weakest first.
+
+**If a check fails on your machine,** read the reason GNATprove gives. "Time limit" on a check the gate proved points to the processor, not to the proof. Prove it again with a longer timeout and the same steps, for example `--timeout=600` in the package `Prove` of `longfellow_spark.gpr`: the step budget is still the bound. "Step limit" does not depend on the processor, and points to different sources or tools.
 
 ## B10. A worked evaluation
 

@@ -4,6 +4,8 @@
 
 Accepted
 
+Note of 19 December 2026, #269. No setting changes; this corrects how the timeout is described. The timeout counts the processor time of the prover, not the time on the clock. With a step budget set, Why3 stops a prover at twice the timeout plus one second: 241 seconds here, not 120 (AdaCore/why3, branch `adacore/gcc-fsf-16` at 0c0f1f2, `src/driver/call_provers.ml`, `adapt_limits`; `src/server/server-unix.c`). The times in the `.spark` files are processor time as well, and an attempt reported as a timeout is recorded as exactly 120 seconds. So the result is reproducible on any machine on which the work takes less than 241 seconds of processor time, not 120 as "Verification impact" says. The project's rule, no check above 60 seconds on the proving machine, is in `docs/process.md`.
+
 ## Date
 
 2026-10-11
