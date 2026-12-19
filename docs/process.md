@@ -211,6 +211,7 @@ scripts/remote-check.sh --digest      # the proof inputs of HEAD for each prover
 scripts/remote-check.sh --full        # the proof from scratch even when the inputs are unchanged
 scripts/remote-check.sh --tree prove  # the working tree as it is, any target, posts nothing
 REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree build prove-partition PARTITION=catalogue  # the same, with the results cache
+scripts/remote-check.sh --tree build prove-alone UNIT=catalogue_hash SUBP=catalogue_hash.adb:1538  # one subprogram proved alone
 scripts/remote-check.sh --tree-collect  # picks up a tree run later, if the terminal was closed
 ```
 
@@ -226,6 +227,14 @@ Four cases were tested on 11 December 2026, during #222, each with a change made
 No case returned an old result for a changed check. Whether the key also covers the provers' limits was not tested. The rule that makes it unnecessary: the cache is emptied whenever the prover settings or the toolchain change. `prove-partition` keeps beside the cache a record of the package `Prove` of the project, its own gnatprove flags and the versions and paths of GNAT, gnatprove, Why3 and each prover, compares it at the start of each run, and on a difference, or on a cache with no record, empties the cache and says so in the log. A cache made before its record existed is adopted only by the author's decision, when the settings and the toolchain are known not to have changed since it began: `REMOTE_CHECK_CACHE=1 scripts/remote-check.sh --tree proof-cache-adopt` writes the record with the same code that later compares it, keeps the entries, and refuses when a record exists.
 
 A run with the cache is not a proof that counts: its log says "proof cache: on", and a slice of work is called proved only on a run from scratch or on the gate. `make check` and the commit modes never use it, and `scripts/check.sh prove` refuses to run with it set. The Why3 session under `obj/` is still deleted before every proof: the session matched old results to checks by its own identifiers and returned stale results three times in stage 4, while the cache matches by the generated text.
+
+A subprogram proved alone (`make prove-alone UNIT=<unit> SUBP=<file>:<line>`) is the way to check a fix of one subprogram before the run of its partition. It is a development result, not a proof that counts: a slice is called proved only on a run from scratch or on the gate. It is the only way a limited proof is launched:
+
+- it deletes the Why3 session first, as every proof does, and its log says "session cleaned";
+- it gives gnatprove the flags of `prove-partition`, and the prover settings come from the project file, so it proves under the same limits;
+- its log names the subprogram and the sources (the commit, or for a tree run the commit the tree was copied from and whether it had uncommitted changes), then lists the checks of that subprogram that were not proved.
+
+A lint test fails if the command stops cleaning the session or its flags differ from `prove-partition`'s. The rule comes from #261: two subprograms proved alone by a command typed by hand, on a session left by earlier runs, reported the step limit reached with far fewer steps than the budget of 600,000 that the project sets; the same sources were proved once the session was cleaned.
 
 No run depends on the connection: the laptop may sleep. The machine keeps the result and shuts itself down; the script reads the result when it next reaches it, and for a pushed commit posts the status. It then stops the machine, unless another run holds it.
 

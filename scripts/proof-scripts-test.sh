@@ -1,5 +1,5 @@
 #!/bin/bash
-#  The tests of five rules of the proof's scripts (#233, #239), on temporary
+#  The tests of six rules of the proof's scripts (#233, #239), on temporary
 #  trees. Run by the lint step of make check; needs only git, and runs
 #  remote-check.sh --digest with a stand-in for gh, so no network.
 #  - partitions-check: a body with no spec that is not a subunit is a
@@ -20,6 +20,10 @@
 #    unknown .targets, or a log not read, is an error.
 #  - scripts/tool-versions.sh starts with its header and ends with
 #    status 0 when a tool is missing.
+#  - prove-alone (#261) cleans the session before its proof and gives
+#    gnatprove the flags prove-partition gives it; its log names the
+#    subprogram, the sources and "session cleaned", and lists the
+#    checks not proved.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -199,4 +203,54 @@ out="$(PATH=/nonexistent /bin/bash scripts/tool-versions.sh)" \
    || fail "tool-versions.sh does not start with its header: $out"
 grep -q '^alr: not found$' <<< "$out" || fail "tool-versions.sh does not name a missing tool: $out"
 
-echo "proof-scripts-test: 5 rules, all as expected"
+#  6. prove-alone, with a stand-in for alr that records its arguments:
+#  the session cleaned first, then the proof with prove-partition's
+#  flags, as prove-partition itself calls gnatprove on the same tree.
+mkdir -p "$T/alone/scripts" "$T/alone/src" "$T/alone/bin"
+cp "$ROOT/scripts/check.sh" "$T/alone/scripts/check.sh"
+printf 'package P is\nend P;\n' > "$T/alone/src/p.ads"
+printf 'one p\n' > "$T/alone/scripts/prove-partitions.txt"
+printf 'tree tree-test, copied from commit %s\n' "$H" > "$T/alone/.tree-source"
+cat > "$T/alone/bin/alr" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$ALR_LOG"
+case "$*" in
+   *--clean*) exit 0 ;;
+   *--limit-subp=*)
+      printf ' info: precondition proved\n--> p.adb:4:7\n\n'
+      printf ' medium: assertion might fail\n--> p.adb:5:22\n\n'
+      exit 1 ;;
+esac
+mkdir -p obj/development/gnatprove
+printf 'Summary of SPARK analysis\nmax steps used for successful proof: 1\nAnalyzed 1 unit\n' \
+   > obj/development/gnatprove/gnatprove.out
+EOF
+chmod +x "$T/alone/bin/alr"
+alone() {  # log file, then check.sh's arguments
+   local log="$1"; shift
+   (cd "$T/alone" && GIT_CEILING_DIRECTORIES="$T" PATH="$T/alone/bin:$PATH" ALR_LOG="$log" \
+      scripts/check.sh "$@" 2>&1)
+}
+out="$(alone "$T/alr-alone.log" prove-alone p p.adb:3)" \
+   && fail "prove-alone passed with a check not proved: $out"
+part="$(alone "$T/alr-part.log" prove-partition one)" \
+   || fail "prove-partition failed on the stand-in: $part"
+proof="-n exec -- gnatprove -P longfellow_spark.gpr"
+[ "$(sed -n 1p "$T/alr-alone.log")" = "$proof --clean" ] \
+   || fail "prove-alone did not clean the session before its proof: $(cat "$T/alr-alone.log")"
+[ "$(wc -l < "$T/alr-alone.log" | tr -d ' ')" = 2 ] \
+   || fail "prove-alone did not run one cleaning and one proof: $(cat "$T/alr-alone.log")"
+flags_alone="$(sed -n 2p "$T/alr-alone.log" | sed 's/ -u p --limit-subp=p\.adb:3$//')"
+flags_part="$(sed -n 2p "$T/alr-part.log" | sed 's/ -u p\.ads$//')"
+[ "$flags_alone" != "$(sed -n 2p "$T/alr-alone.log")" ] \
+   || fail "prove-alone did not prove the unit and subprogram given: $(cat "$T/alr-alone.log")"
+[ "$flags_alone" = "$flags_part" ] && [ "${flags_alone#"$proof "}" != "$flags_alone" ] \
+   || fail "prove-alone's flags ($flags_alone) are not prove-partition's ($flags_part)"
+for line in 'prove-alone: subprogram p.adb:3, unit p' \
+            "prove-alone: sources: tree tree-test, copied from commit $H" \
+            'prove-alone: session cleaned' 'p.adb:5:22: medium: assertion might fail' \
+            "prove-alone: 1 checks proved; gnatprove's exit status 1; development result, not a proof that counts"; do
+   grep -q -x -F -- "$line" <<< "$out" || fail "prove-alone's log lacks \"$line\": $out"
+done
+grep -q 'p.adb:4:7: ' <<< "$out" && fail "prove-alone listed a proved check as not proved: $out"
+echo "proof-scripts-test: 6 rules, all as expected"

@@ -899,6 +899,11 @@ trap 'remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reser
 echo "remote-check: copying the working tree"
 rsync -az --delete --exclude .git --exclude remote-check.log \
    --exclude-from=.gitignore -e "$SSH_STRING" ./ "$USER_NAME@$VM:remote-check/"
+#  The copy has no .git: what it was copied from, for the log of
+#  prove-alone (scripts/check.sh).
+if [ -n "$(git status --porcelain)" ]; then changes=", with uncommitted changes"; else changes=""; fi
+printf 'tree %s, copied from commit %s%s\n' "$RUN" "$(git rev-parse HEAD)" "$changes" \
+   | remote "cat > ~/remote-check/.tree-source"
 TARGETS="${*:-check}"
 if [ -n "${REMOTE_CHECK_CACHE:-}" ]; then
    #  Expanded on the VM, by the eval of the worker below.
