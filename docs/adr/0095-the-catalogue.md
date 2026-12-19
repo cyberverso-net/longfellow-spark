@@ -4,6 +4,8 @@
 
 Accepted (2026-11-29, with #222, block 4b of the milestone Certified circuits, before its code; decided by the maintainer on 29 November 2026, on the measurement of the prototype). Supersedes piece 3 of [ADR 0091](0091-certified-circuits-milestone.md), the certificate "emitted by the instrumented generator": the gadget instances are written by an untrusted script from the relation's side. ADR 0091's Status line gets a note with it.
 
+Note of 18 December 2026, #261. The templates that read no shape (Logic, BitAdder and the plucker's powers and bits, from `logic.h`, `bit_adder.h` and `bit_plucker.h`) move out of `Catalogue_Hash.Run` into the generic child `Catalogue_Hash.Templates`, instantiated inside `Run` on the run's engine. The context and the certificate become parameters of each template, and the records of the last instance become the instance's ghost state. Nothing in a template's logic changes, and neither does `Run`'s contract or the spec of `Catalogue_Hash`. This gives one source of each template, for this unit and block 5's. The proof stays per instance: each unit that instantiates the templates proves them again. The compression (`Transform`, `Word_Of`), which writes the shape, stays in `Run`.
+
 ## Date
 
 2026-11-29
