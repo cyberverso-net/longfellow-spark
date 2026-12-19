@@ -772,31 +772,31 @@ The partition `catalogue` holds the instances over GF(2^128) of `Catalogue_Polyn
 - **the lemmas at V and of the clauses** (Gold, over Lean lemmas where they use G1 or G3, rows L3 and L4): each template's record gives, at values where the facts hold, block 2's statement; each clause follows from the records;
 - **`Lemma_Hash_Circuit`** (Gold over Lean lemmas): the theorem of Section 3.9.
 
-The verification conditions of the two partitions, from the gate of the pull request of #222 on the proving machine, 13 and 14 December 2026, the block's final sources, with the same toolchain and prover configuration as above, from scratch; command `make check`, then `python3 -I scripts/vc-count.py` with the units of each partition (`make prove-partition PARTITION=catalogue`, then `python3 -I scripts/vc-count.py --partition catalogue`, proves one partition alone and gives the same table). The partition `catalogue`:
+The verification conditions of the two partitions, from the gate of the pull request of #261 on the proving machine, 19 December 2026, the final sources of the move of the templates (Section 3.6), with the same toolchain and prover configuration as above, from scratch; command `make check`, then `python3 -I scripts/vc-count.py` with the units of each partition (`make prove-partition PARTITION=catalogue`, then `python3 -I scripts/vc-count.py --partition catalogue`, proves one partition alone and gives the same table). The partition `catalogue`:
 
 | Check | `Catalogue_Polynomials` | `Catalogue_Unfolding` | `Catalogue_Forms` | `Catalogue_Values` | `Catalogue_Engine` | `Catalogue_Hash` | Discharged by |
 |---|---|---|---|---|---|---|---|
-| Data dependencies (`Global`) | 61 | 30 | 32 | 58 | 32 | 271 | flow analysis |
+| Data dependencies (`Global`) | 61 | 30 | 32 | 58 | 32 | 273 | flow analysis |
 | Initialisation | 7 | 9 | 17 | 11 | 36 | 138 | flow analysis |
 | Non-aliasing | 0 | 0 | 0 | 0 | 9 | 12 | flow analysis |
-| Termination | 27 | 11 | 10 | 33 | 24 | 165 | flow analysis |
-| Range checks | 59 | 55 | 47 | 71 | 12 | 376 | provers |
+| Termination | 27 | 11 | 10 | 33 | 24 | 172 | flow analysis |
+| Range checks | 59 | 55 | 47 | 71 | 12 | 392 | provers |
 | Division checks (`/`, `mod`) | 0 | 0 | 0 | 0 | 1 | 75 | provers |
-| Overflow checks | 19 | 33 | 163 | 8 | 7 | 231 | provers |
-| Index checks | 117 | 35 | 154 | 96 | 75 | 414 | provers |
+| Overflow checks | 19 | 33 | 163 | 8 | 7 | 239 | provers |
+| Index checks | 117 | 35 | 154 | 96 | 75 | 434 | provers |
 | Length checks | 0 | 0 | 0 | 0 | 0 | 6 | provers |
-| Null dereferences | 0 | 0 | 72 | 0 | 87 | 200 | provers |
+| Null dereferences | 0 | 0 | 72 | 0 | 87 | 203 | provers |
 | Type predicates | 0 | 0 | 0 | 0 | 0 | 2 | provers |
-| Preconditions of the calls | 367 | 277 | 329 | 271 | 170 | 1,842 | provers |
-| Assertions | 13 | 5 | 23 | 27 | 15 | 283 | provers |
+| Preconditions of the calls | 367 | 277 | 329 | 271 | 170 | 1,892 | provers |
+| Assertions | 13 | 5 | 23 | 27 | 15 | 308 | provers |
 | Loop invariants (base case and preservation) | 56 | 28 | 54 | 32 | 14 | 276 | provers |
 | Loop variants | 0 | 0 | 0 | 0 | 1 | 0 | provers |
-| Postconditions | 41 | 21 | 21 | 30 | 21 | 188 | provers |
+| Postconditions | 41 | 21 | 21 | 30 | 21 | 192 | provers |
 | Variants of the recursive functions | 9 | 7 | 1 | 15 | 3 | 60 | provers |
 | Memory leaks (an allocation freed) | 0 | 0 | 28 | 0 | 1 | 16 | provers |
-| **Total** | **776** | **511** | **951** | **652** | **508** | **4,555** | all proved: none justified, none unproved, no `pragma Assume` |
+| **Total** | **776** | **511** | **951** | **652** | **508** | **4,690** | all proved: none justified, none unproved, no `pragma Assume` |
 
-The first five columns are the instances over GF(2^128) (`Catalogue_Polynomials_GF2_128` and so on). In all, 7,953 checks, 6,960 discharged by the provers. The flow analysis prints 64 warnings, none about a check: 57 in `Catalogue_Hash`, outputs of calls not read after them (the last rows of the templates at the end of a run, the frees), initial values overwritten before they are read, statements with no effect and one variable not used; 4 in `Catalogue_Values` and 3 in `Catalogue_Engine`, statements with no effect.
+The first five columns are the instances over GF(2^128) (`Catalogue_Polynomials_GF2_128` and so on). In all, 8,088 checks, 7,086 discharged by the provers. The flow analysis prints 64 warnings, none about a check: 57 in `Catalogue_Hash`, outputs of calls not read after them (the last rows of the templates at the end of a run, the frees), initial values overwritten before they are read, statements with no effect and one variable not used; 4 in `Catalogue_Values` and 3 in `Catalogue_Engine`, statements with no effect.
 
 The partition `catalogue-clauses`:
 
@@ -820,7 +820,7 @@ The partition `catalogue-clauses`:
 
 In all, 2,130 checks, 1,931 discharged by the provers. The flow analysis prints 3 warnings in `Theorem`'s body, none about a check: a postcondition conjunct of a local lemma that does not name its output, and an initial value overwritten before it is read.
 
-**Which prover proves what.** In the end of `Catalogue_Hash.Run`, where the context of the proof is largest, only CVC5 proves anything: Z3 runs out of memory and Alt-Ergo out of time on every goal. Four checks took more than 100 seconds of CVC5 in the block's runs, near the timeout of 120: two in `Run` (the precondition of `Transform` and an invariant of the loop over the bits of the message) and two in `Lemma_Add_Node_Cells`. Their proofs were split into smaller steps (procedures of their own for the bytes of the message and for the records of the state before each block, and lemmas for the cells of a node), each proved in a smaller context; after the split, no check of `Run` takes more than 65 seconds. Two loops of `Tail.Lemma_Find_Len`, whose invariants only Alt-Ergo proved, one near the timeout, were split the same way. They rest on CVC5, so they are the first to watch at a change of toolchain.
+**Which prover proves what.** In the end of `Catalogue_Hash.Run`, where the context of the proof is largest, only CVC5 proves anything: Z3 runs out of memory and Alt-Ergo out of time on every goal. Four checks took more than 100 seconds of CVC5 in the block's runs, near the timeout of 120: two in `Run` (the precondition of `Transform` and an invariant of the loop over the bits of the message) and two in `Lemma_Add_Node_Cells`. Their proofs were split into smaller steps (procedures of their own for the bytes of the message and for the records of the state before each block, and lemmas for the cells of a node), each proved in a smaller context; after the split, no check of `Run` takes more than 65 seconds. The checks above 70 seconds that remained in the partition were split at the move of the templates (#261); in that change's gate the slowest check of the two partitions took 56 seconds. Two loops of `Tail.Lemma_Find_Len`, whose invariants only Alt-Ergo proved, one near the timeout, were split the same way. They rest on CVC5, so they are the first to watch at a change of toolchain.
 
 ## 5. What is only tested
 
