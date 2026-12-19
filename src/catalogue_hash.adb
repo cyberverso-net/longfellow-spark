@@ -3865,12 +3865,17 @@ package body Catalogue_Hash is
             S : constant Add_Row := Add_Set (Hi (I1), I0, C);
          begin
             if J1 = I1 then
-               pragma Assert (M (J1) = S);
-               pragma Assert (S (J0) = Hi (J1) (J0));
+               pragma Assert
+                 (Add_Leaf_Ok (M (J1) (J0), L (J0), Cx)
+                  = Add_Leaf_Ok (S (J0), L (J0), Cx));
+               pragma Assert
+                 (Add_Leaf_Ok (S (J0), L (J0), Cx)
+                  = Add_Leaf_Ok (Hi (J1) (J0), L (J0), Cx));
             else
-               pragma Assert (M (J1) = Hi (J1));
+               pragma Assert
+                 (Add_Leaf_Ok (M (J1) (J0), L (J0), Cx)
+                  = Add_Leaf_Ok (Hi (J1) (J0), L (J0), Cx));
             end if;
-            pragma Assert (M (J1) (J0) = Hi (J1) (J0));
             pragma Assert
               (Add_Leaf_Ok (M (J1) (J0), L (J0), Cx)
                = Add_Leaf_Ok (Hi (J1) (J0), L (J0), Cx));
