@@ -8,7 +8,8 @@
 #  Run from the repository root. Every step prints a header and the
 #  script stops at the first failure with a non-zero exit status.
 #
-#  Subcommands: build, prove, prove-partition <name>, partitions-check,
+#  Subcommands: build, prove, prove-partition <name>,
+#  prove-alone <unit> <file>:<line>, partitions-check,
 #  test, cli, vectors, values, bindings, lint, clean-build, audit, all.
 #  The proof partitions of the hosted runner are listed in
 #  scripts/prove-partitions.txt (ADR 0033).
@@ -16,7 +17,7 @@
 set -euo pipefail
 
 usage() {
-   echo "usage: scripts/check.sh {build|prove|prove-partition <name>|" \
+   echo "usage: scripts/check.sh {build|prove|prove-partition <name>|prove-alone <unit> <file>:<line>|" \
         "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|clean-build|audit|all|reuse|" \
         "reuse-spark|reuse-lean}" >&2
    exit 2
@@ -221,6 +222,52 @@ do_prove_partition() {
    prove_summary
    header "prove-partition $name: units analysed"
    grep '^Analyzed\|^in unit' obj/development/gnatprove/gnatprove.out
+}
+
+#  One subprogram proved alone, a development result and not a proof
+#  that counts (docs/process.md): the session is cleaned first, as for
+#  every proof, and gnatprove takes prove-partition's flags, so that a
+#  limited proof cannot be launched otherwise (#261: two limited proofs
+#  launched by hand on a stale session reported the step limit reached
+#  on checks that the same sources proved once it was cleaned). The log
+#  names the subprogram and the commit or the tree, and lists the
+#  unproved checks of that subprogram; gnatprove reports no other with
+#  --limit-subp.
+do_prove_alone() {
+   local unit="${1:-}" subp="${2:-}" source status=0 out
+   if [ -z "$unit" ] || [ -z "$subp" ]; then
+      echo "usage: scripts/check.sh prove-alone <unit> <file>:<line>" >&2
+      exit 2
+   fi
+   if [ -n "${LONGFELLOW_PROOF_CACHE:-}" ]; then
+      echo "check.sh: prove-alone runs without the cache; unset LONGFELLOW_PROOF_CACHE" >&2
+      exit 2
+   fi
+   if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+      source="commit $(git rev-parse HEAD)"
+      if [ -n "$(git status --porcelain)" ]; then
+         source="$source, with uncommitted changes"
+      fi
+   elif [ -f .tree-source ]; then
+      source="$(cat .tree-source)"
+   else
+      source="a tree of unknown origin"
+   fi
+   header "prove-alone: $subp in unit $unit"
+   echo "prove-alone: subprogram $subp, unit $unit"
+   echo "prove-alone: sources: $source"
+   clean_session
+   echo "prove-alone: session cleaned"
+   out=obj/prove-alone.out
+   mkdir -p obj
+   alr -n exec -- gnatprove -P longfellow_spark.gpr "${partition_flags[@]}" \
+      -u "$unit" --limit-subp="$subp" 2>&1 | tee "$out" || status=$?
+   header "prove-alone: $subp, the checks not proved"
+   awk '/^ (low|medium|high): / { m = $0; next }
+        m != "" && /^--> / { print substr($0, 5) ":" m; n++; m = "" }
+        END { if (n == 0) print "none" }' "$out"
+   echo "prove-alone: $(grep -c '^ info: ' "$out" || true) checks proved; gnatprove's exit status $status; development result, not a proof that counts"
+   exit "$status"
 }
 
 #  The partitions cover exactly the non-generic units under src/, each
@@ -755,8 +802,9 @@ sys.exit(0 if census[-2:] == b"\0\0" and pinned.startswith(census[:-2]) else 1)'
 do_lint() {
    header "lint: the clean checkout of the gate (clean-checkout-test.sh)"
    scripts/clean-checkout-test.sh
-   #  Three rules of the proof's scripts: what partitions-check counts as
-   #  a unit, the flags in the proof inputs, the status read by the walk.
+   #  The rules of the proof's scripts: what partitions-check counts as
+   #  a unit, the flags in the proof inputs, the status read by the walk,
+   #  and prove-alone's cleaning and flags.
    header "lint: the proof's scripts (proof-scripts-test.sh)"
    scripts/proof-scripts-test.sh
    #  The watch on upstream, with stand-ins: no network.
@@ -846,6 +894,7 @@ case "${1:-}" in
    build)            do_build ;;
    prove)            do_prove ;;
    prove-partition)  do_prove_partition "${2:-}" ;;
+   prove-alone)      do_prove_alone "${2:-}" "${3:-}" ;;
    proof-cache-adopt) do_proof_cache_adopt ;;
    partitions-check) do_partitions_check ;;
    test)             do_test ;;
