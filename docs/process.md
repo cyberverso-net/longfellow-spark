@@ -270,6 +270,12 @@ No run depends on the connection: the laptop may sleep. The machine keeps the re
   carries the label `needs: approval` until it is given.
 - The prover settings (`longfellow_spark.gpr`, package `Prove`) change only with a recorded
   rationale.
+- **No check above 60 seconds of processor time** in the per-check results of the proving machine
+  (c4-standard-24, Intel Xeon Platinum 8581C). It is one rule, for a subprogram proved alone and
+  for a gate. The provers are stopped at 241 seconds of processor time, twice the timeout plus
+  one, so a check that keeps the rule is proved again on a processor up to four times slower
+  ([the primer, B9.5](guide/00-primer-spark.md#b95-a-slower-machine)). A check above it in new
+  code is split by the change that adds it. The ten above it in older code are in #268.
 - An unproved check in existing code is reported with a diagnosis before it is touched. Unproved
   checks in the code a block adds are fixed by the block and listed, with their diagnosis and
   fix, in the pull request.
