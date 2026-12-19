@@ -1,7 +1,9 @@
 #!/bin/bash
-#  The tests of six rules of the proof's scripts (#233, #239), on temporary
-#  trees. Run by the lint step of make check; needs only git, and runs
-#  remote-check.sh --digest with a stand-in for gh, so no network.
+#  The tests of eight rules of the proof's scripts (#233, #239, #262,
+#  #264, #261), on
+#  temporary trees. Run by the lint step of make check; needs only git,
+#  and runs remote-check.sh with stand-ins for gh and gcloud, so no
+#  network.
 #  - partitions-check: a body with no spec that is not a subunit is a
 #    unit, and must be in a partition; a separate body is not one, with
 #    or without a context clause before it, its header on one line or
@@ -20,6 +22,15 @@
 #    unknown .targets, or a log not read, is an error.
 #  - scripts/tool-versions.sh starts with its header and ends with
 #    status 0 when a tool is missing.
+#  - An expired gcloud session ends remote-check.sh with status 3 before
+#    the launch and 4 while waiting for a run, naming gcloud auth login,
+#    and posts no status; a token service that cannot be reached is
+#    retried.
+#  - A tree run keeps its own proof results, out of the next run's
+#    reach, and the collector fetches them; a run that only builds keeps
+#    none of an earlier run's. --tree does not start while the latest
+#    tree run was not collected, or its results could not be fetched,
+#    and does once it is (#264).
 #  - prove-alone (#261) cleans the session before its proof and gives
 #    gnatprove the flags prove-partition gives it; its log names the
 #    subprogram, the sources and "session cleaned", and lists the
@@ -203,7 +214,180 @@ out="$(PATH=/nonexistent /bin/bash scripts/tool-versions.sh)" \
    || fail "tool-versions.sh does not start with its header: $out"
 grep -q '^alr: not found$' <<< "$out" || fail "tool-versions.sh does not name a missing tool: $out"
 
-#  6. prove-alone, with a stand-in for alr that records its arguments:
+#  6. gcloud's session expired. The stand-in for gcloud answers as an
+#  expired session does, for every command or for the description of
+#  the machine only; with "transient", its first description fails as a
+#  token service out of reach does, which also asks for gcloud auth
+#  login, and the next ones as an expired session. The one for gh
+#  records what it is asked.
+cat > "$T/bin/gcloud" <<EOF
+#!/bin/bash
+case "\$*" in
+   *os-login*) if [ "\$EXPIRED" = all ]; then :; else echo user; exit 0; fi ;;
+esac
+echo "\$*" >> "$T/gcloud-calls"
+if [ "\$EXPIRED" = transient ] && [ "\$(wc -l < "$T/gcloud-calls")" -eq 1 ]; then
+   echo "ERROR: (gcloud) There was a problem refreshing your current auth tokens: HTTPSConnectionPool(host='oauth2.googleapis.com', port=443): Max retries exceeded with url: /token" >&2
+else
+   echo "ERROR: (gcloud) There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution." >&2
+fi
+echo "Please run:" >&2
+echo "  \\\$ gcloud auth login" >&2
+exit 1
+EOF
+cat > "$T/bin/gh" <<EOF
+#!/bin/bash
+echo "\$*" >> "$T/gh-calls"
+echo test/repo
+EOF
+chmod +x "$T/bin/gcloud" "$T/bin/gh"
+expired() {  # all|describe, arguments of remote-check.sh
+   local which="$1"
+   shift
+   rm -f "$T/gh-calls" "$T/gcloud-calls"
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" EXPIRED="$which" REMOTE_CHECK_POLL=1 \
+             bash scripts/remote-check.sh "$@" 2>&1)"
+   status=$?
+}
+expired all --full "$R"
+[ "$status" -eq 3 ] || fail "a session expired at the start: status $status, $out"
+grep -q "gcloud's session has expired; nothing was started: run gcloud auth login" <<< "$out" \
+   || fail "a session expired at the start: $out"
+! grep -q statuses "$T/gh-calls" 2> /dev/null || fail "a status was posted with the session expired: $(cat "$T/gh-calls")"
+expired describe --collect "$R"
+[ "$status" -eq 4 ] || fail "a session expired while waiting: status $status, $out"
+grep -q "the run goes on on prove-runner: run gcloud auth login, then scripts/remote-check.sh --collect ${R:0:12}" <<< "$out" \
+   || fail "a session expired while waiting: $out"
+#  Expired before the collector's first call of gcloud: still a run not
+#  collected, for both collectors.
+expired all --collect "$R"
+[ "$status" -eq 4 ] || fail "--collect with a session already expired: status $status, $out"
+grep -q "before the run was collected; .*--collect $R" <<< "$out" \
+   || fail "--collect with a session already expired: $out"
+expired all --tree-collect run-1
+[ "$status" -eq 4 ] || fail "--tree-collect with a session already expired: status $status, $out"
+grep -q "then scripts/remote-check.sh --tree-collect run-1" <<< "$out" \
+   || fail "--tree-collect with a session already expired: $out"
+! grep -q statuses "$T/gh-calls" 2> /dev/null || fail "a status was posted with the session expired: $(cat "$T/gh-calls")"
+expired transient --collect "$R"
+[ "$status" -eq 4 ] || fail "a token service out of reach: status $status, $out"
+[ "$(grep -c 'instances describe' "$T/gcloud-calls")" -eq 2 ] \
+   || fail "a token service out of reach was not retried: $(cat "$T/gcloud-calls")"
+
+#  7. The tree runs' results and the run not collected. The machine is a
+#  directory, $T/vm: the stand-in for ssh runs the remote command there
+#  with bash, the one for rsync copies the tree into it, and make writes
+#  proof results when its targets prove something.
+mkdir -p "$T/vm/runs"
+cat > "$T/bin/gcloud" <<'EOF'
+#!/bin/bash
+case "$*" in
+   *os-login*) echo user ;;
+   *describe*) echo RUNNING ;;
+esac
+exit 0
+EOF
+cat > "$T/bin/ssh" <<EOF
+#!/bin/bash
+cmd="\${*: -1}"
+case "\$cmd" in
+   *"tar czf"*) if [ -e "$T/tar-fails" ]; then exit 255; fi ;;
+   *"echo cleared"*) if [ -e "$T/clear-fails" ]; then exit 255; fi ;;
+esac
+cd "$T/vm" && HOME="$T/vm" bash -c "\$cmd"
+EOF
+cat > "$T/bin/rsync" <<EOF
+#!/bin/bash
+mkdir -p "$T/vm/remote-check" && tar cf - --exclude .git . | tar xf - -C "$T/vm/remote-check"
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$T/bin/flock"
+#  cp fails on the copy of a run's results when $T/cp-fails exists.
+cat > "$T/bin/cp" <<EOF
+#!/bin/bash
+case "\$*" in
+   *.gnatprove/) if [ -e "$T/cp-fails" ]; then exit 1; fi ;;
+esac
+exec /bin/cp "\$@"
+EOF
+printf '#!/bin/bash\n"$@"\n' > "$T/bin/setsid"
+cat > "$T/bin/make" <<'EOF'
+#!/bin/bash
+case "$*" in
+   *prove*) mkdir -p obj/development/gnatprove
+            echo "{}" > obj/development/gnatprove/unit.spark
+            echo summary > obj/development/gnatprove/gnatprove.out ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/gcloud" "$T/bin/ssh" "$T/bin/rsync" "$T/bin/flock" "$T/bin/setsid" "$T/bin/make" "$T/bin/cp"
+touch "$T/repo/.gitignore"
+tree() {  # arguments of remote-check.sh
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" REMOTE_CHECK_KEEP=1 REMOTE_CHECK_POLL=1 \
+             bash scripts/remote-check.sh "$@" 2>&1)"
+   status=$?
+}
+tree --tree prove-partition
+[ "$status" -eq 0 ] || fail "a tree run that proves: status $status, $out"
+run1="$(cat "$T/vm/runs/tree.last")"
+[ -e "$T/vm/runs/$run1.gnatprove/unit.spark" ] && [ -e "$T/vm/runs/$run1.gnatprove/gnatprove.out" ] \
+   || fail "a tree run's results were not kept: $(ls "$T/vm/runs")"
+tar tzf "$T/repo/remote-check-results.tgz" 2> /dev/null | grep -q "^$run1.gnatprove/unit.spark$" \
+   || fail "a tree run's results were not fetched: $out"
+[ ! -e "$T/vm/runs/$run1.uncollected" ] || fail "a collected run kept its mark"
+sleep 1
+tree --tree build
+[ "$status" -eq 0 ] || fail "a tree run that builds: status $status, $out"
+run2="$(cat "$T/vm/runs/tree.last")"
+[ "$run2" != "$run1" ] || fail "the second tree run has the first one's name"
+[ ! -e "$T/vm/runs/$run2.gnatprove" ] && [ ! -e "$T/repo/remote-check-results.tgz" ] \
+   || fail "a run that only builds kept an earlier run's results"
+[ -e "$T/vm/runs/$run1.gnatprove/unit.spark" ] || fail "a later run removed an earlier run's results"
+#  A run that ended without being collected: --tree refuses, naming it,
+#  and starts again once --tree-collect has picked it up.
+touch "$T/vm/runs/$run2.uncollected"
+tree --tree build
+[ "$status" -eq 2 ] || fail "a tree run after one not collected: status $status, $out"
+grep -q "the tree run $run2 ended but was not collected; collect it first: scripts/remote-check.sh --tree-collect $run2" <<< "$out" \
+   || fail "a tree run after one not collected: $out"
+[ "$(cat "$T/vm/runs/tree.last")" = "$run2" ] || fail "a refused tree run was started"
+tree --tree-collect "$run2"
+[ "$status" -eq 0 ] && [ ! -e "$T/vm/runs/$run2.uncollected" ] || fail "--tree-collect did not clear the mark: $out"
+#  Results kept but not fetched: the run is not collected, and the next
+#  one does not start.
+touch "$T/tar-fails"
+tree --tree prove-partition
+[ "$status" -eq 1 ] || fail "results not fetched: status $status, $out"
+run3="$(cat "$T/vm/runs/tree.last")"
+grep -q "could not fetch the proof results of $run3" <<< "$out" || fail "results not fetched: $out"
+[ -e "$T/vm/runs/$run3.uncollected" ] && [ -e "$T/vm/runs/$run3.gnatprove/unit.spark" ] \
+   || fail "results not fetched: the run was counted as collected"
+tree --tree build
+[ "$status" -eq 2 ] || fail "a tree run after results not fetched: status $status, $out"
+rm "$T/tar-fails"
+tree --tree-collect "$run3"
+[ "$status" -eq 0 ] && [ ! -e "$T/vm/runs/$run3.uncollected" ] || fail "--tree-collect after results not fetched: $out"
+#  Results the machine could not keep: not collected either.
+touch "$T/cp-fails"
+tree --tree prove-partition
+[ "$status" -eq 1 ] || fail "results not kept: status $status, $out"
+run4="$(cat "$T/vm/runs/tree.last")"
+grep -q "the machine could not keep the proof results of $run4" <<< "$out" && [ -e "$T/vm/runs/$run4.uncollected" ] \
+   || fail "results not kept: counted as collected: $out"
+rm "$T/cp-fails" "$T/vm/runs/$run4.keep-failed" "$T/vm/runs/$run4.uncollected"
+#  A mark that cannot be cleared: the collector says so and fails.
+touch "$T/clear-fails"
+tree --tree build
+[ "$status" -eq 1 ] || fail "a mark not cleared: status $status, $out"
+run5="$(cat "$T/vm/runs/tree.last")"
+grep -q "its mark on prove-runner could not be cleared: scripts/remote-check.sh --tree-collect $run5" <<< "$out" \
+   || fail "a mark not cleared: $out"
+rm "$T/clear-fails"
+tree --tree-collect "$run5"
+[ "$status" -eq 0 ] || fail "--tree-collect after a mark not cleared: $out"
+tree --tree build
+[ "$status" -eq 0 ] || fail "a tree run after a collection: status $status, $out"
+
+#  8. prove-alone, with a stand-in for alr that records its arguments:
 #  the session cleaned first, then the proof with prove-partition's
 #  flags, as prove-partition itself calls gnatprove on the same tree.
 mkdir -p "$T/alone/scripts" "$T/alone/src" "$T/alone/bin"
@@ -253,4 +437,5 @@ for line in 'prove-alone: subprogram p.adb:3, unit p' \
    grep -q -x -F -- "$line" <<< "$out" || fail "prove-alone's log lacks \"$line\": $out"
 done
 grep -q 'p.adb:4:7: ' <<< "$out" && fail "prove-alone listed a proved check as not proved: $out"
-echo "proof-scripts-test: 6 rules, all as expected"
+
+echo "proof-scripts-test: 8 rules, all as expected"
