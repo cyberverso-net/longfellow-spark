@@ -3,7 +3,7 @@
 #  definition of done for every commit and every pull request (ADR
 #  0041, ADR 0044).
 
-.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases
+.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition prove-alone partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases
 
 check:
 	scripts/check.sh all
@@ -32,6 +32,12 @@ prove:
 #  `make prove-partition PARTITION=p256`; names in scripts/prove-partitions.txt.
 prove-partition:
 	scripts/check.sh prove-partition $(PARTITION)
+
+#  One subprogram proved alone, a development result, for example
+#  `make prove-alone UNIT=catalogue_hash SUBP=catalogue_hash.adb:1538`;
+#  the only way a limited proof is launched (docs/process.md).
+prove-alone:
+	scripts/check.sh prove-alone $(UNIT) $(SUBP)
 
 partitions-check:
 	scripts/check.sh partitions-check
