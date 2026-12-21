@@ -810,9 +810,6 @@ do_lint() {
    #  The watch on upstream, with stand-ins: no network.
    header "lint: the watch on upstream (upstream-watch-test.sh)"
    scripts/upstream-watch-test.sh
-   #  The weekly job's check and proof, with stand-ins: no network.
-   header "lint: the weekly job (weekly-proof-test.sh)"
-   scripts/weekly-proof-test.sh
    #  Every relative link of docs/ and the README resolves, anchors
    #  included; this step reads files only, so it runs everywhere.
    header "lint: relative links of docs/ and the README (check-links.py)"

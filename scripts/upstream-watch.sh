@@ -9,9 +9,10 @@
 #     scripts/upstream-watch.sh --update   rewrite the record from the reading
 #
 #  It reads `git ls-remote` of upstream's public repository, anonymously:
-#  no credential. The weekly job (scripts/weekly-proof.sh) runs it before
-#  its proof. The record changes only by a commit, once what moved has
-#  been read and its consequences for the pins considered (ADR 0097).
+#  no credential. The maintainer runs it before the weekly proof
+#  (docs/process.md). The record changes only by a commit, once what
+#  moved has been read and its consequences for the pins considered
+#  (ADR 0097).
 #
 #  Exit status: 0 unchanged, 1 something moved, 2 upstream could not be
 #  read, or the record could not be read or written. A read is stopped

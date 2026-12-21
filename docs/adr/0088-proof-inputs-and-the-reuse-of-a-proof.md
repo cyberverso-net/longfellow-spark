@@ -14,6 +14,8 @@ Note of 9 December 2026, #222. Development runs of a tree (`scripts/remote-check
 
 Note of 16 December 2026, #238. The inputs of the SPARK proof include the steps of the proof (`proof-steps`): the text, without comment lines, of the functions of `scripts/check.sh` that run the SPARK proof and its audit (`clean_session`, `prove_summary`, `do_prove`, `do_audit`), of the branches `all` and `reuse` of its dispatch, which give the order of the steps, and of the Makefile's rules `check` and `check-reuse`, `check-reuse-spark`, `check-reuse-lean`. A change to them can change what a gate proves without changing a gnatprove line; such a commit is proved again. A change elsewhere in `check.sh` still reuses the proof. The Makefile's rules are read as make reads them: every rule that names one of those targets, with its recipe across blank and comment lines. A Makefile with a conditional, an `include`, a `define` or `.RECIPEPREFIX` is not read. When one of them is not found or the Makefile is not read, the list fails and the proof runs.
 
+Note of 21 December 2026, #273. The weekly proof from scratch of `main` is started by hand by the maintainer, with `scripts/remote-check.sh --full origin/main`, not by a scheduled job. The job of the Decision (`scripts/weekly-proof.plist`, later with `scripts/weekly-proof.sh`) never ran a proof: it was first installed on 14 December 2026, and at its first scheduled run, on 21 December, `gcloud` was not on its path and gcloud's session had expired. Every proof needs a valid gcloud session at its start and at its collection, so it needs the maintainer all the same. The job's files are removed; the three points of the proof from scratch are unchanged. `docs/process.md` gives the commands.
+
 ## Date
 
 2026-11-09
