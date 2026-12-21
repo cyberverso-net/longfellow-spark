@@ -72,7 +72,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Removed
 
-- The scheduled weekly job (#273): `scripts/weekly-proof.sh`, `scripts/weekly-proof.plist`, `scripts/weekly-proof-test.sh` and its lint step. The maintainer starts the weekly proof from scratch of `main` by hand, after the watch on upstream: `scripts/upstream-watch.sh --notify`, then `scripts/remote-check.sh --full origin/main`. The job never ran a proof: at its first scheduled run, on 21 December 2026, `gcloud` was not on its path and gcloud's session had expired, and every proof needs a valid session at its start and at its collection in any case. `docs/process.md` gives the commands and the recovery when the session expires during a run; a note on ADR 0088 records the change.
+- The scheduled weekly job (#273): `scripts/weekly-proof.sh`, `scripts/weekly-proof.plist`, `scripts/weekly-proof-test.sh` and its lint step. The maintainer starts the weekly proof from scratch of `main` by hand, after the watch on upstream: `git fetch origin`, `scripts/upstream-watch.sh --notify`, then `scripts/remote-check.sh --full origin/main`. The job never ran a proof: at its first scheduled run, on 21 December 2026, `gcloud` was not on its path and gcloud's session had expired, and every proof needs a valid session at its start and at its collection in any case. `docs/process.md` gives the commands and the recovery when the session expires during a run; a note on ADR 0088 records the change.
 
 ### Fixed
 

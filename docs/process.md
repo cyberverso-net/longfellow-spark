@@ -151,9 +151,13 @@ weekly proof by hand, on Monday or on the first working day after it:
 
 ```bash
 gcloud auth login                           # when gcloud's session has expired
+git fetch origin                            # origin/main at the head of main
 scripts/upstream-watch.sh --notify          # the watch on upstream, below
 scripts/remote-check.sh --full origin/main  # the proof from scratch of the head of main
 ```
+
+The fetch comes first and must succeed: `--full` proves the commit that `origin/main` names
+in the local clone, without fetching, so a stale `origin/main` would prove an older commit.
 
 The run is detached on the machine, takes about 700 minutes, and posts its status on the head
 of `main` when it ends. If gcloud's session expires before then, the proof goes on and its
