@@ -322,10 +322,12 @@ fetch_targets() {
 }
 
 #  The check of the free space (#276) to the VM, for this launch: the
-#  launcher's own copy, so that a commit older than it is checked too.
-#  A launch that cannot send it does not start.
+#  launcher's own copy, so that a commit older than it is checked too,
+#  under a name of this launch's own (~/runs/$GUARD), which no other
+#  launch can overwrite while this run reads it; the run removes it when
+#  it ends. A launch that cannot send it does not start.
 send_space_guard() {
-   if ! remote "mkdir -p ~/runs && cat > ~/runs/space-guard.sh" < scripts/space-guard.sh 2> /dev/null; then
+   if ! remote "mkdir -p ~/runs && cat > ~/runs/$GUARD" < scripts/space-guard.sh 2> /dev/null; then
       echo "remote-check: could not send scripts/space-guard.sh to $VM; nothing was started" >&2
       stop_if_idle
       exit 1
@@ -817,6 +819,7 @@ if [ "$MODE" = commit ]; then
    #  run's of the same commit left on the VM.
    LAUNCH_ID="launch-$(date -u +%Y%m%d-%H%M%S)-$$"
    vm_start
+   GUARD="space-guard-$LAUNCH_ID.sh"
    send_space_guard
    #  The run, detached from this connection: the VM's own clone at
    #  exactly this commit (untracked files go, ignored ones such as the
@@ -840,7 +843,7 @@ if [ "$MODE" = commit ]; then
       echo '$TARGET $REUSE' > ~/runs/$SHA.targets
       cd ~/longfellow-spark && git fetch -q origin && git checkout -q -f --detach $SHA || { rm -f ~/runs/current; echo fetch-failed; exit 0; }
       if [ -x scripts/clean-checkout.sh ]; then scripts/clean-checkout.sh . $SHA > /dev/null 2>&1; else git clean -q -fd && [ \"\$(git rev-parse HEAD)\" = $SHA ] && git diff --quiet HEAD && [ -z \"\$(git ls-files --others --exclude-standard)\" ]; fi || { rm -f ~/runs/current; echo not-clean; exit 0; }
-      nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/commit.pid; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/space-guard.sh start $MIN_FREE_MB ~/runs/$SHA.space \$\$ $TARGET && { time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD; c=\$?; bash ~/runs/space-guard.sh end ~/runs/$SHA.space; exit \$c; }) > ~/runs/$SHA.log 2>&1; code=\$?; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 )) $LAUNCH_ID\" > ~/runs/$SHA.done; rm -f ~/runs/current ~/runs/commit.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+      nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/commit.pid; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/$GUARD start $MIN_FREE_MB ~/runs/$SHA.space \$\$ $TARGET && { time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD; c=\$?; bash ~/runs/$GUARD end ~/runs/$SHA.space; exit \$c; }) > ~/runs/$SHA.log 2>&1; code=\$?; rm -f ~/runs/$GUARD; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 )) $LAUNCH_ID\" > ~/runs/$SHA.done; rm -f ~/runs/current ~/runs/commit.pid; $OFF' > /dev/null 2>&1 < /dev/null &
       echo started" 2> /dev/null || echo unreachable)"
    case "$launched" in
       started)
@@ -1101,6 +1104,7 @@ if [ -n "${REMOTE_CHECK_KEEP:-}" ]; then OFF=true; else OFF='echo $$ > ~/runs/of
 #  The targets travel on stdin, so that their quoting reaches the VM's
 #  shell as typed; the worker evaluates them as the attached mode did.
 printf '%s\n' "$TARGETS" | remote "cat > ~/runs/$RUN.targets"
+GUARD="space-guard-$RUN.sh"
 send_space_guard
 #  The reservation must still be this run's and unexpired, and no run of
 #  the other mode may have started meanwhile.
@@ -1108,7 +1112,7 @@ launched="$(remote "{ [ -n \"\$(find ~/runs/tree.reserved -maxdepth 1 -name $RUN
    echo $RUN > ~/runs/current
    echo $RUN > ~/runs/tree.last
    cd ~/remote-check
-   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/space-guard.sh start $MIN_FREE_MB ~/runs/$RUN.space \$\$ \$(cat ~/runs/$RUN.targets) && { time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\"; c=\$?; bash ~/runs/space-guard.sh end ~/runs/$RUN.space; exit \$c; }) > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; kept=\$(find obj/development/gnatprove -maxdepth 1 \\( -name \"*.spark\" -o -name gnatprove.out \\) -newer ~/runs/$RUN.targets 2> /dev/null); if [ -n \"\$kept\" ]; then { mkdir -p ~/runs/$RUN.gnatprove && cp \$kept ~/runs/$RUN.gnatprove/; } || { touch ~/runs/$RUN.keep-failed; echo \"results not kept\" >> ~/runs/$RUN.log; }; fi; ls -dt ~/runs/tree-*.gnatprove 2> /dev/null | tail -n +21 | xargs rm -rf; touch ~/runs/$RUN.uncollected; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/$GUARD start $MIN_FREE_MB ~/runs/$RUN.space \$\$ \$(cat ~/runs/$RUN.targets) && { time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\"; c=\$?; bash ~/runs/$GUARD end ~/runs/$RUN.space; exit \$c; }) > ~/runs/$RUN.log 2>&1; code=\$?; rm -f ~/runs/$GUARD; echo \"exit \$code\" >> ~/runs/$RUN.log; kept=\$(find obj/development/gnatprove -maxdepth 1 \\( -name \"*.spark\" -o -name gnatprove.out \\) -newer ~/runs/$RUN.targets 2> /dev/null); if [ -n \"\$kept\" ]; then { mkdir -p ~/runs/$RUN.gnatprove && cp \$kept ~/runs/$RUN.gnatprove/; } || { touch ~/runs/$RUN.keep-failed; echo \"results not kept\" >> ~/runs/$RUN.log; }; fi; ls -dt ~/runs/tree-*.gnatprove 2> /dev/null | tail -n +21 | xargs rm -rf; touch ~/runs/$RUN.uncollected; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
    echo started" 2> /dev/null || echo unreachable)"
 case "$launched" in
    started)

@@ -212,6 +212,9 @@ expect error 'log was not read' 0 600 check no "" vm
 expect error 'log was not read' 2 600 check no "" vm
 expect error '^make check did not start on vm: too little free space' 75 0 check yes space vm
 expect failure '^make check failed in step prove on vm' 75 3 check yes prove vm
+expect error '^make check-reuse-spark did not start on prove-runner: too little free space' 75 0 "check-reuse-spark $G $H" yes space prove-runner
+expect error '^make check-reuse-lean did not start on prove-runner: too little free space' 75 0 "check-reuse-lean $G $H" yes space prove-runner
+expect error '^make check-reuse did not start on prove-runner: too little free space' 75 0 "check-reuse $G $H $H $G" yes space prove-runner
 
 #  5. The tools' versions at the start of a run's log: a header first,
 #  status 0 with no tool on the path.
@@ -551,5 +554,11 @@ commit_run
 grep -q 'state=error.*too little free space' "$T/gh-calls" \
    || fail "a commit run below the threshold did not post error: $(cat "$T/gh-calls")"
 echo 50000 > "$T/free"
+#  Each launch sends the guard under a name of its own, which another
+#  launch cannot overwrite while the run reads it, and the run removes
+#  it when it ends.
+compgen -G "$T/vm/runs/space-guard*" > /dev/null && fail "a run left its copy of the guard: $(ls "$T/vm/runs")"
+grep -q 'cat > ~/runs/space-guard.sh' "$T/repo/scripts/remote-check.sh" && fail "the guard is sent under a name shared by every launch"
+grep -c 'GUARD="space-guard-\$' "$T/repo/scripts/remote-check.sh" | grep -q '^2$' || fail "the commit and tree launches do not each name their own guard"
 
 echo "proof-scripts-test: 9 rules, all as expected"

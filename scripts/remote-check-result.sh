@@ -52,7 +52,7 @@ describe_result() {
    #  checked, so an error, not a failure.
    if [ "$code" = 75 ] && [ "$step" = space ]; then
       RESULT_STATE=error
-      RESULT_DESC="make $target did not start on $vm: too little free space (scripts/space-guard.sh); free the disk and run remote-check.sh again"
+      RESULT_DESC="make $target did not start on $vm: too little free space (space-guard.sh); free the disk"
       return
    fi
    if [ "$code" != 0 ]; then

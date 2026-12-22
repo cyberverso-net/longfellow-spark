@@ -2,8 +2,8 @@
 #  The check of the free space of the proving machine's disk (#276). It
 #  runs on the machine, around every run that scripts/remote-check.sh
 #  starts there: that script sends this file with each launch, to
-#  ~/runs/space-guard.sh, so that a commit older than this file is
-#  checked too.
+#  ~/runs/space-guard-<launch>.sh, a name of that launch's own, so that a
+#  commit older than this file is checked too.
 #
 #     space-guard.sh start MIN_FREE_MB STATE WATCH TARGET...
 #        Run in the run's tree, before make. When a target proves
