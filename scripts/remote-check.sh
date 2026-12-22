@@ -89,6 +89,12 @@
 #     proved by a run from scratch or by the gate. The commit modes never
 #     use the cache.
 #
+#  The free space (#276): every run, of either mode, starts only with
+#  MIN_FREE_MB free on the VM's disk, read by scripts/space-guard.sh
+#  after the run's own cleaning; below it the run does not start, and a
+#  commit's status is error. Each run's log gives the free space at the
+#  start, the least free space and the peak of /tmp (docs/process.md).
+#
 #  One run at a time: a run started while another is in progress on the
 #  VM is refused. Both modes take the VM under one lock on the VM
 #  (~/runs/launch.lock), so that two launches cannot both find it free. The VM is stopped at the end unless REMOTE_CHECK_KEEP
@@ -111,6 +117,17 @@ PROJECT=longfellow-512114
 ZONE=europe-west4-c
 VM=prove-runner
 CONTEXT=prove
+#  The least free space, in MB of 1,048,576 bytes, with which a run
+#  starts on the VM (#276): scripts/space-guard.sh, sent with every
+#  launch, reads it after the run's own cleaning and refuses the run
+#  below it, and writes in the run's log the free space at the start,
+#  the least free space and the peak of /tmp. One threshold for every
+#  kind of run: a partition or a subprogram proved alone can need as
+#  much as the whole proof. The proof from scratch of 22 December 2026
+#  needed 29,375 MB above its start, up to 19,206 MB of it in /tmp at
+#  once; the threshold adds a margin for the variation between runs,
+#  known from that one complete measurement only (docs/process.md).
+MIN_FREE_MB=45000
 #  REMOTE_CHECK_POLL, for the tests only (scripts/proof-scripts-test.sh).
 POLL="${REMOTE_CHECK_POLL:-60}"
 
@@ -304,6 +321,22 @@ fetch_targets() {
    return 1
 }
 
+#  The check of the free space (#276) to the VM, for this launch: the
+#  launcher's own copy, so that a commit older than it is checked too.
+#  A launch that cannot send it does not start.
+send_space_guard() {
+   if ! remote "mkdir -p ~/runs && cat > ~/runs/space-guard.sh" < scripts/space-guard.sh 2> /dev/null; then
+      echo "remote-check: could not send scripts/space-guard.sh to $VM; nothing was started" >&2
+      stop_if_idle
+      exit 1
+   fi
+}
+
+#  The run's use of the disk, from its log, on the terminal.
+space_lines() {
+   grep '^space: ' remote-check.log 2> /dev/null | sed 's/^/remote-check: /'
+}
+
 #  Wait for the detached run of $SHA and post its result. Every failure
 #  to reach the VM (the laptop asleep, the network gone) is retried.
 collect() {
@@ -373,6 +406,7 @@ collect() {
                   step="$(grep '^=== ' remote-check.log | tail -1 | sed 's/^=== \([a-z-]*\).*/\1/')"
                fi
                describe_result "$code" "$minutes" "$targets" "$logged" "$step" "$VM"
+               space_lines
                post_status "$RESULT_STATE" "$RESULT_DESC"
                if [ "$RESULT_STATE" = success ]; then
                   echo "remote-check: make ${targets%% *} passed (remote-check.log)"
@@ -783,6 +817,7 @@ if [ "$MODE" = commit ]; then
    #  run's of the same commit left on the VM.
    LAUNCH_ID="launch-$(date -u +%Y%m%d-%H%M%S)-$$"
    vm_start
+   send_space_guard
    #  The run, detached from this connection: the VM's own clone at
    #  exactly this commit (untracked files go, ignored ones such as the
    #  toolchain state of alire/ and the build stay), make check, the
@@ -805,7 +840,7 @@ if [ "$MODE" = commit ]; then
       echo '$TARGET $REUSE' > ~/runs/$SHA.targets
       cd ~/longfellow-spark && git fetch -q origin && git checkout -q -f --detach $SHA || { rm -f ~/runs/current; echo fetch-failed; exit 0; }
       if [ -x scripts/clean-checkout.sh ]; then scripts/clean-checkout.sh . $SHA > /dev/null 2>&1; else git clean -q -fd && [ \"\$(git rev-parse HEAD)\" = $SHA ] && git diff --quiet HEAD && [ -z \"\$(git ls-files --others --exclude-standard)\" ]; fi || { rm -f ~/runs/current; echo not-clean; exit 0; }
-      nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/commit.pid; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD) > ~/runs/$SHA.log 2>&1; code=\$?; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 )) $LAUNCH_ID\" > ~/runs/$SHA.done; rm -f ~/runs/current ~/runs/commit.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+      nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/commit.pid; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/space-guard.sh start $MIN_FREE_MB ~/runs/$SHA.space \$\$ $TARGET && { time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD; c=\$?; bash ~/runs/space-guard.sh end ~/runs/$SHA.space; exit \$c; }) > ~/runs/$SHA.log 2>&1; code=\$?; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 )) $LAUNCH_ID\" > ~/runs/$SHA.done; rm -f ~/runs/current ~/runs/commit.pid; $OFF' > /dev/null 2>&1 < /dev/null &
       echo started" 2> /dev/null || echo unreachable)"
    case "$launched" in
       started)
@@ -953,6 +988,11 @@ collect_tree() {
                   echo "remote-check: make $targets ended with status ${result%% *} and was collected, but its mark on $VM could not be cleared: scripts/remote-check.sh --tree-collect $RUN" >&2
                   exit 1
                fi
+               space_lines
+               if [ "${result%% *}" = 75 ] && grep -q '^space: .*the run does not start' remote-check.log; then
+                  echo "remote-check: make $targets did not start: too little free space on $VM (remote-check.log)" >&2
+                  exit 1
+               fi
                if [ "${result%% *}" = 0 ]; then
                   echo "remote-check: make $targets passed in ${result##* } min (remote-check.log)"
                   exit 0
@@ -1061,13 +1101,14 @@ if [ -n "${REMOTE_CHECK_KEEP:-}" ]; then OFF=true; else OFF='echo $$ > ~/runs/of
 #  The targets travel on stdin, so that their quoting reaches the VM's
 #  shell as typed; the worker evaluates them as the attached mode did.
 printf '%s\n' "$TARGETS" | remote "cat > ~/runs/$RUN.targets"
+send_space_guard
 #  The reservation must still be this run's and unexpired, and no run of
 #  the other mode may have started meanwhile.
 launched="$(remote "{ [ -n \"\$(find ~/runs/tree.reserved -maxdepth 1 -name $RUN -mmin -30 2> /dev/null)\" ] && [ ! -e ~/runs/current ]; } || { echo reservation-lost; exit 0; }
    echo $RUN > ~/runs/current
    echo $RUN > ~/runs/tree.last
    cd ~/remote-check
-   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\") > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; kept=\$(find obj/development/gnatprove -maxdepth 1 \\( -name \"*.spark\" -o -name gnatprove.out \\) -newer ~/runs/$RUN.targets 2> /dev/null); if [ -n \"\$kept\" ]; then { mkdir -p ~/runs/$RUN.gnatprove && cp \$kept ~/runs/$RUN.gnatprove/; } || { touch ~/runs/$RUN.keep-failed; echo \"results not kept\" >> ~/runs/$RUN.log; }; fi; ls -dt ~/runs/tree-*.gnatprove 2> /dev/null | tail -n +21 | xargs rm -rf; touch ~/runs/$RUN.uncollected; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+   nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/tree.pid; rm -rf ~/runs/tree.reserved; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/space-guard.sh start $MIN_FREE_MB ~/runs/$RUN.space \$\$ \$(cat ~/runs/$RUN.targets) && { time eval \"env LONGFELLOW_UPSTREAM=\$HOME/upstream $CACHE_ENV make \$(cat ~/runs/$RUN.targets)\"; c=\$?; bash ~/runs/space-guard.sh end ~/runs/$RUN.space; exit \$c; }) > ~/runs/$RUN.log 2>&1; code=\$?; echo \"exit \$code\" >> ~/runs/$RUN.log; kept=\$(find obj/development/gnatprove -maxdepth 1 \\( -name \"*.spark\" -o -name gnatprove.out \\) -newer ~/runs/$RUN.targets 2> /dev/null); if [ -n \"\$kept\" ]; then { mkdir -p ~/runs/$RUN.gnatprove && cp \$kept ~/runs/$RUN.gnatprove/; } || { touch ~/runs/$RUN.keep-failed; echo \"results not kept\" >> ~/runs/$RUN.log; }; fi; ls -dt ~/runs/tree-*.gnatprove 2> /dev/null | tail -n +21 | xargs rm -rf; touch ~/runs/$RUN.uncollected; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 ))\" > ~/runs/$RUN.done; rm -f ~/runs/current ~/runs/tree.pid; $OFF' > /dev/null 2>&1 < /dev/null &
    echo started" 2> /dev/null || echo unreachable)"
 case "$launched" in
    started)

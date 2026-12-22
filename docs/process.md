@@ -270,6 +270,18 @@ No run depends on the connection: the laptop may sleep. The machine keeps the re
 - **Success only with the evidence read.** The status is `success` only for a run whose log was read back and whose kind (`make check` or a reuse, with the commit and digest reused) is known. A missing or unknown kind, a log that could not be read, a run lost, or a run that could not start (the fetch or the checkout failed) posts `error`.
 - **One run at a time.** A run started while another holds the machine is refused, in either mode. Both modes take the machine under one lock on it, so two runs launched at the same moment cannot both start. One job at a time stays the rule, since a refused run must be started again.
 - **The tools' versions** start each run's log (`scripts/tool-versions.sh`): the system, Alire, GNAT, gnatprove with Why3 and each prover, Lean, Rust, Python, and the commit of upstream's clone.
+- **The free space (#276).** Every run starts only with 45,000 MB free on the machine's disk (`MIN_FREE_MB` in `scripts/remote-check.sh`). The details follow.
+
+**The space a proof needs.** The figures below are in MB of 1,048,576 bytes, as `df -B1M` counts them.
+
+- A proof from scratch needs at least 29,375 MB above the free space at its start, as measured on 22 December 2026 (#275). That run had up to 19,206 MB in `/tmp` at once, the problem files that Why3 writes there for the provers, almost all of them for `Catalogue_Hash`. It kept about 11,800 MB of proof output in the working tree.
+- On 21 December 2026 a proof from scratch started with 30,165 MB free and filled the disk. The provers' answers were lost, and the proof failed with 31 checks unproved; the next run, with the space it needed, proved them all. How much the need varies between runs is not yet known: only one run has been measured complete.
+- `scripts/space-guard.sh` checks the space. `scripts/remote-check.sh` sends it to the machine with each launch, so that a commit older than the script is checked too.
+- When the run proves, the guard first cleans the proof session, as the run itself would. It then reads the free space: it measures, it does not estimate.
+- Below the threshold the run does not start. Its log says why, and a commit's status `prove` is `error`, since nothing was checked.
+- There is one threshold for every kind of run. The peak comes from one unit, and a partition run of that unit reaches it as the whole proof does.
+- The log of every run gives the free space at the start, the least free space and the peak of `/tmp`. The collector prints them too.
+- A run that used more than 35,000 MB above its start is named in its log, to be reported to the maintainer with a proposal for a new threshold.
 
 ## Proof rules
 

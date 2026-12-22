@@ -1,6 +1,6 @@
 #!/bin/bash
-#  The tests of eight rules of the proof's scripts (#233, #239, #262,
-#  #264, #261), on
+#  The tests of nine rules of the proof's scripts (#233, #239, #262,
+#  #264, #261, #276), on
 #  temporary trees. Run by the lint step of make check; needs only git,
 #  and runs remote-check.sh with stand-ins for gh and gcloud, so no
 #  network.
@@ -31,6 +31,11 @@
 #    none of an earlier run's. --tree does not start while the latest
 #    tree run was not collected, or its results could not be fetched,
 #    and does once it is (#264).
+#  - The check of the free space (#276): a run starts only with the
+#    threshold free, read after the cleaning of the proof session when
+#    the run proves; its log gives the free space at the start, the
+#    least free space and the peak of /tmp, and names a run that used
+#    more than 35,000 MB; a refused commit run posts error, not failure.
 #  - prove-alone (#261) cleans the session before its proof and gives
 #    gnatprove the flags prove-partition gives it; its log names the
 #    subprogram, the sources and "session cleaned", and lists the
@@ -76,7 +81,7 @@ out="$(cd "$T/tree" && scripts/check.sh partitions-check 2>&1)" \
 #  status prove.
 mkdir -p "$T/repo/scripts" "$T/repo/src"
 cp longfellow_spark.gpr alire.toml Makefile README.md "$T/repo/"
-cp scripts/check.sh scripts/remote-check.sh scripts/remote-check-result.sh scripts/prove-partitions.txt "$T/repo/scripts/"
+cp scripts/check.sh scripts/remote-check.sh scripts/remote-check-result.sh scripts/space-guard.sh scripts/prove-partitions.txt "$T/repo/scripts/"
 printf 'package P is\nend P;\n' > "$T/repo/src/p.ads"
 g() { git -C "$T/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 g init -q || fail "cannot make the test repository"
@@ -205,6 +210,8 @@ expect error 'unknown (check-all)' 0 600 check-all yes prove vm
 expect error 'without its proved commit' 0 25 check-reuse-spark yes lint vm
 expect error 'log was not read' 0 600 check no "" vm
 expect error 'log was not read' 2 600 check no "" vm
+expect error '^make check did not start on vm: too little free space' 75 0 check yes space vm
+expect failure '^make check failed in step prove on vm' 75 3 check yes prove vm
 
 #  5. The tools' versions at the start of a run's log: a header first,
 #  status 0 with no tool on the path.
@@ -319,7 +326,25 @@ case "$*" in
 esac
 exit 0
 EOF
-chmod +x "$T/bin/gcloud" "$T/bin/ssh" "$T/bin/rsync" "$T/bin/flock" "$T/bin/setsid" "$T/bin/make" "$T/bin/cp"
+#  The machine's disk: df gives the free space in $T/free, then, if
+#  $T/free-next exists, the next calls give that; du gives /tmp the size
+#  in $T/tmp-size. alr records its calls.
+cat > "$T/bin/df" <<EOF
+#!/bin/bash
+echo Avail
+cat "$T/free"
+if [ -e "$T/free-next" ]; then mv "$T/free-next" "$T/free"; fi
+EOF
+cat > "$T/bin/du" <<EOF
+#!/bin/bash
+printf '%s\t/tmp\n' "\$(cat "$T/tmp-size" 2> /dev/null || echo 1)"
+EOF
+cat > "$T/bin/alr" <<EOF
+#!/bin/bash
+echo "\$*" >> "$T/alr-calls"
+EOF
+echo 50000 > "$T/free"
+chmod +x "$T/bin/gcloud" "$T/bin/ssh" "$T/bin/rsync" "$T/bin/flock" "$T/bin/setsid" "$T/bin/make" "$T/bin/cp" "$T/bin/df" "$T/bin/du" "$T/bin/alr"
 touch "$T/repo/.gitignore"
 tree() {  # arguments of remote-check.sh
    out="$(cd "$T/repo" && PATH="$T/bin:$PATH" REMOTE_CHECK_KEEP=1 REMOTE_CHECK_POLL=1 \
@@ -438,4 +463,93 @@ for line in 'prove-alone: subprogram p.adb:3, unit p' \
 done
 grep -q 'p.adb:4:7: ' <<< "$out" && fail "prove-alone listed a proved check as not proved: $out"
 
-echo "proof-scripts-test: 8 rules, all as expected"
+
+#  9. The check of the free space (#276), first alone: a run that proves
+#  has its session cleaned before the free space is read; the sampler
+#  keeps the least free space and the peak of /tmp; a run that used more
+#  than 35,000 MB is named; below the threshold the run does not start.
+guard() {  # arguments of space-guard.sh
+   out="$(cd "$T/vm" && PATH="$T/bin:$PATH" bash "$ROOT/scripts/space-guard.sh" "$@" 2>&1)"
+   status=$?
+}
+rm -f "$T/alr-calls"
+echo 50000 > "$T/free"; echo 10000 > "$T/free-next"; echo 20000 > "$T/tmp-size"
+sleep 60 & watch=$!
+guard start 45000 "$T/space" "$watch" prove-partition PARTITION=one
+[ "$status" -eq 0 ] || fail "the guard refused a run with the threshold free: $out"
+grep -q -- '--clean' "$T/alr-calls" 2> /dev/null || fail "the guard did not clean the session of a run that proves"
+for line in "space: the proof session cleaned first, as the run's proof does" \
+            'space: free at the start: 50000 MB (threshold 45000 MB)'; do
+   grep -q -x -F -- "$line" <<< "$out" || fail "the guard's start lacks \"$line\": $out"
+done
+for _ in $(seq 1 100); do
+   read -r _ least _ < "$T/space" && [ "$least" = 10000 ] && break
+   sleep 0.1
+done
+guard end "$T/space"
+kill "$watch" 2> /dev/null
+for line in 'space: free at the start: 50000 MB' 'space: least free: 10000 MB' 'space: peak of /tmp: 20000 MB' \
+            'space: most used above the start: 40000 MB' \
+            'space: more than 35000 MB used above the start: to be reported to the maintainer, with a proposal for a new threshold'; do
+   grep -q -x -F -- "$line" <<< "$out" || fail "the guard's end lacks \"$line\": $out"
+done
+grep -q '^=== ' <<< "$out" && fail "the guard's end has a header, which the collector would take for the failed step: $out"
+[ ! -e "$T/space" ] && [ ! -e "$T/space.pid" ] || fail "the guard's end left its record"
+rm -f "$T/alr-calls"
+echo 44999 > "$T/free"
+guard start 45000 "$T/space" $$ build
+[ "$status" -eq 75 ] || fail "the guard did not refuse a run below the threshold: status $status, $out"
+grep -q -x -F 'space: 44999 MB free, below the threshold of 45000 MB: the run does not start; free the disk (docs/process.md)' <<< "$out" \
+   || fail "the guard's refusal: $out"
+[ ! -e "$T/alr-calls" ] || fail "the guard cleaned the session of a run that does not prove"
+[ ! -e "$T/space" ] || fail "a refused run started the sampler"
+#  Then through remote-check.sh: a tree run below the threshold does not
+#  start and is collected; one above it carries the lines in its log and
+#  on the terminal.
+echo 1000 > "$T/free"; echo 1 > "$T/tmp-size"
+tree --tree prove-partition
+[ "$status" -eq 1 ] || fail "a tree run below the threshold: status $status, $out"
+grep -q 'make prove-partition did not start: too little free space on prove-runner' <<< "$out" \
+   || fail "a tree run below the threshold: $out"
+grep -q -x 'space: free at the start: 1000 MB (threshold 45000 MB)' "$T/repo/remote-check.log" \
+   || fail "the log of a refused tree run: $(cat "$T/repo/remote-check.log")"
+run6="$(cat "$T/vm/runs/tree.last")"
+[ ! -e "$T/vm/runs/$run6.uncollected" ] || fail "a refused tree run was not counted as collected"
+echo 50000 > "$T/free"
+tree --tree prove-partition
+[ "$status" -eq 0 ] || fail "a tree run above the threshold: status $status, $out"
+grep -q '^remote-check: space: least free: 50000 MB$' <<< "$out" || fail "a tree run's space on the terminal: $out"
+#  A commit run, from the VM's own clone: the guard runs before make
+#  check and a refusal posts error. The stand-in for gcloud takes a
+#  second to describe the machine, as gcloud does, so that the run has
+#  ended or written its pid when the collector first looks: the test
+#  does not depend on reading the boot's identifier under /proc.
+git clone -q "$T/repo" "$T/vm/longfellow-spark"
+git -C "$T/vm/longfellow-spark" config advice.detachedHead false
+cat > "$T/bin/gcloud" <<'EOF'
+#!/bin/bash
+case "$*" in
+   *os-login*) echo user ;;
+   *describe*) sleep 1; echo RUNNING ;;
+esac
+exit 0
+EOF
+commit_run() {
+   rm -f "$T/gh-calls"
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" REMOTE_CHECK_KEEP=1 REMOTE_CHECK_POLL=1 \
+             bash scripts/remote-check.sh --full "$R" 2>&1)"
+   status=$?
+}
+commit_run
+[ "$status" -eq 0 ] || fail "a commit run above the threshold: status $status, $out"
+grep -q '^remote-check: space: free at the start: 50000 MB (threshold 45000 MB)$' <<< "$out" \
+   || fail "a commit run's space on the terminal: $out"
+grep -q 'state=success' "$T/gh-calls" || fail "a commit run above the threshold did not post success: $(cat "$T/gh-calls")"
+echo 1000 > "$T/free"
+commit_run
+[ "$status" -eq 1 ] || fail "a commit run below the threshold: status $status, $out"
+grep -q 'state=error.*too little free space' "$T/gh-calls" \
+   || fail "a commit run below the threshold did not post error: $(cat "$T/gh-calls")"
+echo 50000 > "$T/free"
+
+echo "proof-scripts-test: 9 rules, all as expected"
