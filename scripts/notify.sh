@@ -1,6 +1,6 @@
 #!/bin/bash
-#  A desktop notification on the maintainer's machine, for the weekly job
-#  (scripts/weekly-proof.sh, scripts/upstream-watch.sh --notify):
+#  A desktop notification on the maintainer's machine, for the watch on
+#  upstream (scripts/upstream-watch.sh --notify):
 #
 #     scripts/notify.sh TITLE MESSAGE
 #

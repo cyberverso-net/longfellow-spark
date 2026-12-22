@@ -146,60 +146,44 @@ like any other commit. `scripts/remote-check.sh --digest [commit]` shows both li
 digests and the proved ancestor of each without starting anything.
 
 The proof from scratch stays the rule at three points, with `scripts/remote-check.sh --full`:
-every release tag, every milestone close, and once a week on `main`, started on Monday at
-03:00 by a scheduled job on the maintainer's machine (`scripts/weekly-proof.plist`, a
-launchd agent that runs `scripts/weekly-proof.sh`, which runs `--full origin/main`); the run is
-detached on the machine and its status is posted on the head of `main` when it ends. A desktop
-notification on the maintainer's machine gives the result: passed; not started (the machine
-busy with another run, or gcloud's session expired at the start); not collected (gcloud's
-session expired during the proof), with the two commands that pick the result up; or did not
-pass, with the status, the log saying whether the proof failed or the run was lost.
-The job was installed and loaded on 14 December 2026, its first run on Monday 21 December;
-it was not installed before, although its file was in the repository from 9 November 2026,
-so until then no weekly proof from scratch ran.
+every release tag, every milestone close, and once a week on `main`. The maintainer starts the
+weekly proof by hand, on Monday or on the first working day after it:
 
-Before the proof, the same job reads upstream's `main` and tags (`scripts/upstream-watch.sh`,
-#236). It runs `git ls-remote` on upstream's public repository, with no credential, and compares
-the result with `scripts/upstream-refs.txt`, the last reading. It writes one line in the job's log,
-"unchanged" or what moved, and shows a notification when something moved or upstream could not
-be read. Its result does not stop the proof. The record changes only by a pull request, once what
-moved has been read and its consequences for the pins considered (ADR 0097):
-`scripts/upstream-watch.sh --update` rewrites it. Upstream's tags come without GitHub releases
-and a push to its `main` is not notified, so watching its releases on GitHub would not be
-enough.
+```bash
+gcloud auth login                           # when gcloud's session has expired
+git fetch origin                            # origin/main at the head of main
+scripts/upstream-watch.sh --notify          # the watch on upstream, below
+scripts/remote-check.sh --full origin/main  # the proof from scratch of the head of main
+```
 
-**The clone and the check (#254).** The job does not run from a working checkout, which can lag
-behind `main` (on 16 December 2026 the maintainer's was two days behind, without
-`scripts/weekly-proof.sh`). It runs from a clone of its own, read-only over https, which no one
-works in. Before each run, the plist's one command line brings the clone to `origin/main` (a fetch,
-then a detached checkout), then runs `scripts/weekly-proof.sh --scheduled`; that line is the only
-part of the job that `main` cannot update. The job runs twice a week:
+The fetch comes first and must succeed: `--full` proves the commit that `origin/main` names
+in the local clone, without fetching, so a stale `origin/main` would prove an older commit.
 
-- on Sunday at 20:00, the check (`scripts/weekly-proof.sh --check`): the clone at the head of
-  `main`, the watch on upstream, gcloud able to describe the machine, gh able to post a status on
-  the repository (the account's access and the token's scope `repo` or `repo:status`; nothing is
-  posted), the ssh key of `scripts/remote-check.sh` present. It starts
-  no machine. One notification says what passed, or names what did not and what to do, so that an
-  expired gcloud session is known before Monday. It also says from what time a gcloud login lasts
-  the whole proof (below);
-- on Monday at 03:00, the proof described above.
+The run is detached on the machine, takes about 700 minutes, and posts its status on the head
+of `main` when it ends. If gcloud's session expires before then, the proof goes on and its
+result is picked up later (below).
 
-`--scheduled` chooses by the day and the hour: the check on Sunday and on Monday before 03:00, the
-proof otherwise, since launchd runs a missed entry when the laptop wakes. The maintainer runs the
-check once by hand after installing (the plist's header); the job is installed again only when
-the plist changes. `scripts/weekly-proof-test.sh` tests the check, the choice and the proof with
-stand-ins, in the lint step.
+From 14 to 21 December 2026 a scheduled job on the maintainer's machine (a launchd agent,
+`scripts/weekly-proof.plist` and `scripts/weekly-proof.sh`, #236, #254, #262) was meant to start
+the weekly proof on Monday at 03:00. It never ran one. At its first scheduled run, on
+21 December, `gcloud` was not on the job's path, and gcloud's session had expired in any case.
+Every proof needs a valid gcloud session when it starts and when it is collected, so it needs
+the maintainer near it all the same. The job was removed (#273). Before 14 December no weekly
+proof from scratch ran, although the job's file was in the repository from 9 November 2026.
+
+**The watch on upstream (#236).** Before the weekly proof the maintainer reads upstream's `main`
+and tags with `scripts/upstream-watch.sh`. It runs `git ls-remote` on upstream's public
+repository, with no credential, and compares the result with `scripts/upstream-refs.txt`, the
+last reading. It prints one line, "unchanged" or what moved, and with `--notify` shows a
+notification when something moved or upstream could not be read. Its result does not stop the
+proof. The record changes only by a pull request, once what moved has been read and its
+consequences for the pins considered (ADR 0097): `scripts/upstream-watch.sh --update` rewrites
+it. Upstream's tags come without GitHub releases and a push to its `main` is not notified, so
+watching its releases on GitHub would not be enough.
 
 **gcloud's session (#262).** gcloud's session on the maintainer's account expires some hours
 after each login: 16 by default, the organisation's Google Cloud session control. gcloud is
-needed when the proof starts and when its result is collected, not in between. The proof starts
-at 03:00 on Monday and takes about 700 minutes, so it ends at about 14:40, and a login covers it
-when it is still valid then. With a session of 16 hours that is a login after 22:40 on Sunday,
-later than the check's 20:00; with 24 hours, a login after 14:40 on Sunday. The session's length
-is a setting of `scripts/weekly-proof.sh` (`SESSION_HOURS`), and the check's notification gives
-the time worked out from it. A login made earlier does not stop the proof: it runs, and its
-result is picked up on Monday.
-
+needed when a run starts and when its result is collected, not in between.
 `scripts/remote-check.sh` tells an expired session from a network or a token service that is
 down by the reason in gcloud's message ("Reauthentication failed", or Google's error
 `invalid_grant` or `invalid_rapt`), since both ask for `gcloud auth login`, and stops with a
@@ -209,21 +193,6 @@ status of its own instead of retrying:
 - 4, while waiting for the run, or in `--collect`: the run goes on and the machine stops itself at its end. The
   status `prove` stays `pending`, as posted at the launch, not a failure. `gcloud auth login`,
   then `scripts/remote-check.sh --collect <commit>`, post the result.
-
-What happens when something fails:
-
-| Failure | What the job does |
-| --- | --- |
-| The clone cannot be fetched or checked out (no network, the clone removed or damaged) | Runs nothing; a notification "weekly job not run"; the log has git's error. The clone is made again by the plist's first install command |
-| gcloud's session expired before the proof | Sunday's check notifies "gcloud: run gcloud auth login"; if it is not renewed, Monday's proof does not start, posts nothing, and its notification says so, with the two commands to run |
-| gcloud's session expires during the proof | The proof goes on; the status `prove` on the head of `main` stays `pending`; a notification "not collected" names `gcloud auth login` and `scripts/remote-check.sh --collect` with the commit |
-| gh cannot write to the repository, or its token lacks the scope `repo` | Sunday's check notifies "gh: run gh auth login with the scope repo"; Monday's proof cannot post its status |
-| The ssh key is missing | Sunday's check notifies it; Monday's proof cannot reach the machine |
-| Upstream cannot be read | A notification; the proof runs all the same |
-| The machine is busy with another run | The proof does not start; a notification "not started" |
-| The proof fails, or the run is lost | The status `prove` on the head of `main` says so; a notification "did not pass" with the status; `scripts/remote-check.sh --collect` picks up a run that was not collected |
-| The laptop is asleep or off at the hour | launchd runs the job when it wakes; a proof missed on Monday starts then, from Monday to Saturday. If the laptop sleeps until Sunday, that week's proof is not run: the next is the following Monday's |
-| `scripts/weekly-proof.sh` on `main` is faulty | As for any script of `main`: it passed the gate and its tests; the clone runs it as merged |
 
 ## The proving machine
 
