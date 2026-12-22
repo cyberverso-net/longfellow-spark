@@ -48,6 +48,13 @@ describe_result() {
       RESULT_DESC="make $target ended with status $code, but its log was not read from $vm; run remote-check.sh --collect"
       return
    fi
+   #  Refused by scripts/space-guard.sh (#276): the commit was not
+   #  checked, so an error, not a failure.
+   if [ "$code" = 75 ] && [ "$step" = space ]; then
+      RESULT_STATE=error
+      RESULT_DESC="make $target did not start on $vm: too little free space (space-guard.sh); free the disk"
+      return
+   fi
    if [ "$code" != 0 ]; then
       RESULT_STATE=failure
       RESULT_DESC="make $target failed in step ${step:-unknown} on $vm after $minutes min"
