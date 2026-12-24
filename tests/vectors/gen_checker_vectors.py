@@ -72,7 +72,7 @@ def parse_cert(data):
             if b < 0x80:
                 return v
 
-    if nxt() != 3:
+    if nxt() != 4:
         fail("census certificate: version")
     ident = data[pos:pos + 32]
     pos += 32
@@ -91,9 +91,10 @@ def zigzag(d):
 
 
 def section_bytes(bindings, asserts):
-    """The bindings section of version 3 (ADR 0095): each binding 0 for
-    none or 1 + the zigzag of its delta from the previous bound variable;
-    each assertion the zigzag of its delta from the previous term."""
+    """The bindings section of version 4 (ADR 0095, ADR 0099): each
+    binding 0 for none or 1 + the zigzag of its delta from the previous
+    bound variable; each assertion the zigzag of its delta from the
+    previous term."""
     out = bytearray(cv.uleb(len(bindings)))
     prev = 0
     for v in bindings:
@@ -120,7 +121,7 @@ def walk_bytes(ident, layers, version):
 
 
 def cert_bytes(ident, layers, bindings=(), asserts=()):
-    return walk_bytes(ident, layers, 3) + section_bytes(bindings, asserts)
+    return walk_bytes(ident, layers, 4) + section_bytes(bindings, asserts)
 
 
 def with_layer(layers, i, counts):
@@ -167,6 +168,21 @@ def c1(k=3):
     layer0 = [(0, 2, 1, 1),
               (1, 0, 2, 1), (1, 0, 3, 1), (1, 0, 0, 5)]
     return circuit(4, 2, [(5, layer0), (4, layer1)])
+
+
+def c2():
+    """c1 with a zero output between its two (ADR 0099): o1 = 0 * w0 * w0,
+    whose one term has the coefficient zero, so that it has no slot and
+    an empty meaning, as the assertion w4 (and, as w4's, its term is an
+    assertion term); c1's o1 becomes o2. The
+    catalogue's table of assertions keeps an entry for o1, numbered
+    after o0, and o2 is numbered after it."""
+    c = c1()
+    _, nw1, layer1 = c["layers"][1]
+    layer0 = [(0, 2, 1, 1),
+              (1, 0, 0, 0),
+              (2, 0, 2, 1), (2, 0, 3, 1), (2, 0, 0, 5)]
+    return circuit(4, 3, [(5, layer0), (nw1, layer1)])
 
 
 def lfc2(circ):
@@ -218,6 +234,12 @@ def main():
     emit(f"facts c1 {fa}")
     emit(f"circuit c1_k {b.hex()}")
     emit(f"facts c1_k {fb}")
+    z = lfc2(c2())
+    iz, lz, fz = honest(z)
+    if lz != [la[0], [2, 0, 4]]:
+        fail(f"c2 is not as written: {lz}")
+    emit(f"circuit c2 {z.hex()}")
+    emit(f"facts c2 {fz}")
 
     # The walk's layers: 0 is circuit layer 1 (reading the inputs), 1 is
     # layer 0. Circuit layer 1: counts w0 1, w1 1, w2 2 (its third pair,
@@ -233,6 +255,7 @@ def main():
     ok = cert_bytes(ia, la)
     case("honest", "c1", "gf2_128", "accepted", "-", ok)
     case("honest_k", "c1_k", "gf2_128", "accepted", "-", cert_bytes(ib, lb))
+    case("honest_c2", "c2", "gf2_128", "accepted", "-", cert_bytes(iz, lz))
 
     def walk(name, layers, status, inst="gf2_128"):
         case(name, "c1", inst, "walk_refused", status, cert_bytes(ia, layers))
@@ -265,6 +288,9 @@ def main():
     reader("bad_magic", b"LFCX" + ok[4:], "bad_magic")
     # Version 2, the walk's counts alone, as before the bindings.
     reader("old_version", walk_bytes(ia, la, 2), "old_version")
+    # Version 3: the layout of version 4, before the outputs (ADR 0099).
+    reader("old_version_3", walk_bytes(ia, la, 3) + section_bytes([], []),
+           "old_version")
     reader("bad_version", ok[:4] + cv.uleb(1) + ok[5:], "bad_version")
     reader("truncated", ok[:-1], "truncated")
     reader("bad_integer",
@@ -282,7 +308,7 @@ def main():
     # named term is an assertion, and whether the section has as many
     # entries as the required set, is the catalogue's check, with its own
     # hostile certificates.
-    walk_part = walk_bytes(ia, la, 3)
+    walk_part = walk_bytes(ia, la, 4)
     binds = [None, 7, 8, None, 5, 1000]
     terms = [3, 1, 12]
     case("honest_bindings", "c1", "gf2_128", "accepted", "-",
@@ -292,7 +318,7 @@ def main():
     reader("truncated_bindings",
            walk_part + cv.uleb(len(binds)) + section_bytes(binds, [])[1:4],
            "truncated")
-    reader("too_many_bindings", walk_part + cv.uleb(2 ** 22 + 1),
+    reader("too_many_bindings", walk_part + cv.uleb(2 ** 23 + 1),
            "too_many_bindings")
     reader("too_many_required",
            walk_part + cv.uleb(0) + cv.uleb(2 ** 19 + 1),

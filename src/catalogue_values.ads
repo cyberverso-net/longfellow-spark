@@ -7,10 +7,11 @@
 --  zero exactly when it has no term, and whether it is a constant or a
 --  short linear form is read from its monomials, as the rule of the
 --  binding points asks. The monomials are those of the large instance
---  CP, so a value is copied into a claim term by term. On the
---  registered hash circuit a value has at most 45 terms of degree 3;
---  Max_Value_Terms is the capacity, and a value beyond it is refused
---  (Ok False).
+--  CP, so a value is copied into a claim term by term. For the four
+--  clauses of ADR 0095 a value of the registered hash circuit has at
+--  most 45 terms of degree 3; the MAC's sum has 128, and the claim of
+--  its point 129 (ADR 0099). Max_Value_Terms is the capacity, and a
+--  value beyond it is refused (Ok False).
 --
 --  Proof status: free of run-time errors (Silver). The functional
 --  contracts that the witness reads come with it (ADR 0095, the

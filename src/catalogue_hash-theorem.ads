@@ -21,6 +21,7 @@
 
 pragma SPARK_Mode (On);
 
+with Catalogue_Hash.Chain;
 with Mdoc_Relation.Hash;
 
 package Catalogue_Hash.Theorem
@@ -28,6 +29,56 @@ package Catalogue_Hash.Theorem
 is
 
    package MH renames Mdoc_Relation.Hash;
+
+   --  The valuation of the walk's lemma (Circuit_Checker.Lemma_Accepts)
+   --  for an evaluation that is OK: the facts of the walk hold at V (the
+   --  constant one included), and the variables of the inputs hold the
+   --  public inputs X and the private inputs W. One call gives the V on
+   --  which the lemmas of every clause are applied.
+   procedure Lemma_Facts
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      X, W : SA.Element_Array; Wr : SA.Seg_Array;
+      V  : out SA.Element_Array)
+   with
+     Global => null,
+     Pre    =>
+       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+       and then CK.Accepts (P, K)
+       and then CE.Context_Ok (Cx)
+       and then Forms_Of (P, K, Cx)
+       and then Evaluated_Ok (P, X, W, Wr)
+       and then V'First = 0 and then V'Length = Max_Vars,
+     Post   =>
+       Facts_At (Cx, V)
+       and then Catalogue_Hash.Chain.X_Is_V (X, V)
+       and then W'First = 0 and then W'Last = MH.Private_Count - 1
+       and then Catalogue_Hash.Chain.W_Is_V (W, V);
+
+   --  Lemma_Hash_Circuit at a given V, one where the facts of
+   --  Lemma_Facts hold.
+   procedure Lemma_Hash_Circuit_At
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; Sh : Shape_State;
+      X, W : SA.Element_Array; Wr : SA.Seg_Array;
+      V  : SA.Element_Array)
+   with
+     Global => null,
+     Pre    =>
+       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+       and then CK.Accepts (P, K)
+       and then CE.Context_Ok (Cx)
+       and then Witness_Valid (P, K, Cx, Wt, Sh)
+       and then Evaluated_Ok (P, X, W, Wr)
+       and then V'First = 0 and then V'Length = Max_Vars
+       and then Facts_At (Cx, V)
+       and then W'First = 0 and then W'Last = MH.Private_Count - 1
+       and then Catalogue_Hash.Chain.W_Is_V (W, V),
+     Post   =>
+       MH.Shape_Ok (X, W)
+       and then MH.Bits (X, W)
+       and then MH.Chain (MH.Decode_Private (W))
+       and then MH.Zero_Tail (MH.Decode_Private (W))
+       and then MH.Length (MH.Decode_Private (W));
 
    --  The registered hash circuit, with a valid witness, implies four
    --  clauses of the relation on every evaluation that is OK. V is the

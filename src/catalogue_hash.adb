@@ -65,7 +65,7 @@ package body Catalogue_Hash is
    --  Round_Step's body, where the provers did not reach it.
    procedure Lemma_S_Ports_Next
      (S  : Word_Array; R : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs;
-      Bk : Block_Index; T : Round_Index)
+      Bk : Hash_Block; T : Round_Index)
    with Ghost => Proof_Only, Global => null,
         Pre  => S'First = 0 and then S'Last = 7
                 and then Round_Ports (R, Tw, Hw, Bk, T)
@@ -79,7 +79,7 @@ package body Catalogue_Hash is
    --  when a word of round T or later is put into the trace records:
    --  S_Port reads only the words of the earlier rounds and H0's.
    procedure Lemma_S_Port_Tw_Put
-     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Round_Index;
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block; T : Round_Index;
       P  : State_Word; N : Trace_Word; Wr : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => N >= 48 + 2 * T,
@@ -89,7 +89,7 @@ package body Catalogue_Hash is
    --  Round_Ports from its six parts, so that Round_Step can keep it
    --  hidden and give each part its own check.
    procedure Lemma_Round_Ports_Intro
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index)
    with Ghost => Proof_Only, Global => null,
         Pre  => (for all P in State_Word =>
@@ -108,7 +108,8 @@ package body Catalogue_Hash is
    procedure Run
      (Cx : CE.Context;
       K  : CC.Certificate;
-      E  : in out CE.Engine)
+      E  : in out CE.Engine;
+      Lb : out Len_Values)
    is
       --  The records of G1 and of the unpacks are carried, not read, in
       --  the run: their bodies are hidden, given by Lemma_G1_Intro,
@@ -247,7 +248,7 @@ package body Catalogue_Hash is
 
       --  After the transforms: also every word recorded.
       function Chain_Kept return Boolean is
-        (Shape_Kept and then Words_Upto (Max_Blocks, 0, 0))
+        (Shape_Kept and then Words_Upto (All_Blocks, 0, 0))
       with Ghost => Proof_Only, Pre => CE.Context_Ok (Cx);
 
       --  G1 for element El: plucked once, each bit asserted a bit, its
@@ -273,7 +274,7 @@ package body Catalogue_Hash is
          Xi : Gd.Power_Values;
          B4 : Gd.Four_Bits;
       begin
-         Gd.Powers_Of_X (Cx, K, Var (NX + W_Blocks + El), Xi, True);
+         Gd.Powers_Of_X (Cx, K, Elem_Var (El), Xi, True);
          Pows (El) :=
            (X2 => Kept_Term (Xi (2)), X4 => Kept_Term (Xi (4)));
          Last_G1.E.Xi := Xi;
@@ -330,7 +331,7 @@ package body Catalogue_Hash is
                  (for all I in Out_Bits'Range => CV.Valid (Out_Bits (I)))
                  and then
                  (if E.St = CE.Running then
-                    Elem_Ok (Gd.Last_Elem, Var (NX + W_Blocks + El), False,
+                    Elem_Ok (Gd.Last_Elem, Elem_Var (El), False,
                              Coef, Out_Bits, Cx)
                     and then CV.Same_Value (Gd.Last_Elem.Xi (2),
                                             Term_Value (Pows (El).X2))
@@ -347,7 +348,7 @@ package body Catalogue_Hash is
          R  : Pow_Times := Gd.Last_Powers with Ghost => Proof_Only;
       begin
          Xi (0) := Bit (True);
-         Xi (1) := Var (NX + W_Blocks + El);
+         Xi (1) := Elem_Var (El);
          Xi (2) := Term_Value (Pows (El).X2);
          Xi (4) := Term_Value (Pows (El).X4);
          Lemma_Pow_Empty (R, Xi, False, Cx);
@@ -360,7 +361,7 @@ package body Catalogue_Hash is
             pragma Loop_Invariant
               (Proof_Only =>
                  CV.Same_Value (Xi (0), CV.Const (SA.One))
-                 and then CV.Same_Value (Xi (1), Var (NX + W_Blocks + El))
+                 and then CV.Same_Value (Xi (1), Elem_Var (El))
                  and then CV.Same_Value (Xi (2), Term_Value (Pows (El).X2))
                  and then CV.Same_Value (Xi (4), Term_Value (Pows (El).X4))
                  and then
@@ -390,7 +391,7 @@ package body Catalogue_Hash is
          pragma Assert
            (Proof_Only =>
               (if E.St = CE.Running then
-                 Powers_Ok (R, Xi, Var (NX + W_Blocks + El), False, Cx)));
+                 Powers_Ok (R, Xi, Elem_Var (El), False, Cx)));
          Gd.Bits_Of_Powers (Cx, K, Xi, Out_Bits);
          Gd.Last_Elem := (Xi => Xi, T => R, Q => Gd.Last_Pluck);
       end Element_Bits;
@@ -515,13 +516,44 @@ package body Catalogue_Hash is
          end if;
       end Byte_At;
 
+      --  Byte P of block Bk's message: the preimage's, or the item's bits.
+      procedure Block_Byte (Bk, P : Natural; B : out Byte_Bits)
+      with Pre  =>
+              (Proof_Only =>
+                 Ok and then Wit and then Bk < All_Blocks and then P < 64),
+           Post =>
+              (Proof_Only =>
+                 Ok and then Wit and then Kept (E.St'Old)
+                 and then All_Valid (B)
+                 and then
+                 (for all T in 0 .. 7 =>
+                    CV.Same_Value (B (T), Block_Byte_Val (Bk, P, T))))
+      is
+      begin
+         if Bk < Max_Blocks then
+            Byte_At (64 * Bk + P, B);
+         else
+            B := [others => CV.Zero_Value];
+            for T in 0 .. 7 loop
+               B (T) := Var (NX + W_Item
+                             + 8 * (64 * (Bk - Max_Blocks) + P) + T);
+               pragma Loop_Invariant
+                 (for all J in 0 .. T => CV.Valid (B (J)));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    (for all J in 0 .. T =>
+                       CV.Same_Value (B (J), Block_Byte_Val (Bk, P, J))));
+            end loop;
+         end if;
+      end Block_Byte;
+
       --  The element index of word K's first element in part Off of the
       --  trace of block Bk (BlockWitness::input, flatsha256_circuit.h 69
       --  to 87): outw at 8 k, oute at 384 + 16 k, outa at 392 + 16 k,
       --  h1 at 1408 + 8 k.
       function Trace_El (Bk, Off : Natural) return Natural is
         (Trace_Size * Bk + Off)
-      with Pre => Bk < Max_Blocks and then Off <= Trace_Size - 8;
+      with Pre => Bk < All_Blocks and then Off <= Trace_Size - 8;
 
       --  The loops of the end of Run (assert_hash, assert_zero_padding,
       --  find_len) run apart, after the declarations of Run, below.
@@ -620,7 +652,7 @@ package body Catalogue_Hash is
       procedure Transform (Bk : Natural; Bl : Block_Ptr)
       with Pre  =>
               (Proof_Only =>
-                 Ok and then Wit and then Bk < Max_Blocks
+                 Ok and then Wit and then Bk < All_Blocks
                  and then Block_Ok (Bl) and then Pows /= null
                  and then Shape_Kept and then Words_Upto (Bk, 0, 8)
                  and then W_Ports (Bl.W, Shape.Tw, Bk, 16)
@@ -636,7 +668,7 @@ package body Catalogue_Hash is
          procedure Sched_Word (I : Natural)
          with Pre  =>
                  (Proof_Only =>
-                    Ok and then Wit and then Bk < Max_Blocks
+                    Ok and then Wit and then Bk < All_Blocks
                     and then I in Sched_Index
                     and then Block_Ok (Bl) and then Pows /= null
                     and then Shape_Kept
@@ -765,7 +797,7 @@ package body Catalogue_Hash is
             R  : Round_Rec; T : Round_Index)
          with Ghost => Proof_Only,
               Pre  =>
-                 CE.Context_Ok (Cx) and then Bk < Max_Blocks
+                 CE.Context_Ok (Cx) and then Bk < All_Blocks
                  and then Round_Ports (R, Tw, Hw, Bk, T)
                  and then
                  (if E.St = CE.Running then
@@ -789,7 +821,7 @@ package body Catalogue_Hash is
          procedure Round_Step (T : Natural)
          with Pre  =>
                  (Proof_Only =>
-                    Ok and then Wit and then Bk < Max_Blocks
+                    Ok and then Wit and then Bk < All_Blocks
                     and then T in Round_Index
                     and then Block_Ok (Bl) and then Pows /= null
                     and then Shape_Kept
@@ -915,6 +947,10 @@ package body Catalogue_Hash is
                  Same_Word (R.L (0), S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
             Lemma_Same_Word_Refl (Last_Word.W);
             R.Oe := Bl.S (4);
+            --  Carried across the second store into Tw, as R.L (0) is.
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (R.Oe, Shape.Tw (Bk, 48 + 2 * T).W));
             Gd.As_Field_Element (Cx, K, Bl.S (3), Ed);
             pragma Assert (Proof_Only => Shape_Kept);
             R.Afd := Gd.Last_Afe;
@@ -952,6 +988,9 @@ package body Catalogue_Hash is
             Lemma_S_Port_Tw_Put
               (Shape.Tw, Shape.Hw, Bk, T, 7, 49 + 2 * T, Last_Word);
             Shape.Tw := Tw_Put (Shape.Tw, Bk, 49 + 2 * T, Last_Word);
+            pragma Assert
+              (Proof_Only =>
+                 Same_Word (R.Oe, Shape.Tw (Bk, 48 + 2 * T).W));
             pragma Assert
               (Proof_Only =>
                  Same_Word (R.L (0), S_Port (Shape.Tw, Shape.Hw, Bk, T, 7)));
@@ -1076,7 +1115,7 @@ package body Catalogue_Hash is
          procedure Final_Word (I : Natural)
          with Pre  =>
                  (Proof_Only =>
-                    Ok and then Wit and then Bk < Max_Blocks and then I < 8
+                    Ok and then Wit and then Bk < All_Blocks and then I < 8
                     and then Block_Ok (Bl) and then Pows /= null
                     and then Shape_Kept
                     and then Words_Upto (Bk, 176 + I, 8)
@@ -1668,7 +1707,11 @@ package body Catalogue_Hash is
                  (if E.St = CE.Running then
                     ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
                     and then ST.Ln_Upto (Ends_Lg, Cx, Max_Blocks, 0)
-                    and then ST.Vd_Upto (Ends_Lg, Cx, 64)))
+                    and then ST.Vd_Upto (Ends_Lg, Cx, 64)
+                    and then
+                    (for all J in Len_Bit =>
+                       CV.Same_Value
+                         (Ln (J), Ends_Lg.Ln (Max_Blocks - 1, J).S))))
       is
          R : Vind_Rec := (X => CV.Zero_Value, A => CE.No_Done)
          with Ghost => Proof_Only;
@@ -1790,8 +1833,9 @@ package body Catalogue_Hash is
       end Zero_Ends;
 
       --  Length: find_len, flatsha256_circuit.h 282 to 296, then the
-      --  checks of extract_vind, mdoc_hash.h 299 to 312.
-      procedure Length_Ends
+      --  checks of extract_vind, mdoc_hash.h 299 to 312. Bits 3 to 14 of
+      --  the length are handed out in Lb.
+      procedure Length_Ends (Lb : out Len_Values)
       with Pre  =>
               (Proof_Only =>
                  Ok and then Wit and then Chain_Kept and then All_Valid (Nb)),
@@ -1802,7 +1846,11 @@ package body Catalogue_Hash is
                  (if E.St = CE.Running then
                     ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
                     and then ST.Ln_Upto (Ends_Lg, Cx, Max_Blocks, 0)
-                    and then ST.Vd_Upto (Ends_Lg, Cx, 64)))
+                    and then ST.Vd_Upto (Ends_Lg, Cx, 64)
+                    and then
+                    (for all J in Len_Value_Bit =>
+                       CV.Same_Value
+                         (Lb (J), Ends_Lg.Ln (Max_Blocks - 1, J).S))))
       is
          Ln : Bit_Vector (0 .. 63) := [others => CV.Zero_Value];
       begin
@@ -1828,6 +1876,7 @@ package body Catalogue_Hash is
          end loop;
          Length_Bits (Ln);
          Vind_Checks (Ln);
+         Lb := [for J in Len_Value_Bit => Ln (J)];
       end Length_Ends;
 
       --  The bits of byte Q of message word I of block Bk, stored into
@@ -1838,7 +1887,7 @@ package body Catalogue_Hash is
       with Pre  =>
               (Proof_Only =>
                  CE.Context_Ok (Cx)
-                 and then Bk < Max_Blocks and then I <= 15 and then Q <= 3
+                 and then Bk < All_Blocks and then I <= 15 and then Q <= 3
                  and then Ok and then Pows /= null and then Block_Ok (Bl)
                  and then Wit
                  and then Shape_Kept and then Words_Upto (Bk, 0, 0)
@@ -1883,7 +1932,7 @@ package body Catalogue_Hash is
          pragma Annotate
            (GNATprove, Hide_Info, "Expression_Function_Body", Fn_Upto);
       begin
-         Byte_At (64 * Bk + 4 * I + 3 - Q, BB);
+         Block_Byte (Bk, 4 * I + 3 - Q, BB);
          for T in 0 .. 7 loop
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl)
@@ -1897,7 +1946,7 @@ package body Catalogue_Hash is
                  and then
                  (for all J in 0 .. 7 =>
                     CV.Same_Value
-                      (BB (J), Byte_Val (64 * Bk + 4 * I + 3 - Q, J)))
+                      (BB (J), Block_Byte_Val (Bk, 4 * I + 3 - Q, J)))
                  and then
                  (for all J in 0 .. 8 * Q + T - 1 =>
                     CV.Same_Value (Bl.W (I) (J), Msg_Port (Bk, I) (J))));
@@ -1912,7 +1961,8 @@ package body Catalogue_Hash is
       with Ghost => Proof_Only,
            Pre  =>
               CE.Context_Ok (Cx) and then Bl /= null
-              and then Bk in 1 .. Max_Blocks - 1 and then I <= 7
+              and then Bk in Hash_Block and then not Starts (Bk)
+              and then I <= 7
               and then Shape_Kept and then Words_Upto (Bk, 0, I)
               and then W_Ports (Bl.W, Shape.Tw, Bk, 16)
               and then
@@ -2016,7 +2066,7 @@ package body Catalogue_Hash is
       Lemma_Sc_Start (Shape.Sc, Shape.Tw, Cx);
       Lemma_Rd_Start (Shape.Rd, Shape.Tw, Shape.Hw, Cx);
       Lemma_Fn_Start (Shape.Fn, Shape.Tw, Shape.Hw, Cx);
-      for Bk in 0 .. Max_Blocks - 1 loop
+      for Bk in 0 .. All_Blocks - 1 loop
          pragma Loop_Invariant
            (Ok and then Pows /= null and then Block_Ok (Bl));
          pragma Loop_Invariant (Proof_Only => Wit);
@@ -2049,13 +2099,21 @@ package body Catalogue_Hash is
          --  The invariants at the end of the body, so that after the
          --  last word they state what Transform requires.
          for I in 0 .. 7 loop
-            if Bk = 0 then
-               Lemma_Words_Start (Shape.Tw, Shape.Hw, Shape.G1, Cx);
+            if Starts (Bk) then
+               Lemma_Hw_Skip (Shape.Hw, Shape.G1, Cx, Bk, I);
                Gd.Vbit (Unsigned_64
                           (Sha256.Initial_State (Sha256.Word_Index (I))),
                         Bl.H0 (I));
                pragma Assert (Proof_Only => Block_Ok (Bl));
                Lemma_Same_Word_Intro (Bl.H0 (I), H0_Port (Shape.Hw, Bk, I));
+               --  The last invariant on this branch alone, so that its
+               --  preservation does not join the two branches' facts.
+               pragma Assert
+                 (Proof_Only =>
+                    W_Ports (Bl.W, Shape.Tw, Bk, 16)
+                    and then
+                    (for all I2 in 0 .. I =>
+                       Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2))));
             else
                Word_Of (Trace_El (Bk - 1, 1408 + 8 * I), Bl.H0 (I));
                pragma Assert (Proof_Only => Block_Ok (Bl));
@@ -2067,6 +2125,12 @@ package body Catalogue_Hash is
                  (Last_Word, H1_El (Bk - 1, I), Shape.G1, Cx);
                Lemma_Same_Word_Refl (Last_Word.W);
                H0_Next (Bk, I);
+               pragma Assert
+                 (Proof_Only =>
+                    W_Ports (Bl.W, Shape.Tw, Bk, 16)
+                    and then
+                    (for all I2 in 0 .. I =>
+                       Same_Word (Bl.H0 (I2), H0_Port (Shape.Hw, Bk, I2))));
             end if;
             pragma Loop_Invariant
               (Ok and then Pows /= null and then Block_Ok (Bl));
@@ -2082,13 +2146,25 @@ package body Catalogue_Hash is
          end loop;
          Transform (Bk, Bl);
       end loop;
+      --  A cut (chapter 10 Section 4.3): proved like an assertion, then
+      --  the provers of the checks below know only what it states. Kept:
+      --  the engine and the context (Ok), the witness (Wit), the two
+      --  allocations, and every word of every block recorded (Chain_Kept),
+      --  which is what the end of the run reads. Dropped: the facts of
+      --  the loops above, which every check below paid for (40 to 44 s
+      --  each, proved alone) and none of them needs. A fact left out
+      --  would make a check below fail, never pass.
+      pragma Assert_And_Cut
+        (Proof_Only =>
+           Ok and then Wit and then Pows /= null and then Bl /= null
+           and then Chain_Kept);
 
       --  The end of the run: Chain, Zero_Tail and Length, with their
       --  records, put into Shape with those of the blocks.
       Count_Bits (Nb);
       Hash_Ends;
       Zero_Ends;
-      Length_Ends;
+      Length_Ends (Lb);
       Close_Blocks;
       ST.Lemma_Ends_Put (Shape, Nb, Ends_Hs, Ends_Zt, Ends_Lg, Cx);
       Shape :=
@@ -3154,7 +3230,7 @@ package body Catalogue_Hash is
    -----------------------
 
    procedure Lemma_H0_Port_Put
-     (H : Word_Array; Hw : H0_Recs; Bk : Block_Index; I : State_Word;
+     (H : Word_Array; Hw : H0_Recs; Bk : Hash_Block; I : State_Word;
       R : Word_Rec)
    is
    begin
@@ -3166,7 +3242,7 @@ package body Catalogue_Hash is
    -----------------------
 
    procedure Lemma_Sched_Intro
-     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Hash_Block; I : Sched_Index;
       Cx : CE.Context)
    is
    begin
@@ -3178,7 +3254,7 @@ package body Catalogue_Hash is
    ------------------
 
    procedure Lemma_Sc_Put
-     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Hash_Block;
       I  : Sched_Index; R : Sched_Rec)
    is
       pragma Annotate
@@ -3192,7 +3268,7 @@ package body Catalogue_Hash is
    ---------------------
 
    procedure Lemma_Sc_Tw_Put
-     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Hash_Block;
       N  : Natural; K : Trace_Word; R : Word_Rec)
    is
       pragma Annotate
@@ -3216,7 +3292,7 @@ package body Catalogue_Hash is
    -------------------
 
    procedure Lemma_Sc_Next
-     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index)
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Hash_Block)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Sched_Inst);
@@ -3266,7 +3342,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_S_Ports_Next
      (S  : Word_Array; R : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs;
-      Bk : Block_Index; T : Round_Index) is
+      Bk : Hash_Block; T : Round_Index) is
    begin
       for P in State_Word loop
          if P = 0 then
@@ -3289,12 +3365,12 @@ package body Catalogue_Hash is
    end Lemma_S_Ports_Next;
 
    procedure Lemma_S_Port_Tw_Put
-     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Round_Index;
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block; T : Round_Index;
       P  : State_Word; N : Trace_Word; Wr : Word_Rec)
    is null;
 
    procedure Lemma_Round_Ports_Intro
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index)
    is null;
 
@@ -3303,7 +3379,7 @@ package body Catalogue_Hash is
    -----------------------
 
    procedure Lemma_Round_Intro
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context)
    is
    begin
@@ -3316,7 +3392,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Rd_Put
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; T : Round_Index; R : Round_Rec)
+      Bk : Hash_Block; T : Round_Index; R : Round_Rec)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
@@ -3330,7 +3406,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Rd_Tw_Put
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+      Bk : Hash_Block; N : Natural; K : Trace_Word; R : Word_Rec)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Round_Inst);
@@ -3344,7 +3420,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Rd_Hw_Put
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; I : State_Word; R : Word_Rec)
+      Bk : Hash_Block; I : State_Word; R : Word_Rec)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Round_Inst);
@@ -3369,7 +3445,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Rd_Next
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index)
+      Bk : Hash_Block)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Round_Inst);
@@ -3382,7 +3458,7 @@ package body Catalogue_Hash is
    -----------------------
 
    procedure Lemma_Final_Intro
-     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       I  : State_Word; Cx : CE.Context)
    is
    begin
@@ -3395,7 +3471,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Fn_Put
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; I : State_Word; R : Final_Rec)
+      Bk : Hash_Block; I : State_Word; R : Final_Rec)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Final_Ok);
@@ -3409,7 +3485,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Fn_Tw_Put
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+      Bk : Hash_Block; N : Natural; K : Trace_Word; R : Word_Rec)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Final_Inst);
@@ -3423,7 +3499,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Fn_Hw_Put
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; I : State_Word; R : Word_Rec)
+      Bk : Hash_Block; I : State_Word; R : Word_Rec)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Final_Inst);
@@ -3448,7 +3524,7 @@ package body Catalogue_Hash is
 
    procedure Lemma_Fn_Next
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index)
+      Bk : Hash_Block)
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Final_Inst);
@@ -3461,7 +3537,7 @@ package body Catalogue_Hash is
    ------------------
 
    procedure Lemma_Tw_Put
-     (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk : Hash_Block;
       K  : Trace_Word; R : Word_Rec)
    is
    begin
@@ -3473,7 +3549,7 @@ package body Catalogue_Hash is
    ------------------
 
    procedure Lemma_Hw_Put
-     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Hash_Block;
       I  : State_Word; R : Word_Rec)
    is
    begin
@@ -3491,13 +3567,25 @@ package body Catalogue_Hash is
       null;
    end Lemma_Words_Start;
 
+   -------------------
+   -- Lemma_Hw_Skip --
+   -------------------
+
+   procedure Lemma_Hw_Skip
+     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Hash_Block;
+      I  : State_Word)
+   is
+   begin
+      null;
+   end Lemma_Hw_Skip;
+
    ----------------------
    -- Lemma_Words_Next --
    ----------------------
 
    procedure Lemma_Words_Next
      (Tw : Trace_Recs; Hw : H0_Recs; G : G1_Recs; Cx : CE.Context;
-      Bk : Block_Index)
+      Bk : Hash_Block)
    is
    begin
       null;
@@ -4111,8 +4199,9 @@ package body Catalogue_Hash is
          pragma Assert
            (Add_Ok (M, J0, J1, L, Cx) = Add_Ok (Lo, J0, J1, L, Cx));
       else
-         Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
-         Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
+         --  The cells of the node first, before the two halves' facts
+         --  join the context.
+         pragma Assert (Mid (J0, J1) <= Im);
          pragma Assert (M (Mid (J0, J1)) = Lo (Mid (J0, J1)));
          pragma Assert (M (Mid (J0, J1)) (J0) = Lo (Mid (J0, J1)) (J0));
          pragma Assert (M (J1) (Mid (J0, J1)) = Lo (J1) (Mid (J0, J1)));
@@ -4121,6 +4210,8 @@ package body Catalogue_Hash is
                          M (J1) (Mid (J0, J1)), Cx)
             = Add_Node_Ok (Lo (J1) (J0), Lo (Mid (J0, J1)) (J0),
                            Lo (J1) (Mid (J0, J1)), Cx));
+         Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, J0, Mid (J0, J1), L, Cx);
+         Lemma_Add_Lo (Lo, Hi, I0, Im, I1, C, Mid (J0, J1), J1, L, Cx);
          pragma Assert
            (if Add_Ok (Lo, J0, J1, L, Cx) then
               Add_Ok (M, J0, Mid (J0, J1), L, Cx)
@@ -4772,6 +4863,8 @@ package body Catalogue_Hash is
    is
       Coef : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
       E    : CE.Engine;
+      --  The length's bits, for a second run; this check has none.
+      Lb   : Len_Values;
    begin
       --  The plucker's constant terms are not 0 or 1 (ADR 0095, a fact
       --  of the plucker checked at each run).
@@ -4780,7 +4873,7 @@ package body Catalogue_Hash is
          return;
       end if;
       CE.Start_Run (E);
-      Run (Cx, K, E);
+      Run (Cx, K, E, Lb);
       if E.St /= CE.Running then
          St := Of_Engine (E.St);
       elsif not CE.Section_Read (E, K) then

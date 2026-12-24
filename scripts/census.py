@@ -48,7 +48,7 @@ the terms of one wire, the slots of one wire and of one layer, and the
 pairs of one term's expansion.
 
 With --certificate, it also writes the certificate the walk expects
-(Circuit_Certificates, ADR 0094), in version 3 (ADR 0095): for each
+(Circuit_Certificates, ADR 0094), in version 4 (ADR 0099): for each
 layer, each wire's slot count, then an empty section of bindings. The
 walk's part of the certificate of the registered hash circuit in
 tests/vectors/ is written this way; scripts/bindings.py writes its
@@ -100,7 +100,7 @@ def census(data, field):
 
     layers = circ["layers"]
     ninput = circ["ninput"]
-    cert = [b"LFCK", cv.uleb(3), ident, cv.uleb(len(layers))]
+    cert = [b"LFCK", cv.uleb(4), ident, cv.uleb(len(layers))]
     prev = [{0: one}] + [{i: one} for i in range(1, ninput)]
     nvar = ninput
     out = hashlib.sha256()

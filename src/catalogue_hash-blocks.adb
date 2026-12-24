@@ -349,7 +349,7 @@ package body Catalogue_Hash.Blocks is
    ---------------------
 
    procedure Lemma_W_Port_At
-     (Tw : Trace_Recs; Bk : Block_Index; I : Natural; V : SA.Element_Array)
+     (Tw : Trace_Recs; Bk : Hash_Block; I : Natural; V : SA.Element_Array)
    is null;
 
    ---------------------
@@ -357,7 +357,7 @@ package body Catalogue_Hash.Blocks is
    ---------------------
 
    procedure Lemma_S_Port_At
-     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Natural;
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block; T : Natural;
       P  : State_Word; V : SA.Element_Array)
    is null;
 
@@ -486,7 +486,7 @@ package body Catalogue_Hash.Blocks is
    -----------------------
 
    procedure Lemma_Sched_Words
-     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Hash_Block; I : Sched_Index;
       Cx : CE.Context; V : SA.Element_Array)
    is
       M : G.Message_Bits;
@@ -527,7 +527,7 @@ package body Catalogue_Hash.Blocks is
    -------------------
 
    procedure Lemma_Round_E
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context; V : SA.Element_Array)
    is
       M  : G.Message_Bits;
@@ -624,7 +624,7 @@ package body Catalogue_Hash.Blocks is
    -------------------
 
    procedure Lemma_Round_A
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context; V : SA.Element_Array)
    is
       M  : G.Message_Bits;
@@ -737,7 +737,7 @@ package body Catalogue_Hash.Blocks is
    -----------------------
 
    procedure Lemma_Round_Words
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context; V : SA.Element_Array) is
    begin
       Lemma_Round_E (R, Tw, Hw, Bk, T, Cx, V);
@@ -749,7 +749,7 @@ package body Catalogue_Hash.Blocks is
    -----------------------
 
    procedure Lemma_Final_Words
-     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       J  : State_Word; Cx : CE.Context; V : SA.Element_Array)
    is
       H0 : G.State_Bits;
@@ -790,12 +790,12 @@ package body Catalogue_Hash.Blocks is
    ----------------------
 
    procedure Lemma_H0_Bits_At
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array) is
    begin
       pragma Assert (CVG.Model_Fits);
       for I in State_Word loop
-         if Bk = 0 then
+         if Starts (Bk) then
             for J in Gadgets.Bit_Index loop
                CVG.Lemma_Const_Value (H0_Port (Sh.Hw, Bk, I) (J), V);
                pragma Loop_Invariant
@@ -816,7 +816,7 @@ package body Catalogue_Hash.Blocks is
    ---------------------
 
    procedure Lemma_X_Bits_At
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array) is
    begin
       pragma Assert (CVG.Model_Fits);
@@ -848,7 +848,7 @@ package body Catalogue_Hash.Blocks is
    ----------------------
 
    procedure Lemma_State_Bits
-     (R  : Round_Rec; Sh : Shape_State; Bk : Block_Index; T : Round_Index;
+     (R  : Round_Rec; Sh : Shape_State; Bk : Hash_Block; T : Round_Index;
       V  : SA.Element_Array) is
    begin
       for P in State_Word loop
@@ -877,7 +877,7 @@ package body Catalogue_Hash.Blocks is
    ----------------------------
 
    procedure Lemma_Block_Assertions
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array)
    is
       M  : G.Message_Bits;
@@ -926,7 +926,7 @@ package body Catalogue_Hash.Blocks is
    ---------------------------
 
    procedure Lemma_Transform_Block
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array; S : Sha256.State; Block : Bytes.Bytes_64) is
    begin
       Lemma_Block_Assertions (Sh, Cx, Bk, V);

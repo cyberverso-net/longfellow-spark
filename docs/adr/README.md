@@ -97,8 +97,9 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0091](0091-certified-circuits-milestone.md) | Certified circuits: a proved checker for the registered circuits, with two proof backends | Accepted, piece 3 superseded by 0095 | 2026-11-12 |
 | [0092](0092-guide-milestone-closed.md) | The guide for the evaluator closed | Accepted | 2026-11-19 |
 | [0093](0093-the-checker-model.md) | The circuit checker's model: meanings over declared variables, facts computed from the circuit, the certificate as a hint | Accepted, amended by 0094 | 2026-11-26 |
-| [0094](0094-the-certificate-without-hints.md) | The certificate without hints: the walk finds each pair's slot | Accepted | 2026-11-28 |
-| [0095](0095-the-catalogue.md) | The catalogue: upstream's gadgets as templates, matched by bounded unfolding | Accepted | 2026-11-29 |
+| [0094](0094-the-certificate-without-hints.md) | The certificate without hints: the walk finds each pair's slot | Accepted, amended by 0099 | 2026-11-28 |
+| [0095](0095-the-catalogue.md) | The catalogue: upstream's gadgets as templates, matched by bounded unfolding | Accepted, amended by 0099 | 2026-11-29 |
 | [0096](0096-the-lean-reference-at-fde2947a.md) | The Lean reference moves to upstream's fde2947a | Accepted | 2026-12-14 |
 | [0097](0097-the-interop-pin-at-fde2947a.md) | The interoperability pin moves to upstream's fde2947a; the code citations stay at d5e6be7 | Accepted | 2026-12-14 |
 | [0098](0098-e2-taken-modulo-p.md) | The device authentication digest is taken modulo p | Accepted | 2026-12-15 |
+| [0099](0099-the-rest-of-the-hash-circuit.md) | The rest of the hash circuit: the item's blocks in `Catalogue_Hash`, a second unit, and the amendments to the catalogue | Proposed | (on acceptance) |

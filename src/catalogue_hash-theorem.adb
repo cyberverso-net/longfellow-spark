@@ -10,28 +10,12 @@ package body Catalogue_Hash.Theorem is
    package C renames Catalogue_Hash.Chain;
    package T renames Catalogue_Hash.Tail;
 
-   --  The valuation of the walk's lemma for the evaluation: the facts of
-   --  the walk hold at V, and the variable of private input I holds
-   --  W (I). As in the body of Lemma_Hash_Bits, whose postcondition
-   --  states only the clause Bits.
-   procedure Lemma_Facts
-     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
-      X, W : SA.Element_Array; Wr : SA.Seg_Array;
-      V  : out SA.Element_Array)
-   with
-     Global => null,
-     Pre    =>
-       PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
-       and then CK.Accepts (P, K)
-       and then CE.Context_Ok (Cx)
-       and then Forms_Of (P, K, Cx)
-       and then Evaluated_Ok (P, X, W, Wr)
-       and then V'First = 0 and then V'Length = Max_Vars,
-     Post   =>
-       Facts_At (Cx, V)
-       and then W'First = 0 and then W'Last = MH.Private_Count - 1
-       and then C.W_Is_V (W, V);
+   -----------------
+   -- Lemma_Facts --
+   -----------------
 
+   --  As in the body of Lemma_Hash_Bits, whose postcondition states only
+   --  the clause Bits.
    procedure Lemma_Facts
      (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
       X, W : SA.Element_Array; Wr : SA.Seg_Array;
@@ -89,23 +73,25 @@ package body Catalogue_Hash.Theorem is
       end loop;
    end Lemma_Facts;
 
-   ------------------------
-   -- Lemma_Hash_Circuit --
-   ------------------------
+   ---------------------------
+   -- Lemma_Hash_Circuit_At --
+   ---------------------------
 
-   procedure Lemma_Hash_Circuit
+   procedure Lemma_Hash_Circuit_At
      (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
       Wt : CE.Witness; Sh : Shape_State;
       X, W : SA.Element_Array; Wr : SA.Seg_Array;
-      V  : out SA.Element_Array)
+      V  : SA.Element_Array)
    is
+      --  Lemma_Hash_Bits's own valuation, of which only the clause Bits,
+      --  on the inputs alone, is used.
+      Vb : SA.Element_Array (0 .. Max_Vars - 1);
    begin
       --  Bits, on the inputs alone.
-      Lemma_Hash_Bits (P, K, Cx, Wt, Sh, X, W, Wr, V);
+      Lemma_Hash_Bits (P, K, Cx, Wt, Sh, X, W, Wr, Vb);
       pragma Assert (MH.Bits_In (W, MH.W_E, MH.W_Blocks - MH.W_E));
 
-      --  The valuation, and the run's records from the witness.
-      Lemma_Facts (P, K, Cx, X, W, Wr, V);
+      --  The run's records from the witness.
       pragma Assert (Run_Shape (Sh, Cx));
       pragma Assert (Catalogue_Hash.Blocks.Shape_Block_Ok (Sh, Cx));
       pragma Assert (Shape_Chain (Sh, Cx));
@@ -117,6 +103,21 @@ package body Catalogue_Hash.Theorem is
       C.Lemma_Assert_Hash (Sh, Cx, V, W);
       T.Lemma_Zero_Padding (Sh, Cx, V, W);
       T.Lemma_Extract_Vind (Sh, Cx, V, W);
+   end Lemma_Hash_Circuit_At;
+
+   ------------------------
+   -- Lemma_Hash_Circuit --
+   ------------------------
+
+   procedure Lemma_Hash_Circuit
+     (P  : PC.Packed_Circuit; K : CC.Certificate; Cx : CE.Context;
+      Wt : CE.Witness; Sh : Shape_State;
+      X, W : SA.Element_Array; Wr : SA.Seg_Array;
+      V  : out SA.Element_Array)
+   is
+   begin
+      Lemma_Facts (P, K, Cx, X, W, Wr, V);
+      Lemma_Hash_Circuit_At (P, K, Cx, Wt, Sh, X, W, Wr, V);
    end Lemma_Hash_Circuit;
 
 end Catalogue_Hash.Theorem;

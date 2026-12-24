@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- The item's two SHA-256 blocks in the catalogue's check (#172, ADR 0099, the first of its two pull requests). `Catalogue_Hash` checks the blocks of the digest of the disclosed item, numbered 40 and 41, in the same loops as the chain's 40:
+  - the five parts of the shape quantify over 42 blocks, so the premise of `Lemma_Hash_Circuit` asks for a shape valid on 42 blocks, not 40 (agreed by the author; what an accepted check gives is not reduced);
+  - `Run` hands out bits 3 to 14 of the length (`Lb`), with one clause more in its postcondition;
+  - `Lemma_Facts` moves to the spec of `Catalogue_Hash.Theorem`, with the public inputs at V, and `Lemma_Hash_Circuit` is split around `Lemma_Hash_Circuit_At`, its contract unchanged;
+  - the outputs of the circuit are entries of the table of assertions, after its terms (`Catalogue_Forms.Output_Is`); `Asserts_Match` allows them (agreed by the author), and `Lemma_Entry_Zero` gives their product zero from the walk's `Outputs_Zero`;
+  - `Max_Bindings` is 2^23 and `Max_Value_Terms` 129;
+  - the certificate's format is version 4, with the layout of version 3; the reader refuses versions 2 and 3;
+  - `scripts/bindings.py` writes the item's blocks, and the pinned certificate is the new one;
+  - new tests: the outputs' entries on hand-written circuits (the first and the last output named, terms that are not assertions before them, an output's term replaced, a number beyond the last, a zero output with an empty meaning between two others, in a new circuit `c2` of `tests/vectors/checker.txt`); a value of 129 terms accepted and one of 130 refused; hostile cases on the registered pair, a required term replaced with an output's and a certificate of version 3.
+
+  The verdict stays the four clauses, and row T9 rests on the new certificate. In this step the outputs' entries and the values of 129 terms are exercised by those tests only, not by the registered certificate; the 129 terms at the level of the values, not through a template. Proofs: one `pragma Assert_And_Cut` in `Run`, the first in the repository (chapter 10 Section 4.3), and assertions in the bodies of `Run`, `Lemma_Add_Lo` and `Lemma_Pad_Byte`; the two changes to merged contracts above are the only ones that allow more, and no prover setting changed.
 - A check of the free space of the proving machine (#276). A proof from scratch needs at least 29,375 MB above the free space at its start, as measured on 22 December 2026. Up to 19,206 MB of it is Why3's problem files in `/tmp` at once. A run that filled the disk on 21 December lost the provers' answers and failed (#275). Every run of `scripts/remote-check.sh` now starts only with 45,000 MB free:
   - `scripts/space-guard.sh`, sent to the machine with each launch, first cleans the proof session when the run proves, as the run would, then reads the free space;
   - below the threshold the run does not start, its log says why, and a commit's status `prove` is `error`;

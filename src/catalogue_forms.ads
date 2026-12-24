@@ -18,10 +18,14 @@
 --  - Lemma_Forms_Hold: where the facts of the walk hold (Facts_Hold,
 --    which Lemma_Accepts gives for an evaluation that is OK), each
 --    declared variable is the value of its form in the table
---    (Catalogue_Unfolding.Forms_Hold), the premise of Lemma_Closed.
+--    (Catalogue_Unfolding.Forms_Hold), the premise of Lemma_Closed;
+--  - Build also lays out the table of assertions: the circuit's
+--    assertion terms, then its outputs (Asserts_Match), and
+--    Lemma_Entry_Zero gives each entry's product zero where the facts
+--    hold, an output's from Outputs_Zero (ADR 0099).
 --
 --  Documentation: docs/guide/10-certified-circuits.md, the section on
---  the catalogue. Decision: ADR 0095.
+--  the catalogue. Decisions: ADR 0095, ADR 0099.
 --
 --  Proof status (per instance): Gold on Forms_Match and
 --  Lemma_Forms_Hold; Silver on the status (the table's capacity).
@@ -63,7 +67,9 @@ package Catalogue_Forms is
    --  the circuit, from 1 in the order of the walk (scripts/bindings.py
    --  numbers them so), and the two meanings its product reads, of the
    --  wires H1 and H0 of the layer below. The product of the two is
-   --  zero where the facts hold (Asserts_Hold of the checker).
+   --  zero where the facts hold (Asserts_Hold of the checker). Then the
+   --  circuit's outputs, numbered after all the terms, output G as the
+   --  count of terms plus one plus G (ADR 0099).
    --  With defaults, so that the table is allocated in place.
    type Meaning is record
       S : CK.Form_Shape := CK.No_Shape;
@@ -117,13 +123,38 @@ package Catalogue_Forms is
                        CK.TT (P, Ent.Layer, Ent.Index).H0)))
    with Ghost => Proof_Only, Global => null;
 
-   --  Every entry is an assertion term of the circuit, or has the empty
-   --  meaning (an entry the table was allocated with and not filled).
+   --  Entry Ent is output G of the circuit, G = Ent.Index - Len (P, 0) - 1:
+   --  numbered on layer 0 after its terms, with the meaning of output
+   --  wire G as its first (ADR 0099). The circuit says each output is
+   --  zero (Outputs_Zero of the checker), so the entry's product is zero
+   --  whatever its second meaning; Build gives it the constant one.
+   function Output_Is
+     (P : PC.Packed_Circuit; K : CC.Certificate; Ent : Assert_Entry)
+      return Boolean
+   is (Ent.Layer = 0
+       and then CK.Len (P, 0) <= SA.Max_Terms
+       and then Ent.Index > CK.Len (P, 0)
+       and then Ent.Index - CK.Len (P, 0) - 1 < CK.Out_Count (P, 0)
+       and then Ent.Index - CK.Len (P, 0) - 1 <= SA.Max_Wires
+       and then
+       Same_Meaning
+         (Ent.A,
+          CK.Out_Shape (P, K, 0, CK.Reads (P, K, 0), CK.First_Var (P, K, 0),
+                        Ent.Index - CK.Len (P, 0) - 1),
+          CK.Coefs_At (CK.Out_Coefs (P, K, 0, CK.Reads (P, K, 0),
+                                     CK.Read_Coefs (P, K, 0)),
+                       Ent.Index - CK.Len (P, 0) - 1)))
+   with Ghost => Proof_Only, Global => null;
+
+   --  Every entry is an assertion term of the circuit, or one of its
+   --  outputs, or has the empty meaning (an entry the table was
+   --  allocated with and not filled).
    function Asserts_Match
      (P : PC.Packed_Circuit; K : CC.Certificate; T : Assert_Table)
       return Boolean
    is (for all I in T'Range =>
-         T (I).A.S.N = 0 or else Entry_Is (P, K, T (I)))
+         T (I).A.S.N = 0 or else Entry_Is (P, K, T (I))
+         or else Output_Is (P, K, T (I)))
    with Ghost => Proof_Only, Global => null;
 
    --  The value of a meaning at V.
@@ -218,8 +249,8 @@ package Catalogue_Forms is
 
    --  Builds the table for a circuit the walk accepts. On Built, Pool
    --  and Start hold the forms of every declared variable, and Asserts
-   --  the circuit's assertion terms in the order of their numbers;
-   --  otherwise all three are null.
+   --  the circuit's assertion terms in the order of their numbers, then
+   --  its outputs; otherwise all three are null.
    procedure Build
      (P       : PC.Packed_Circuit;
       K       : CC.Certificate;
@@ -292,7 +323,8 @@ package Catalogue_Forms is
      Ghost  => Proof_Only,
      Global => null,
      Pre    =>
-       (Ent.A.S.N = 0 or else Entry_Is (P, K, Ent))
+       (Ent.A.S.N = 0 or else Entry_Is (P, K, Ent)
+        or else Output_Is (P, K, Ent))
        and then CK.Facts_Hold (P, K, V),
      Post   =>
        SA.Same (SA."*" (Meaning_At (Ent.A, V), Meaning_At (Ent.B, V)),

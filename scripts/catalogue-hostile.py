@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The hostile cases of the catalogue's check on the registered hash circuit.
 
-Writes, from the registered circuit and its pinned certificate, two pairs
-that the walk accepts and the catalogue's check must refuse (ADR 0095):
+Writes, from the registered circuit and its pinned certificate, pairs
+that the walk accepts and the catalogue's check must refuse (ADR 0095,
+ADR 0099), and one certificate the reader must refuse:
 
 - a binding changed: in the certificate's section of bindings, one
   binding point from the middle of the required set bound to the next
@@ -23,13 +24,24 @@ that the walk accepts and the catalogue's check must refuse (ADR 0095):
   every term as it was, and the identifier recomputed as above. The walk
   and the templates do not read npublic, but the protocol does: with no
   public input, input 0 is not fixed to one. The catalogue must not run
-  on a header that is not the relation's layout.
+  on a header that is not the relation's layout;
+- an output named: in the certificate's section of assertions, the last
+  required assertion's term replaced with the number of the circuit's
+  first output, the count of its terms plus one. The table of
+  assertions holds the outputs after the terms (ADR 0099), so the
+  number is read; the output's product is not the required one, so the
+  claim does not close;
+- version 3: the pinned certificate with its version made 3, every
+  other byte as it was. Version 4 has the layout of version 3, but a
+  version 3 certificate does not hold the required set as it now
+  stands, so the reader refuses it (Old_Version).
 
 Usage: catalogue-hostile.py CIRCUIT CERTIFICATE OUT_DIR. Writes
 OUT_DIR/binding.lfck, OUT_DIR/plucker.lfc2 and OUT_DIR/plucker.lfck,
 OUT_DIR/round.lfc2 and OUT_DIR/round.lfck, OUT_DIR/npublic.lfc2 and
-OUT_DIR/npublic.lfck, and prints what it changed. Exit status 0, or 1 when the inputs are not the
-registered pair as expected.
+OUT_DIR/npublic.lfck, OUT_DIR/output.lfck and OUT_DIR/version3.lfck,
+and prints what it changed. Exit status 0, or 1 when the inputs are not
+the registered pair as expected.
 """
 
 import importlib.util
@@ -76,8 +88,8 @@ class Reader:
 def changed_binding(cert):
     """The certificate with one binding point rebound to the next
     variable, and a line saying which."""
-    if cert[:4] != b"LFCK" or cert[4] != 3:
-        sys.exit("catalogue-hostile: the certificate is not version 3")
+    if cert[:4] != b"LFCK" or cert[4] != 4:
+        sys.exit("catalogue-hostile: the certificate is not version 4")
     r = Reader(cert, 5 + 32)
     for _ in range(r.nat()):
         for _ in range(r.nat()):
@@ -116,6 +128,47 @@ def changed_binding(cert):
 
 
 FLD = cv.FIELDS["gf2_128"]
+
+
+def replaced_term(circuit, cert):
+    """The certificate with its last required assertion's term replaced
+    by the number of the circuit's first output, the count of its terms
+    plus one (ADR 0099), and a line saying which."""
+    st, circ, _, _ = cv.read_lfc2(FLD, circuit)
+    if st != "ok":
+        sys.exit("catalogue-hostile: the circuit does not parse")
+    nterms = sum(len(terms) for _, _, terms in circ["layers"])
+    r = Reader(cert, 5 + 32)
+    for _ in range(r.nat()):
+        for _ in range(r.nat()):
+            r.nat()
+    for _ in range(r.nat()):
+        r.nat()
+    na_at = r.pos
+    na = r.nat()
+    terms, prev = [], 0
+    for _ in range(na):
+        prev += unzigzag(r.nat())
+        terms.append(prev)
+    if r.pos != len(cert) or na == 0:
+        sys.exit("catalogue-hostile: the section of assertions is not as "
+                 "expected")
+    new = terms[:-1] + [nterms + 1]
+    out = bytearray(cert[:na_at]) + uleb(na)
+    prev = 0
+    for t in new:
+        out += uleb(zigzag(t - prev))
+        prev = t
+    return bytes(out), (f"required assertion {na - 1} of {na}: term"
+                        f" {terms[-1]} replaced with {nterms + 1}, the"
+                        f" circuit's first output")
+
+
+def old_version(cert):
+    """The certificate with its version made 3, the bytes after it as
+    they were: the layout of version 4, which the reader refuses."""
+    return cert[:4] + uleb(3) + cert[5:], "version 4 made 3"
+
 
 
 def constants(circuit):
@@ -222,6 +275,12 @@ def main():
     nc, nk, what = changed_npublic(circuit, cert)
     (out / "npublic.lfc2").write_bytes(nc)
     (out / "npublic.lfck").write_bytes(nk)
+    print("catalogue-hostile: " + what)
+    ok, what = replaced_term(circuit, cert)
+    (out / "output.lfck").write_bytes(ok)
+    print("catalogue-hostile: " + what)
+    vk, what = old_version(cert)
+    (out / "version3.lfck").write_bytes(vk)
     print("catalogue-hostile: " + what)
 
 

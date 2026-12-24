@@ -2,6 +2,11 @@
 --  templates of upstream's gadget code at 0d92f80c, the required set of
 --  the four clauses Bits, Chain, Zero_Tail and Length, and Check.
 --
+--  It also checks the item's two SHA-256 blocks, numbered 40 and 41
+--  after the chain's 40, in the same loops (ADR 0099): they belong to
+--  the clause Value_Digest, whose proof ends in a second unit, and Run
+--  hands out the bits of the length (Lb) that unit reads.
+--
 --  The templates are upstream's functions as written, over the values
 --  of Catalogue_Values, each citing its lines:
 --  - Logic, lib/circuits/logic/logic.h;
@@ -84,12 +89,15 @@ package Catalogue_Hash is
    W_Message    : constant := 776;
    W_Blocks     : constant := 21_112;
    W_Valid_From : constant := 79_992;
+   W_Item       : constant := 80_040;
    W_Item_Blocks  : constant := 81_064;
    W_Digest_Index : constant := 84_008;
    W_Pads       : constant := 84_160;
    Max_Blocks   : constant := 40;
+   Item_Blocks  : constant := 2;
+   All_Blocks   : constant := Max_Blocks + Item_Blocks;
    Trace_Size   : constant := 1_472;    --  one block's packed elements
-   Elements     : constant := Max_Blocks * Trace_Size;
+   Elements     : constant := All_Blocks * Trace_Size;
    Prefix_Length : constant := 18;
    Input_Count  : constant := Public_Count + 84_166;
 
@@ -2281,7 +2289,9 @@ package Catalogue_Hash is
 
    --  The element's variable, after the witness's words.
    function Elem_Var (El : Elem_Index) return CVG.Value is
-     (CVG.Var (Public_Count + W_Blocks + El))
+     (CVG.Var
+        (if El < Max_Blocks * Trace_Size then Public_Count + W_Blocks + El
+         else Public_Count + W_Item_Blocks + (El - Max_Blocks * Trace_Size)))
    with Global => null;
 
    function G1_Ok (G : G1_Rec; El : Elem_Index; Cx : CE.Context)
@@ -2456,10 +2466,20 @@ package Catalogue_Hash is
    --  the state after the block at 176 to 183.
    Trace_Words : constant := Trace_Size / 8;
    subtype Block_Index is Natural range 0 .. Max_Blocks - 1;
+
+   --  Every SHA-256 block of the circuit: the 40 of the message's chain
+   --  (Block_Index), then the two of the item, 40 and 41.
+   subtype Hash_Block is Natural range 0 .. All_Blocks - 1;
+
+   --  The blocks that start from SHA-256's initial state: the first of
+   --  the message and the first of the item.
+   function Starts (Bk : Hash_Block) return Boolean is
+     (Bk = 0 or else Bk = Max_Blocks);
+
    subtype Trace_Word is Natural range 0 .. Trace_Words - 1;
    subtype State_Word is Natural range 0 .. 7;
 
-   function Word_El (Bk : Block_Index; K : Trace_Word) return Word_Start is
+   function Word_El (Bk : Hash_Block; K : Trace_Word) return Word_Start is
      (Trace_Size * Bk + 8 * K);
 
    --  The state after block Bk, word I: the packed elements of h1
@@ -2467,7 +2487,7 @@ package Catalogue_Hash is
    --  there, and block Bk + 1 reads its state there: upstream passes
    --  bw[b].h1 to the next block, which unpacks it
    --  (flatsha256_circuit.h 181, 213).
-   function H1_El (Bk : Block_Index; I : State_Word) return Word_Start is
+   function H1_El (Bk : Hash_Block; I : State_Word) return Word_Start is
      (Word_El (Bk, 176 + I));
 
    --  One unpack: its record and the word it gives.
@@ -2497,15 +2517,15 @@ package Catalogue_Hash is
 
    --  The unpacks of the trace words, and those of the state before
    --  each block after the first (the state after the block before).
-   type Trace_Recs is array (Block_Index, Trace_Word) of Word_Rec;
-   type H0_Recs is array (Block_Index, State_Word) of Word_Rec;
+   type Trace_Recs is array (Hash_Block, Trace_Word) of Word_Rec;
+   type H0_Recs is array (Hash_Block, State_Word) of Word_Rec;
 
    --  The trace words recorded: those of the blocks below Bk, and those
    --  of block Bk below K.
    function Tw_Upto
      (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk, K : Natural)
       return Boolean
-   is (for all B2 in Block_Index =>
+   is (for all B2 in Hash_Block =>
          (for all K2 in Trace_Word =>
             (if B2 < Bk or else (B2 = Bk and then K2 < K) then
                Word_Rec_Ok (Tw (B2, K2), Word_El (B2, K2), G, Cx))))
@@ -2517,9 +2537,11 @@ package Catalogue_Hash is
    function Hw_Upto
      (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk, I : Natural)
       return Boolean
-   is (for all B2 in 1 .. Max_Blocks - 1 =>
+   is (for all B2 in Hash_Block =>
          (for all I2 in State_Word =>
-            (if B2 < Bk or else (B2 = Bk and then I2 < I) then
+            (if not Starts (B2)
+               and then (B2 < Bk or else (B2 = Bk and then I2 < I))
+             then
                Word_Rec_Ok (Hw (B2, I2), H1_El (B2 - 1, I2), G,
                             Cx))))
    with Ghost => Proof_Only, Global => null,
@@ -2528,13 +2550,13 @@ package Catalogue_Hash is
    --  The records with one more word. 'Update, not a delta aggregate:
    --  the arrays have two dimensions.
    function Tw_Put
-     (Tw : Trace_Recs; Bk : Block_Index; K : Trace_Word; R : Word_Rec)
+     (Tw : Trace_Recs; Bk : Hash_Block; K : Trace_Word; R : Word_Rec)
       return Trace_Recs
    is (Tw'Update ((Bk, K) => R))
    with Ghost => Proof_Only, Global => null;
 
    function Hw_Put
-     (Hw : H0_Recs; Bk : Block_Index; I : State_Word; R : Word_Rec)
+     (Hw : H0_Recs; Bk : Hash_Block; I : State_Word; R : Word_Rec)
       return H0_Recs
    is (Hw'Update ((Bk, I) => R))
    with Ghost => Proof_Only, Global => null;
@@ -2542,7 +2564,7 @@ package Catalogue_Hash is
    --  The steps of Tw_Upto and Hw_Upto, apart from the run's body. Each
    --  is stated as an implication, so that it holds unconditionally.
    procedure Lemma_Tw_Put
-     (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Tw : Trace_Recs; G : G1_Recs; Cx : CE.Context; Bk : Hash_Block;
       K  : Trace_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
@@ -2551,10 +2573,10 @@ package Catalogue_Hash is
                  then Tw_Upto (Tw_Put (Tw, Bk, K, R), G, Cx, Bk, K + 1));
 
    procedure Lemma_Hw_Put
-     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Hash_Block;
       I  : State_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
-        Pre  => CE.Context_Ok (Cx) and then Bk >= 1,
+        Pre  => CE.Context_Ok (Cx) and then not Starts (Bk),
         Post => (if Hw_Upto (Hw, G, Cx, Bk, I)
                    and then Word_Rec_Ok (R, H1_El (Bk - 1, I), G, Cx)
                  then Hw_Upto (Hw_Put (Hw, Bk, I, R), G, Cx, Bk, I + 1));
@@ -2567,10 +2589,19 @@ package Catalogue_Hash is
         Post => Tw_Upto (Tw, G, Cx, 0, 0)
                 and then (for all I in 0 .. 8 => Hw_Upto (Hw, G, Cx, 0, I));
 
+   --  A block that starts from the initial state has no state to record.
+   procedure Lemma_Hw_Skip
+     (Hw : H0_Recs; G : G1_Recs; Cx : CE.Context; Bk : Hash_Block;
+      I  : State_Word)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Starts (Bk),
+        Post => (if Hw_Upto (Hw, G, Cx, Bk, I)
+                 then Hw_Upto (Hw, G, Cx, Bk, I + 1));
+
    --  The end of a block is the start of the next.
    procedure Lemma_Words_Next
      (Tw : Trace_Recs; Hw : H0_Recs; G : G1_Recs; Cx : CE.Context;
-      Bk : Block_Index)
+      Bk : Hash_Block)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Tw_Upto (Tw, G, Cx, Bk, Trace_Words)
@@ -2611,7 +2642,7 @@ package Catalogue_Hash is
       Sm => CVG.Zero_Value, Eq => No_Eqmod_Rec)
    with Ghost => Proof_Only;
 
-   type Sched_Recs is array (Block_Index, Sched_Index) of Sched_Rec;
+   type Sched_Recs is array (Hash_Block, Sched_Index) of Sched_Rec;
 
    --  A round, flatsha256_circuit.h 109 to 138. t1 is the sum of h,
    --  Sigma1 (e), Ch (e, f, g), K_t and w_t (add of five words), t2 the
@@ -2672,7 +2703,7 @@ package Catalogue_Hash is
       Eqe | Eqa => No_Eqmod_Rec)
    with Ghost => Proof_Only;
 
-   type Round_Recs is array (Block_Index, Round_Index) of Round_Rec;
+   type Round_Recs is array (Hash_Block, Round_Index) of Round_Rec;
 
    --  A word of the new state, 142 to 149: h1_i asserted h0_i + the
    --  working variable i after the last round. The record: the two
@@ -2695,7 +2726,7 @@ package Catalogue_Hash is
       Eq => No_Eqmod_Rec)
    with Ghost => Proof_Only;
 
-   type Final_Recs is array (Block_Index, State_Word) of Final_Rec;
+   type Final_Recs is array (Hash_Block, State_Word) of Final_Rec;
 
    --  The end of the run, after the blocks: assert_hash,
    --  assert_zero_padding, find_len and the checks of extract_vind. A
@@ -2809,6 +2840,11 @@ package Catalogue_Hash is
       Vd : Vind_Recs;
    end record;
 
+   --  Bits 3 to 14 of the length, the ones extract_vind does not assert
+   --  zero (mdoc_hash.h 299 to 312), as Run hands them out.
+   subtype Len_Value_Bit is Len_Bit range 3 .. 14;
+   type Len_Values is array (Len_Value_Bit) of CVG.Value;
+
    type Shape_State is record
       Bits : Bit_Recs;
       G1   : G1_Recs;
@@ -2839,21 +2875,30 @@ package Catalogue_Hash is
                        CVG.Same_Value (A (J), B (J)))
                  then Same_Word (A, B));
 
+   --  Bit T of byte P of block Bk's message: the preimage's, or the
+   --  item's inputs.
+   function Block_Byte_Val (Bk : Hash_Block; P, T : Natural)
+     return CVG.Value
+   is (if Bk < Max_Blocks then Byte_Val (64 * Bk + P, T)
+       else CVG.Var (Public_Count + W_Item
+                     + 8 * (64 * (Bk - Max_Blocks) + P) + T))
+   with Ghost => Proof_Only, Global => null, Pre => P < 64 and then T < 8;
+
    --  Message word I of block Bk: big-endian, bit 8 q + t of the word is
    --  bit t of byte 64 Bk + 4 I + 3 - q of the preimage
    --  (flatsha256_circuit.h 200 to 210).
-   function Msg_Port (Bk : Block_Index; I : Natural) return Word
+   function Msg_Port (Bk : Hash_Block; I : Natural) return Word
    is ([for J in Gadgets.Bit_Index =>
-          Byte_Val (64 * Bk + 4 * I + 3 - J / 8, J mod 8)])
+          Block_Byte_Val (Bk, 4 * I + 3 - J / 8, J mod 8)])
    with Ghost => Proof_Only, Global => null, Pre => I < 16;
 
    --  The state before block Bk: SHA-256's initial state for the first,
    --  then the unpack of the state after the block before. The ports
    --  read the records' arrays, not the whole Shape, so that a store into
    --  one array leaves the ports of the others as they are.
-   function H0_Port (Hw : H0_Recs; Bk : Block_Index; I : State_Word)
+   function H0_Port (Hw : H0_Recs; Bk : Hash_Block; I : State_Word)
      return Word
-   is (if Bk = 0 then
+   is (if Starts (Bk) then
          [for J in Gadgets.Bit_Index =>
             VBit_Of (Interfaces.Unsigned_64
                        (Sha256.Initial_State (Sha256.Word_Index (I))), J)]
@@ -2861,7 +2906,7 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null;
 
    --  Schedule word I: a message word, or the unpack of word I - 16.
-   function W_Port (Tw : Trace_Recs; Bk : Block_Index; I : Natural)
+   function W_Port (Tw : Trace_Recs; Bk : Hash_Block; I : Natural)
      return Word
    is (if I < 16 then Msg_Port (Bk, I) else Tw (Bk, I - 16).W)
    with Ghost => Proof_Only, Global => null, Pre => I < 64;
@@ -2870,7 +2915,7 @@ package Catalogue_Hash is
    --  of Sha256.Trace.Netlist.Gadget: the a or the e of an earlier
    --  round, or the state before the block.
    function S_Port
-     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Natural;
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block; T : Natural;
       P  : State_Word) return Word
    is (if P <= 3 then
          (if T > P then Tw (Bk, 49 + 2 * (T - 1 - P)).W
@@ -2886,21 +2931,21 @@ package Catalogue_Hash is
    --  inside Run: inside Run, gnat2why took hours to translate each of
    --  them (runs 80 and 81).
    function W_Ports
-     (W : Word_Array; Tw : Trace_Recs; Bk : Block_Index; N : Natural)
+     (W : Word_Array; Tw : Trace_Recs; Bk : Hash_Block; N : Natural)
       return Boolean
    is (for all I in 0 .. 63 =>
          (if I < N then Same_Word (W (I), W_Port (Tw, Bk, I))))
    with Ghost => Proof_Only, Global => null,
         Pre => W'First = 0 and then W'Last = 63;
 
-   function H0_Ports (H : Word_Array; Hw : H0_Recs; Bk : Block_Index)
+   function H0_Ports (H : Word_Array; Hw : H0_Recs; Bk : Hash_Block)
      return Boolean
    is (for all I in State_Word => Same_Word (H (I), H0_Port (Hw, Bk, I)))
    with Ghost => Proof_Only, Global => null,
         Pre => H'First = 0 and then H'Last = 7;
 
    function S_Ports
-     (S : Word_Array; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (S : Word_Array; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T : Natural) return Boolean
    is (for all P in State_Word =>
          Same_Word (S (P), S_Port (Tw, Hw, Bk, T, P)))
@@ -2910,10 +2955,10 @@ package Catalogue_Hash is
    --  The ports of the state kept across a store into Hw, apart from the
    --  run's body.
    procedure Lemma_H0_Port_Put
-     (H : Word_Array; Hw : H0_Recs; Bk : Block_Index; I : State_Word;
+     (H : Word_Array; Hw : H0_Recs; Bk : Hash_Block; I : State_Word;
       R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
-        Pre  => H'First = 0 and then H'Last = 7 and then Bk >= 1,
+        Pre  => H'First = 0 and then H'Last = 7 and then not Starts (Bk),
         Post => (if (for all I2 in 0 .. I - 1 =>
                        Same_Word (H (I2), H0_Port (Hw, Bk, I2)))
                    and then Same_Word (H (I), R.W)
@@ -2933,7 +2978,7 @@ package Catalogue_Hash is
         Pre => CE.Context_Ok (Cx);
 
    function Sched_Ports
-     (R : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index)
+     (R : Sched_Rec; Tw : Trace_Recs; Bk : Hash_Block; I : Sched_Index)
       return Boolean
    is (Same_Word (R.In2, W_Port (Tw, Bk, I - 2))
        and then Same_Word (R.L (1), W_Port (Tw, Bk, I - 7))
@@ -2943,7 +2988,7 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null;
 
    function Sched_Ok
-     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Hash_Block; I : Sched_Index;
       Cx : CE.Context) return Boolean
    is (Sched_Inst (R, Cx) and then Sched_Ports (R, Tw, Bk, I))
    with Ghost => Proof_Only, Global => null,
@@ -2951,7 +2996,7 @@ package Catalogue_Hash is
 
    --  Sched_Ok where its body is hidden.
    procedure Lemma_Sched_Intro
-     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Hash_Block; I : Sched_Index;
       Cx : CE.Context)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
@@ -2963,7 +3008,7 @@ package Catalogue_Hash is
    function Sc_Upto
      (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk, N : Natural)
       return Boolean
-   is (for all B2 in Block_Index =>
+   is (for all B2 in Hash_Block =>
          (for all I2 in Sched_Index =>
             (if B2 < Bk or else (B2 = Bk and then I2 < N) then
                Sched_Ok (Sc (B2, I2), Tw, B2, I2, Cx))))
@@ -2971,14 +3016,14 @@ package Catalogue_Hash is
         Pre => CE.Context_Ok (Cx);
 
    function Sc_Put
-     (Sc : Sched_Recs; Bk : Block_Index; I : Sched_Index; R : Sched_Rec)
+     (Sc : Sched_Recs; Bk : Hash_Block; I : Sched_Index; R : Sched_Rec)
       return Sched_Recs
    is (Sc'Update ((Bk, I) => R))
    with Ghost => Proof_Only, Global => null;
 
    --  The steps of Sc_Upto, apart from the run's body.
    procedure Lemma_Sc_Put
-     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Hash_Block;
       I  : Sched_Index; R : Sched_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
@@ -2989,7 +3034,7 @@ package Catalogue_Hash is
    --  A word stored at K of block Bk is read by no schedule record below
    --  N when K + 16 >= N: the records read the words before their own.
    procedure Lemma_Sc_Tw_Put
-     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index;
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Hash_Block;
       N  : Natural; K : Trace_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx) and then K + 16 >= N,
@@ -3002,7 +3047,7 @@ package Catalogue_Hash is
         Post => Sc_Upto (Sc, Tw, Cx, 0, 16);
 
    procedure Lemma_Sc_Next
-     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Block_Index)
+     (Sc : Sched_Recs; Tw : Trace_Recs; Cx : CE.Context; Bk : Hash_Block)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Sc_Upto (Sc, Tw, Cx, Bk, 64)
@@ -3053,7 +3098,7 @@ package Catalogue_Hash is
         Pre => CE.Context_Ok (Cx);
 
    function Round_Ports
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index) return Boolean
    is ((for all P in State_Word =>
           Same_Word (R.Sv (P), S_Port (Tw, Hw, Bk, T, P)))
@@ -3065,14 +3110,14 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null;
 
    function Round_Ok
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context) return Boolean
    is (Round_Inst (R, Cx) and then Round_Ports (R, Tw, Hw, Bk, T))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
    procedure Lemma_Round_Intro
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
@@ -3085,7 +3130,7 @@ package Catalogue_Hash is
    function Rd_Upto
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
       Bk, N : Natural) return Boolean
-   is (for all B2 in Block_Index =>
+   is (for all B2 in Hash_Block =>
          (for all T2 in Round_Index =>
             (if B2 < Bk or else (B2 = Bk and then T2 < N) then
                Round_Ok (Rd (B2, T2), Tw, Hw, B2, T2, Cx))))
@@ -3093,14 +3138,14 @@ package Catalogue_Hash is
         Pre => CE.Context_Ok (Cx);
 
    function Rd_Put
-     (Rd : Round_Recs; Bk : Block_Index; T : Round_Index; R : Round_Rec)
+     (Rd : Round_Recs; Bk : Hash_Block; T : Round_Index; R : Round_Rec)
       return Round_Recs
    is (Rd'Update ((Bk, T) => R))
    with Ghost => Proof_Only, Global => null;
 
    procedure Lemma_Rd_Put
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; T : Round_Index; R : Round_Rec)
+      Bk : Hash_Block; T : Round_Index; R : Round_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, T)
@@ -3111,7 +3156,7 @@ package Catalogue_Hash is
    --  stored at K >= 48 + 2 N is read by none below N.
    procedure Lemma_Rd_Tw_Put
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+      Bk : Hash_Block; N : Natural; K : Trace_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx) and then N <= 64
                 and then (if N > 0 then K >= 48 + 2 * N),
@@ -3121,7 +3166,7 @@ package Catalogue_Hash is
    --  The state of block Bk is read by no round of the blocks before.
    procedure Lemma_Rd_Hw_Put
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; I : State_Word; R : Word_Rec)
+      Bk : Hash_Block; I : State_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, 0)
@@ -3135,7 +3180,7 @@ package Catalogue_Hash is
 
    procedure Lemma_Rd_Next
      (Rd : Round_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index)
+      Bk : Hash_Block)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Rd_Upto (Rd, Tw, Hw, Cx, Bk, 64)
@@ -3158,7 +3203,7 @@ package Catalogue_Hash is
         Pre => CE.Context_Ok (Cx);
 
    function Final_Ports
-     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       I  : State_Word) return Boolean
    is (Same_Word (R.Hi, H0_Port (Hw, Bk, I))
        and then Same_Word (R.Si, S_Port (Tw, Hw, Bk, 64, I))
@@ -3166,14 +3211,14 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null;
 
    function Final_Ok
-     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       I  : State_Word; Cx : CE.Context) return Boolean
    is (Final_Inst (R, Cx) and then Final_Ports (R, Tw, Hw, Bk, I))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
    procedure Lemma_Final_Intro
-     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       I  : State_Word; Cx : CE.Context)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
@@ -3184,7 +3229,7 @@ package Catalogue_Hash is
    function Fn_Upto
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
       Bk, N : Natural) return Boolean
-   is (for all B2 in Block_Index =>
+   is (for all B2 in Hash_Block =>
          (for all I2 in State_Word =>
             (if B2 < Bk or else (B2 = Bk and then I2 < N) then
                Final_Ok (Fn (B2, I2), Tw, Hw, B2, I2, Cx))))
@@ -3192,14 +3237,14 @@ package Catalogue_Hash is
         Pre => CE.Context_Ok (Cx);
 
    function Fn_Put
-     (Fn : Final_Recs; Bk : Block_Index; I : State_Word; R : Final_Rec)
+     (Fn : Final_Recs; Bk : Hash_Block; I : State_Word; R : Final_Rec)
       return Final_Recs
    is (Fn'Update ((Bk, I) => R))
    with Ghost => Proof_Only, Global => null;
 
    procedure Lemma_Fn_Put
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; I : State_Word; R : Final_Rec)
+      Bk : Hash_Block; I : State_Word; R : Final_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, I)
@@ -3210,7 +3255,7 @@ package Catalogue_Hash is
    --  stored at K >= 176 + N is read by none below N.
    procedure Lemma_Fn_Tw_Put
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; N : Natural; K : Trace_Word; R : Word_Rec)
+      Bk : Hash_Block; N : Natural; K : Trace_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx) and then N <= 64
                 and then (if N > 0 then K >= 176 + N),
@@ -3219,7 +3264,7 @@ package Catalogue_Hash is
 
    procedure Lemma_Fn_Hw_Put
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index; I : State_Word; R : Word_Rec)
+      Bk : Hash_Block; I : State_Word; R : Word_Rec)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, 0)
@@ -3233,7 +3278,7 @@ package Catalogue_Hash is
 
    procedure Lemma_Fn_Next
      (Fn : Final_Recs; Tw : Trace_Recs; Hw : H0_Recs; Cx : CE.Context;
-      Bk : Block_Index)
+      Bk : Hash_Block)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
         Post => (if Fn_Upto (Fn, Tw, Hw, Cx, Bk, 8)
@@ -3295,20 +3340,21 @@ package Catalogue_Hash is
    --  before each block after the first unpacked from the state after
    --  the block before.
    function Shape_Words (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is ((for all Bk in Block_Index =>
+   is ((for all Bk in Hash_Block =>
           (for all K in Trace_Word =>
              Word_Rec_Ok (Sh.Tw (Bk, K), Word_El (Bk, K), Sh.G1, Cx)))
        and then
-       (for all Bk in 1 .. Max_Blocks - 1 =>
-          (for all I in State_Word =>
-             Word_Rec_Ok (Sh.Hw (Bk, I), H1_El (Bk - 1, I), Sh.G1,
-                          Cx))))
+       (for all Bk in Hash_Block =>
+          (if not Starts (Bk) then
+             (for all I in State_Word =>
+                Word_Rec_Ok (Sh.Hw (Bk, I), H1_El (Bk - 1, I), Sh.G1,
+                             Cx)))))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
    --  The schedule of every block, each word's record at its place.
    function Shape_Sched (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (for all Bk in Block_Index =>
+   is (for all Bk in Hash_Block =>
          (for all I in Sched_Index =>
             Sched_Ok (Sh.Sc (Bk, I), Sh.Tw, Bk, I, Cx)))
    with Ghost => Proof_Only, Global => null,
@@ -3316,14 +3362,14 @@ package Catalogue_Hash is
 
    --  The rounds and the new state of every block.
    function Shape_Rounds (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (for all Bk in Block_Index =>
+   is (for all Bk in Hash_Block =>
          (for all T in Round_Index =>
             Round_Ok (Sh.Rd (Bk, T), Sh.Tw, Sh.Hw, Bk, T, Cx)))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
    function Shape_Final (Sh : Shape_State; Cx : CE.Context) return Boolean
-   is (for all Bk in Block_Index =>
+   is (for all Bk in Hash_Block =>
          (for all I in State_Word =>
             Final_Ok (Sh.Fn (Bk, I), Sh.Tw, Sh.Hw, Bk, I, Cx)))
    with Ghost => Proof_Only, Global => null,
@@ -3464,31 +3510,40 @@ package Catalogue_Hash is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
+   --  The values Run hands out are the length's bits 3 to 14 after the
+   --  last block of the message, as Shape_Length records them.
+   function Lengths_Are (Lb : Len_Values; Sh : Shape_State) return Boolean
+   is (for all J in Len_Value_Bit =>
+         CVG.Same_Value (Lb (J), Sh.Lg.Ln (Max_Blocks - 1, J).S))
+   with Ghost => Proof_Only, Global => null;
+
    --  Every word recorded gives Shape_Words; every schedule record,
    --  Shape_Sched; every round and final record, Shape_Rounds and
    --  Shape_Final.
    procedure Lemma_Words_Done (Sh : Shape_State; Cx : CE.Context)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx),
-        Post => (if Tw_Upto (Sh.Tw, Sh.G1, Cx, Max_Blocks, 0)
-                   and then Hw_Upto (Sh.Hw, Sh.G1, Cx, Max_Blocks, 0)
+        Post => (if Tw_Upto (Sh.Tw, Sh.G1, Cx, All_Blocks, 0)
+                   and then Hw_Upto (Sh.Hw, Sh.G1, Cx, All_Blocks, 0)
                  then Shape_Words (Sh, Cx))
                 and then
-                (if Sc_Upto (Sh.Sc, Sh.Tw, Cx, Max_Blocks, 16)
+                (if Sc_Upto (Sh.Sc, Sh.Tw, Cx, All_Blocks, 16)
                  then Shape_Sched (Sh, Cx))
                 and then
-                (if Rd_Upto (Sh.Rd, Sh.Tw, Sh.Hw, Cx, Max_Blocks, 0)
+                (if Rd_Upto (Sh.Rd, Sh.Tw, Sh.Hw, Cx, All_Blocks, 0)
                  then Shape_Rounds (Sh, Cx))
                 and then
-                (if Fn_Upto (Sh.Fn, Sh.Tw, Sh.Hw, Cx, Max_Blocks, 0)
+                (if Fn_Upto (Sh.Fn, Sh.Tw, Sh.Hw, Cx, All_Blocks, 0)
                  then Shape_Final (Sh, Cx));
 
    --  The required set, run on the engine. When the run is not refused,
-   --  the records of its instances are those of Run_Shape.
+   --  the records of its instances are those of Run_Shape, and Lb holds
+   --  bits 3 to 14 of the length, for a second run on the same engine.
    procedure Run
      (Cx : CE.Context;
       K  : CC.Certificate;
-      E  : in out CE.Engine)
+      E  : in out CE.Engine;
+      Lb : out Len_Values)
    with
      Global => (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, Shape)),
      Pre    =>
@@ -3498,7 +3553,9 @@ package Catalogue_Hash is
      Post   =>
        (Proof_Only =>
           CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K)
-          and then (if E.St = CE.Running then Run_Shape (Shape, Cx)));
+          and then
+          (if E.St = CE.Running then
+             Run_Shape (Shape, Cx) and then Lengths_Are (Lb, Shape)));
 
    --  What an acceptance gives (ADR 0095, the theorem): the forms and
    --  the assertion table are Build's; every binding and every term of

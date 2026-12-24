@@ -202,18 +202,18 @@ is
    --  16 to 63, the e and the a of each round, the state after).
    -------------------------------------------------------------------
 
-   function Block_M (Bk : Block_Index; V : SA.Element_Array)
+   function Block_M (Bk : Hash_Block; V : SA.Element_Array)
      return G.Message_Bits
    is ([for I in 0 .. 15 => Word_At (Msg_Port (Bk, I), V)])
    with Global => null, Pre => CVG.Model_Fits;
 
-   function Block_H0 (Hw : H0_Recs; Bk : Block_Index; V : SA.Element_Array)
+   function Block_H0 (Hw : H0_Recs; Bk : Hash_Block; V : SA.Element_Array)
      return G.State_Bits
    is ([for J in Sha256.Word_Index =>
           Word_At (H0_Port (Hw, Bk, Natural (J)), V)])
    with Global => null, Pre => CVG.Model_Fits;
 
-   function Block_X (Tw : Trace_Recs; Bk : Block_Index; V : SA.Element_Array)
+   function Block_X (Tw : Trace_Recs; Bk : Hash_Block; V : SA.Element_Array)
      return G.Block_Witness
    is (G.Block_Witness'
          (W  => [for I in N.Schedule_Step => Word_At (Tw (Bk, I - 16).W, V)],
@@ -268,7 +268,7 @@ is
 
    --  The ports at V.
    procedure Lemma_W_Port_At
-     (Tw : Trace_Recs; Bk : Block_Index; I : Natural; V : SA.Element_Array)
+     (Tw : Trace_Recs; Bk : Hash_Block; I : Natural; V : SA.Element_Array)
    with Global => null,
         Pre  => CVG.Model_Fits and then I < 64,
         Post => Same_Bits (Word_At (W_Port (Tw, Bk, I), V),
@@ -276,7 +276,7 @@ is
                                      I));
 
    procedure Lemma_S_Port_At
-     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index; T : Natural;
+     (Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block; T : Natural;
       P  : State_Word; V : SA.Element_Array)
    with Global => null,
         Pre  => CVG.Model_Fits and then T <= 64,
@@ -319,7 +319,7 @@ is
 
    --  A schedule record at V: the model's assertion of word I holds.
    procedure Lemma_Sched_Words
-     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Block_Index; I : Sched_Index;
+     (R  : Sched_Rec; Tw : Trace_Recs; Bk : Hash_Block; I : Sched_Index;
       Cx : CE.Context; V : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Sched_Inst (R, Cx)
@@ -334,7 +334,7 @@ is
 
    --  The two assertions of a round at V, one by one.
    procedure Lemma_Round_E
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context; V : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Round_Inst (R, Cx)
@@ -350,7 +350,7 @@ is
                 = GF2_128.Zero;
 
    procedure Lemma_Round_A
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context; V : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Round_Inst (R, Cx)
@@ -368,7 +368,7 @@ is
    --  A round record at V: the model's assertions of the new e and the
    --  new a of round T hold.
    procedure Lemma_Round_Words
-     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Round_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       T  : Round_Index; Cx : CE.Context; V : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Round_Inst (R, Cx)
@@ -392,7 +392,7 @@ is
    --  A record of the new state at V: the model's assertion of word J
    --  of h1 holds.
    procedure Lemma_Final_Words
-     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Block_Index;
+     (R  : Final_Rec; Tw : Trace_Recs; Hw : H0_Recs; Bk : Hash_Block;
       J  : State_Word; Cx : CE.Context; V : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Final_Inst (R, Cx)
@@ -432,7 +432,7 @@ is
 
    --  The state before block Bk and the block's witness have bits at V.
    procedure Lemma_H0_Bits_At
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Shape_G1 (Sh, Cx)
@@ -443,7 +443,7 @@ is
                    Gadgets.All_Bits (Block_H0 (Sh.Hw, Bk, V) (J)));
 
    procedure Lemma_X_Bits_At
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Shape_G1 (Sh, Cx)
@@ -453,7 +453,7 @@ is
 
    --  The state a round reads has bits at V.
    procedure Lemma_State_Bits
-     (R  : Round_Rec; Sh : Shape_State; Bk : Block_Index; T : Round_Index;
+     (R  : Round_Rec; Sh : Shape_State; Bk : Hash_Block; T : Round_Index;
       V  : SA.Element_Array)
    with Global => null,
         Pre  => CVG.Model_Fits
@@ -466,7 +466,7 @@ is
 
    --  Every assertion of block Bk holds at V, on words of bits.
    procedure Lemma_Block_Assertions
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Shape_Block_Ok (Sh, Cx)
@@ -485,7 +485,7 @@ is
    --  satisfy the netlist, and the state after it is FIPS 180-4's
    --  compression (Lemma_Block, G4).
    procedure Lemma_Transform_Block
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array; S : Sha256.State; Block : Bytes.Bytes_64)
    with Global => null,
         Pre  => CE.Context_Ok (Cx) and then Shape_Block_Ok (Sh, Cx)

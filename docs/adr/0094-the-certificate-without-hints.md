@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-28, with #171, block 4 of the milestone Certified circuits, before its code; decided by the maintainer on 28 November 2026 over the alternative below, on the census and the measurement of the search). Amends [ADR 0093](0093-the-checker-model.md): its hint is withdrawn, and its fallback "Normal forms computed without a hint" is the decision.
+Accepted (2026-11-28, with #171, block 4 of the milestone Certified circuits, before its code; decided by the maintainer on 28 November 2026 over the alternative below, on the census and the measurement of the search). Amends [ADR 0093](0093-the-checker-model.md): its hint is withdrawn, and its fallback "Normal forms computed without a hint" is the decision. Amended by [ADR 0099](0099-the-rest-of-the-hash-circuit.md) (#172): the certificate's format is version 4, with the layout of version 3; the reader refuses versions 2 and 3.
 
 ## Date
 
