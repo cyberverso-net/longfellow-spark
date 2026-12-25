@@ -125,9 +125,10 @@ CONTEXT=prove
 #  kind of run: a partition or a subprogram proved alone can need as
 #  much as the whole proof. The proof from scratch of 22 December 2026
 #  needed 29,375 MB above its start, up to 19,206 MB of it in /tmp at
-#  once; the threshold adds a margin for the variation between runs,
-#  known from that one complete measurement only (docs/process.md).
-MIN_FREE_MB=45000
+#  once; that of 24 to 25 December 2026 (02c7412) needed 35,331 MB, up
+#  to 25,247 MB in /tmp. From 50,000 MB that run would have ended with
+#  about 14,700 MB free at its least (docs/process.md, #279).
+MIN_FREE_MB=50000
 #  REMOTE_CHECK_POLL, for the tests only (scripts/proof-scripts-test.sh).
 POLL="${REMOTE_CHECK_POLL:-60}"
 
