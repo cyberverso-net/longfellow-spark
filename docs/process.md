@@ -81,7 +81,7 @@ axioms checked, the environment replayed by `leanchecker`; skipped, with a line 
 the job `verify` of GitHub Actions and run by its job `lean`; chapter 10 Section 2.8),
 and the proof of age
 from every one of upstream's 38 test documents (`scripts/mdoc-cases.sh`), which is skipped,
-with a line saying so, on GitHub Actions, whose job would exceed its 30 minutes.
+with a line saying so, on GitHub Actions, whose job would exceed its 45 minutes.
 
 The step lint (`make lint`), in both checks, holds these rules:
 

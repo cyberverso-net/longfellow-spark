@@ -1,6 +1,6 @@
 #!/bin/bash
-#  The tests of nine rules of the proof's scripts (#233, #239, #262,
-#  #264, #261, #276), on
+#  The tests of ten rules of the proof's scripts (#233, #239, #262,
+#  #264, #261, #276, #280), on
 #  temporary trees. Run by the lint step of make check; needs only git,
 #  and runs remote-check.sh with stand-ins for gh and gcloud, so no
 #  network.
@@ -40,6 +40,10 @@
 #    gnatprove the flags prove-partition gives it; its log names the
 #    subprogram, the sources and "session cleaned", and lists the
 #    checks not proved.
+#  - The step test (#280) gives each harness's time, slowest first, and
+#    a harness killed by a signal fails with its status and the shell's
+#    message in its log, its time still given; the times have a decimal
+#    point under a locale whose mark is a comma.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -561,4 +565,38 @@ compgen -G "$T/vm/runs/space-guard*" > /dev/null && fail "a run left its copy of
 grep -q 'cat > ~/runs/space-guard.sh' "$T/repo/scripts/remote-check.sh" && fail "the guard is sent under a name shared by every launch"
 grep -c 'GUARD="space-guard-\$' "$T/repo/scripts/remote-check.sh" | grep -q '^2$' || fail "the commit and tree launches do not each name their own guard"
 
-echo "proof-scripts-test: 9 rules, all as expected"
+#  10. The step test (#280), with stand-ins for alr and for the
+#  harnesses: each prints a line, and catalogue_kat kills itself.
+mkdir -p "$T/harness/scripts" "$T/harness/tests/bin" "$T/harness/bin"
+cp "$ROOT/scripts/check.sh" "$T/harness/scripts/check.sh"
+printf '#!/bin/bash\nexit 0\n' > "$T/harness/bin/alr"
+names="$(sed -n 's/^   local harnesses="\(.*\)"$/\1/p' "$ROOT/scripts/check.sh")"
+[ -n "$names" ] || fail "the test could not read the list of harnesses"
+for h in $names; do
+   printf '#!/bin/bash\necho "%s ran"\n' "$h" > "$T/harness/tests/bin/$h"
+done
+printf '#!/bin/bash\necho "catalogue_kat started"\nkill -9 $$\n' > "$T/harness/tests/bin/catalogue_kat"
+chmod +x "$T/harness/bin/alr" "$T/harness/tests/bin/"*
+#  Under a locale whose decimal mark is a comma, if the system has one,
+#  as the user's may be: the times are still written with a point.
+comma=""
+for l in de_DE.UTF-8 de_DE.utf8 it_IT.UTF-8 it_IT.utf8 fr_FR.UTF-8 fr_FR.utf8; do
+   if [ "$(LC_ALL=$l awk 'BEGIN { printf "%.1f", 1.5 }' 2> /dev/null)" = "1,5" ]; then comma="$l"; break; fi
+done
+out="$(cd "$T/harness" && GIT_CEILING_DIRECTORIES="$T" PATH="$T/harness/bin:$PATH" env ${comma:+LC_ALL=$comma} scripts/check.sh test 2>&1)" \
+   && fail "the step test passed with a harness killed${comma:+ (locale $comma)}: $out"
+grep -q -x 'test: catalogue_kat failed (exit status 137)' <<< "$out" \
+   || fail "a killed harness did not fail with its status: $out"
+grep -q 'Killed' <<< "$out" || fail "the shell's message on the killed harness is not shown: $out"
+grep -q -x 'catalogue_kat started' <<< "$out" || fail "the killed harness's log is not shown: $out"
+grep -q -x 'gf2_128_kat ran' <<< "$out" || fail "a harness's log is not shown: $out"
+times="$(sed -n '/^=== test: the time of each harness, slowest first ===$/,$p' <<< "$out" | tail -n +2)"
+for h in $names; do
+   grep -q -E "^ *[0-9]+\.[0-9] s on the clock, +[0-9]+\.[0-9] s of processor time  $h\$" <<< "$times" \
+      || fail "the time of $h is not given: $times"
+done
+[ "$(grep -c 's on the clock' <<< "$times")" -eq "$(wc -w <<< "$names")" ] \
+   || fail "the times are not one line per harness: $times"
+sort -rn -c <<< "$times" 2> /dev/null || fail "the times are not slowest first: $times"
+
+echo "proof-scripts-test: 10 rules, all as expected"

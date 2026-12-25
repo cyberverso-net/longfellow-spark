@@ -323,9 +323,10 @@ do_partitions_check() {
 }
 
 #  The harnesses are independent, so they run concurrently (ADR 0034)
-#  and the step lasts as long as the slowest. Each writes its own log,
-#  printed in a fixed order once all have finished, so that the output
-#  reads as before and a failure is attributed to its harness. Every
+#  and the step lasts as long as the slowest, given enough cores. Each
+#  writes its own log, printed in a fixed order once all have finished,
+#  so that the output reads as before and a failure is attributed to its
+#  harness. Every
 #  case runs, on both fields: since ADR 0044 the field contracts are
 #  proof-only, and the step lasts as long as circuit_kat on the mDoc
 #  circuits, minutes.
@@ -336,8 +337,20 @@ do_test() {
    local logs status=0 h code
    logs="$(mktemp -d)"
    header "test: $harnesses, concurrently"
+   #  Each harness's time on the clock and of the processor (user and
+   #  system) is kept and printed after the logs (#280): the step lasts
+   #  as long as the slowest on enough cores, and as long as their sum
+   #  over the cores on fewer. The subshell does not stop at a failure,
+   #  so that a harness killed by a signal still has its status (128
+   #  plus the signal) and its time; the shell's message on the signal
+   #  goes to the harness's log, which is printed. The times are written
+   #  and read in the C locale, with a decimal point whatever the user's.
    for h in $harnesses; do
-      ( tests/bin/"$h" > "$logs/$h.log" 2>&1; echo $? > "$logs/$h.status" ) &
+      ( set +e
+        LC_ALL=C
+        TIMEFORMAT='%R %U %S'
+        { time { tests/bin/"$h" > "$logs/$h.log" 2>&1; echo $? > "$logs/$h.status"; } 2>> "$logs/$h.log"; } \
+           2> "$logs/$h.time" ) &
    done
    wait
    #  A harness whose exit status is anything but 0, or was never
@@ -351,6 +364,12 @@ do_test() {
          status=1
       fi
    done
+   header "test: the time of each harness, slowest first"
+   for h in $harnesses; do
+      read -r real user sys < "$logs/$h.time" 2> /dev/null || continue
+      LC_ALL=C awk -v h="$h" -v r="$real" -v u="$user" -v s="$sys" \
+         'BEGIN { printf "%8.1f s on the clock, %8.1f s of processor time  %s\n", r, u + s, h }'
+   done | LC_ALL=C sort -rn
    rm -rf "$logs"
    if [ "$status" -ne 0 ]; then
       exit "$status"
