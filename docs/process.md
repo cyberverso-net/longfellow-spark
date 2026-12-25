@@ -209,6 +209,27 @@ scripts/remote-check.sh --tree build prove-alone UNIT=catalogue_hash SUBP=catalo
 scripts/remote-check.sh --tree-collect  # picks up a tree run later, if the terminal was closed
 ```
 
+**A host that is always on (#285).** The script drives one of two kinds of host:
+
+- **The VM above, by default.** It is started for a run and powers itself off five minutes after it. It is reached through gcloud, whose session must be valid.
+- **A host of kind `ssh`.** It is always on and reached by ssh with a key. Nothing is started or stopped, no cloud session is checked, and no run arms a poweroff.
+
+Everything else is the same for both: the lock, the free space, the results kept, the collection and the status. The kind and the host come from a local configuration outside the repository, `~/.config/longfellow-spark/remote-check.conf`, or the file named by `REMOTE_CHECK_CONFIG`:
+
+```text
+kind=ssh
+host=<the name or address ssh connects to, without a colon>
+user=<the account the runs use>
+key=<the private key>
+label=<the host's name in statuses and messages>
+```
+
+- **The label** is the only name of the host that leaves the laptop: the status `prove` says "on <label>". It holds letters, digits and hyphens only, so a host name with its domain is refused, and at most 12 characters, so that every status fits the 140 that GitHub allows.
+- **The host** is a name or an IPv4 address: an IPv6 address would break the destination of rsync, so a host with a colon is refused; an alias of `~/.ssh/config` serves instead.
+- **The host's key** must already be in `~/.ssh/known_hosts`. It is checked at every connection.
+- **The account** needs, in its home: the repository cloned read-only over https at `~/longfellow-spark`, the toolchain installed through Alire, elan, Rust, and upstream's clone at `~/upstream`. It needs no root rights and no GitHub credential: the status is posted from the laptop.
+- **Without the file,** the host is the VM, as before. `scripts/proof-scripts-test.sh` tests both kinds.
+
 **A tree run's results (#264).** The proof results of a tree run, its `.spark` files and `gnatprove.out`, stay in the machine's working tree only until the next run cleans it. So when a tree run ends, the machine copies the results it wrote to `~/runs/<run>.gnatprove/`, where no later run's cleaning reaches; the latest 20 copies are kept. The collector fetches them to `remote-check-results.tgz` beside `remote-check.log`. A run that only builds keeps none: only files newer than the run's start are copied.
 
 A tree run that ended without being collected (the laptop asleep, a gcloud timeout) is marked on the machine until `--tree-collect` has read its log and fetched its results. While the latest tree run carries the mark, `--tree` does not start and names the `--tree-collect` to run. A sequence of tree runs therefore stops at the first collection that fails, and the results of the run not collected stay to be read. The commit runs of the gate are not held back by it.
