@@ -48,7 +48,7 @@ The rows of the hash circuit:
 | Identifiers below 24 characters at version 7 | Completeness | the clause `Item` | the slot's length against the public length |
 | The docType | Soundness | none in block 1 | the hash circuit reads no docType; the signature circuit's block |
 
-The rows of the signature circuit (the issuer's digest, x(R) and the device key's coordinates below n, e2 bound modulo p, e2 not 0 modulo n, the issuer's key) belong to its own relation, block 6. The row of the version 6 order is out of the milestone's scope.
+The rows of the signature circuit (the issuer's digest below n and bound modulo p, x(R) and the device key's coordinates below n, e2 bound modulo p, e2 not 0 modulo n, the issuer's key) belong to its own relation, block 6. The row of the version 6 order is out of the milestone's scope.
 
 ## 1. The relation of the version 7 hash circuit
 
