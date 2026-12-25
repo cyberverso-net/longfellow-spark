@@ -631,4 +631,59 @@ package Mdoc_Relation.Sig is
    with Global => null,
         Pre => Shape_Ok (X, W) and then X (X_One) = F.One;
 
+   ----------------------------------------------------------------------
+   --  4. The decoding is faithful
+   ----------------------------------------------------------------------
+
+   --  The 64-bit mask of the low T bits.
+   function Low_Mask (T : Natural) return Unsigned_64 is
+     (if T >= 64 then Unsigned_64'Last else Shift_Left (1, T) - 1)
+   with Global => null;
+
+   --  Element Pos + K is One when bit K of L is set, Zero otherwise.
+   function Bits_Layout
+     (A : SAP.Element_Array; Pos : Natural; L : Unsigned_64) return Boolean
+   is
+     (for all K in 0 .. 63 =>
+        A (Pos + K) = (if (Shift_Right (L, K) and 1) = 1 then F.One
+                       else F.Zero))
+   with Global => null,
+        Pre => A'First = 0 and then Pos <= A'Last
+               and then A'Last - Pos >= 63;
+
+   --  64 elements laid out as the bits of L decode to L.
+   procedure Lemma_Limb_Of_Bits
+     (A : SAP.Element_Array; Pos : Natural; L : Unsigned_64)
+   with
+     Global => null,
+     Pre    => A'First = 0 and then Pos <= A'Last
+               and then A'Last - Pos >= 63
+               and then Bits_Layout (A, Pos, L),
+     Post   => Limb_Of_Bits (A, Pos, 64) = L;
+
+   --  128 elements laid out as the bits of G, limb 0 first, decode to
+   --  G: a tag or av as Mdoc_Inputs.Sig_Inputs writes it.
+   procedure Lemma_Gf_At
+     (A : SAP.Element_Array; Pos : Natural; G : GF2_128.Element)
+   with
+     Global => null,
+     Pre    => A'First = 0 and then Pos <= A'Last
+               and then A'Last - Pos >= 127
+               and then Bits_Layout (A, Pos, G.Limbs (0))
+               and then Bits_Layout (A, Pos + 64, G.Limbs (1)),
+     Post   => Gf_At (A, Pos) = G;
+
+   --  Packed elements whose plucked bits are those of L, from bit 64 J,
+   --  decode to the limb L.
+   procedure Lemma_Packed_Limb
+     (W : SAP.Element_Array; Pos, J : Natural; L : Unsigned_64)
+   with
+     Global => null,
+     Pre    => W'First = 0 and then J <= 3
+               and then Pos <= W'Last and then W'Last - Pos >= 127
+               and then (for all T in 0 .. 63 =>
+                           Packed_Bit (W, Pos, 64 * J + T)
+                           = (Shift_Right (L, T) and 1)),
+     Post   => Packed_Limb_Acc (W, Pos, J, 64) = L;
+
 end Mdoc_Relation.Sig;
