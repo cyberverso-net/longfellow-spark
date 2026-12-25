@@ -463,8 +463,14 @@ collect() {
          vm_start
       fi
       if [ "$state" = "RUNNING" ] || [ "$state" = "TERMINATED" ]; then
+         #  The worker writes the result, then removes ~/runs/current:
+         #  the result is read again after the test of the worker, so
+         #  that a run that ends between the two is not taken for lost
+         #  (#286). The launch answers once the worker has written
+         #  ~/runs/commit.pid.
          result="$(remote "if [ -e ~/runs/$SHA.done ]; then cat ~/runs/$SHA.done;
                            elif [ \"\$(cat ~/runs/current 2> /dev/null)\" = $SHA ] && { pgrep -f '[m]ake check' > /dev/null || $COMMIT_ALIVE; }; then echo running;
+                           elif [ -e ~/runs/$SHA.done ]; then cat ~/runs/$SHA.done;
                            else echo lost; fi" 2> /dev/null || echo unreachable)"
          case "$result" in
             running|unreachable) ;;
@@ -951,6 +957,7 @@ if [ "$MODE" = commit ]; then
       cd ~/longfellow-spark && git fetch -q origin && git checkout -q -f --detach $SHA || { rm -f ~/runs/current; echo fetch-failed; exit 0; }
       if [ -x scripts/clean-checkout.sh ]; then scripts/clean-checkout.sh . $SHA > /dev/null 2>&1; else git clean -q -fd && [ \"\$(git rev-parse HEAD)\" = $SHA ] && git diff --quiet HEAD && [ -z \"\$(git ls-files --others --exclude-standard)\" ]; fi || { rm -f ~/runs/current; echo not-clean; exit 0; }
       nohup setsid bash -c 'echo \$\$ \$(cat /proc/sys/kernel/random/boot_id) > ~/runs/commit.pid; start=\$(date +%s); ([ -x scripts/tool-versions.sh ] && LONGFELLOW_UPSTREAM=\$HOME/upstream scripts/tool-versions.sh; bash ~/runs/$GUARD start $MIN_FREE_MB ~/runs/$SHA.space \$\$ $TARGET && { time env LONGFELLOW_UPSTREAM=\$HOME/upstream $MAKE_CMD; c=\$?; bash ~/runs/$GUARD end ~/runs/$SHA.space; exit \$c; }) > ~/runs/$SHA.log 2>&1; code=\$?; rm -f ~/runs/$GUARD; echo \"\$code \$(( (\$(date +%s) - start + 59) / 60 )) $LAUNCH_ID\" > ~/runs/$SHA.done; rm -f ~/runs/current ~/runs/commit.pid; $OFF' > /dev/null 2>&1 < /dev/null &
+      for i in \$(seq 50); do [ -s ~/runs/commit.pid ] && break; sleep 0.1; done
       echo started" 2> /dev/null || echo unreachable)"
    case "$launched" in
       started)
@@ -1053,9 +1060,15 @@ collect_tree() {
          vm_start
       fi
       if [ "$state" = "RUNNING" ] || [ "$state" = "TERMINATED" ]; then
+         #  The tests follow the worker's steps in its order (#286): it
+         #  writes ~/runs/tree.pid, then removes the reservation; it
+         #  writes the result, then removes ~/runs/current and
+         #  ~/runs/tree.pid. A step taken between two tests is seen by
+         #  the next one, so a run that is starting, running or ending
+         #  is never taken for lost.
          result="$(remote "if [ -e ~/runs/$RUN.done ]; then cat ~/runs/$RUN.done;
-                           elif [ \"\$(cat ~/runs/current 2> /dev/null)\" = $RUN ] && read -r p b < ~/runs/tree.pid && [ \"\$b\" = \"\$(cat /proc/sys/kernel/random/boot_id)\" ] && kill -0 \$p 2> /dev/null; then echo running;
                            elif [ -n \"\$(find ~/runs/tree.reserved -maxdepth 1 -name $RUN -mmin -30 2> /dev/null)\" ]; then echo running;
+                           elif [ \"\$(cat ~/runs/current 2> /dev/null)\" = $RUN ] && read -r p b < ~/runs/tree.pid && [ \"\$b\" = \"\$(cat /proc/sys/kernel/random/boot_id)\" ] && kill -0 \$p 2> /dev/null; then echo running;
                            elif [ -e ~/runs/$RUN.done ]; then cat ~/runs/$RUN.done;
                            else echo lost; fi" 2> /dev/null || echo unreachable)"
          case "$result" in

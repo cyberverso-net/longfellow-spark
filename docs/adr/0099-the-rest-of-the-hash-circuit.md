@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Amends ADR 0095 (the binding points, the table of limits, the units, what an entry of the table of assertions names, the premises of `Lemma_Hash_Circuit`) and ADR 0094 (the format's version).
+Proposed while #172 is open; Accepted with the pull request of its last step. Amends ADR 0095 (the binding points, the table of limits, the units, what an entry of the table of assertions names, the premises of `Lemma_Hash_Circuit`) and ADR 0094 (the format's version).
 
 ## Date
 
@@ -91,11 +91,11 @@ Every required assertion closes by exact unfolding, the two outputs included (3,
 - Whether a second theorem proves what the relation means against a model of the MSO is decided at the milestone's close (ADR 0091).
 - The lint for issuers takes the document `Parse` takes. An unlisted complete `58 20` head gives a warning with its offset; `No_Digest_Head_At_End` gives a refusal.
 - The check program takes about a fifth more time, from the values of 129 terms.
-- The gate from scratch becomes longer (to fill in from the block's gate).
+- The gate from scratch becomes longer. By how much is filled in when the last step of #172 is merged, from that step's gate.
 
 ## Verification impact
 
-(To fill in: the checks of each unit, the slowest, what is Gold over Lean lemmas.)
+The checks of each unit, the slowest of them, and what is proved at Gold over the Lean lemmas are filled in when the last step of #172 is merged, from that step's gate. The second step changes them.
 
 - No assumption is added.
 - **Two changes to merged contracts that are not additions,** both agreed by the author:
