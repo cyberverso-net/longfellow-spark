@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- A proving host that is always on (#285). `scripts/remote-check.sh` drives a second kind of host, `ssh`: always on and reached by ssh with a key, so nothing is started or stopped, no gcloud session is needed, and no run arms a poweroff. The lock, the free space, the results kept, the collection and the status are the same as on the VM. The host comes from a local configuration outside the repository (`~/.config/longfellow-spark/remote-check.conf`; a host with a colon is refused), whose label is the only name of the host in the status `prove`; without it the host is the VM, as before. `scripts/check.sh` is unchanged, so the proof inputs are too. Tested in `scripts/proof-scripts-test.sh`, which no longer reads a local configuration; `docs/process.md` says what each kind needs.
 - The item's two SHA-256 blocks in the catalogue's check (#172, ADR 0099, the first of its two pull requests). `Catalogue_Hash` checks the blocks of the digest of the disclosed item, numbered 40 and 41, in the same loops as the chain's 40:
   - the five parts of the shape quantify over 42 blocks, so the premise of `Lemma_Hash_Circuit` asks for a shape valid on 42 blocks, not 40 (agreed by the author; what an accepted check gives is not reduced);
   - `Run` hands out bits 3 to 14 of the length (`Lb`), with one clause more in its postcondition;

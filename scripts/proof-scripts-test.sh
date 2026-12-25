@@ -1,6 +1,6 @@
 #!/bin/bash
-#  The tests of ten rules of the proof's scripts (#233, #239, #262,
-#  #264, #261, #276, #280, #286), on
+#  The tests of eleven rules of the proof's scripts (#233, #239, #262,
+#  #264, #261, #276, #280, #285, #286), on
 #  temporary trees. Run by the lint step of make check; needs only git,
 #  and runs remote-check.sh with stand-ins for gh and gcloud, so no
 #  network.
@@ -46,12 +46,23 @@
 #    a harness killed by a signal fails with its status and the shell's
 #    message in its log, its time still given; the times have a decimal
 #    point under a locale whose mark is a comma.
+#  - A host that is always on (#285), of kind ssh in the local
+#    configuration: a tree run and a commit run complete with no call
+#    of gcloud and no poweroff, and the status names the host by its
+#    label only; a configuration that is incomplete, has an unknown kind
+#    or key, a host with a colon (an IPv6 address, which rsync's
+#    destination cannot hold), or a label with a domain or of more than
+#    12 characters, is
+#    refused, and the longest descriptions with a label of 12 fit.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
+#  No local configuration of the proving host (#285) is read: the tests
+#  name their own, or none, and never reach a real machine.
+export REMOTE_CHECK_CONFIG="$T/no-config"
 fail() { echo "proof-scripts-test: $1" >&2; exit 1; }
 
 #  1. partitions-check, on a small tree.
@@ -221,6 +232,11 @@ expect failure '^make check failed in step prove on vm' 75 3 check yes prove vm
 expect error '^make check-reuse-spark did not start on prove-runner: too little free space' 75 0 "check-reuse-spark $G $H" yes space prove-runner
 expect error '^make check-reuse-lean did not start on prove-runner: too little free space' 75 0 "check-reuse-lean $G $H" yes space prove-runner
 expect error '^make check-reuse did not start on prove-runner: too little free space' 75 0 "check-reuse $G $H $H $G" yes space prove-runner
+#  The longest descriptions, with a label of the most characters a host
+#  of kind ssh may have (#285), still fit.
+expect success "^SPARK 01234567 as fedcba9, Lean fedcba98 as 0123456, proved" 0 999 "check-reuse $G $H $H $G" yes lint abcdefghijkl
+expect error '^make check-reuse did not start on abcdefghijkl: too little free space' 75 0 "check-reuse $G $H $H $G" yes space abcdefghijkl
+expect failure '^make check failed in step vectors on abcdefghijkl after 9999 min$' 2 9999 check yes vectors abcdefghijkl
 
 #  5. The tools' versions at the start of a run's log: a header first,
 #  status 0 with no tool on the path.
@@ -628,4 +644,61 @@ done
    || fail "the times are not one line per harness: $times"
 sort -rn -c <<< "$times" 2> /dev/null || fail "the times are not slowest first: $times"
 
-echo "proof-scripts-test: 10 rules, all as expected"
+#  11. A host that is always on (#285), named in a local configuration:
+#  kind ssh. The stand-in for gcloud records every call, and none may
+#  come; the machine is still $T/vm, with REMOTE_CHECK_KEEP unset, and
+#  the run must not arm a poweroff. The status names the host by its
+#  label, never by its address. A configuration that is not complete,
+#  or whose label is a host name with its domain, is refused.
+cat > "$T/bin/gcloud" <<EOF
+#!/bin/bash
+echo "\$*" >> "$T/gcloud-calls"
+exit 1
+EOF
+#  sudo records its calls: the machine is this one.
+cat > "$T/bin/sudo" <<EOF
+#!/bin/bash
+echo "\$*" >> "$T/sudo-calls"
+EOF
+chmod +x "$T/bin/gcloud" "$T/bin/sudo"
+printf 'kind=ssh\n# the host\nhost=host.example.invalid\nuser=prover\nkey=~/.ssh/test-key\nlabel=test-host\n' > "$T/always-on.conf"
+rm -f "$T/gcloud-calls" "$T/vm/runs/off.pid"
+always_on() {  # arguments of remote-check.sh
+   rm -f "$T/gh-calls"
+   out="$(cd "$T/repo" && PATH="$T/bin:$PATH" REMOTE_CHECK_CONFIG="$T/always-on.conf" REMOTE_CHECK_POLL=1 \
+             bash scripts/remote-check.sh "$@" 2>&1)"
+   status=$?
+}
+always_on --tree build
+[ "$status" -eq 0 ] || fail "a tree run on a host that is always on: status $status, $out"
+grep -q 'make build on test-host, detached' <<< "$out" || fail "a tree run on a host that is always on: $out"
+always_on --full "$R"
+[ "$status" -eq 0 ] || fail "a commit run on a host that is always on: status $status, $out"
+grep -q 'state=success.*on test-host' "$T/gh-calls" || fail "a commit run on a host that is always on: $(cat "$T/gh-calls")"
+grep -q 'example' "$T/gh-calls" && fail "a status named the host's address: $(cat "$T/gh-calls")"
+[ ! -e "$T/gcloud-calls" ] || fail "a host that is always on called gcloud: $(cat "$T/gcloud-calls")"
+if [ -e "$T/vm/runs/off.pid" ]; then
+   kill "$(cat "$T/vm/runs/off.pid")" 2> /dev/null
+   fail "a run on a host that is always on armed a poweroff"
+fi
+printf 'kind=ssh\nhost=host.example.invalid\nuser=prover\nkey=k\n' > "$T/always-on.conf"
+always_on --tree build
+[ "$status" -eq 2 ] && grep -q 'needs host, user, key and label' <<< "$out" || fail "a configuration without a label: status $status, $out"
+printf 'kind=ssh\nhost=host.example.invalid\nuser=prover\nkey=k\nlabel=host.example.invalid\n' > "$T/always-on.conf"
+always_on --tree build
+[ "$status" -eq 2 ] && grep -q 'letters, digits and hyphens' <<< "$out" || fail "a label with a domain: status $status, $out"
+printf 'kind=ssh\nhost=h\nuser=prover\nkey=k\nlabel=abcdefghijklm\n' > "$T/always-on.conf"
+always_on --tree build
+[ "$status" -eq 2 ] && grep -q '12 characters at most' <<< "$out" || fail "a label of 13 characters: status $status, $out"
+printf 'kind=ssh\nhost=2001:db8::1\nuser=prover\nkey=k\nlabel=test-host\n' > "$T/always-on.conf"
+always_on --tree build
+[ "$status" -eq 2 ] && grep -q 'may not contain a colon' <<< "$out" || fail "a host with a colon: status $status, $out"
+printf 'kind=other\n' > "$T/always-on.conf"
+always_on --tree build
+[ "$status" -eq 2 ] && grep -q 'unknown kind of host' <<< "$out" || fail "an unknown kind of host: status $status, $out"
+printf 'kind=ssh\nport=22\n' > "$T/always-on.conf"
+always_on --tree build
+[ "$status" -eq 2 ] && grep -q 'unknown key: port' <<< "$out" || fail "an unknown key: status $status, $out"
+[ ! -e "$T/gcloud-calls" ] || fail "a refused configuration called gcloud: $(cat "$T/gcloud-calls")"
+
+echo "proof-scripts-test: 11 rules, all as expected"

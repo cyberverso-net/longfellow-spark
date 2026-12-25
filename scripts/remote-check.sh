@@ -98,25 +98,106 @@
 #  One run at a time: a run started while another is in progress on the
 #  VM is refused. Both modes take the VM under one lock on the VM
 #  (~/runs/launch.lock), so that two launches cannot both find it free. The VM is stopped at the end unless REMOTE_CHECK_KEEP
-#  is set. The log is written to remote-check.log here.
-#  Needs gcloud authenticated on the developer's account (OS Login), the
-#  key that gcloud compute ssh created (~/.ssh/google_compute_engine),
-#  rsync, and gh authenticated with the right to post commit statuses.
+#  is set. A host that is always on (kind ssh, below) is never started
+#  or stopped. The log is written to remote-check.log here.
+#  Needs, for the VM, gcloud authenticated on the developer's account (OS
+#  Login) and the key that gcloud compute ssh created
+#  (~/.ssh/google_compute_engine); for a host of kind ssh, its key and
+#  its entry in ~/.ssh/known_hosts. Both need rsync, and gh
+#  authenticated with the right to post commit statuses.
 #  The machine keeps a clone of upstream at ~/upstream and cargo under
 #  ~/.cargo, for the measurement series and for the cross-check of the
 #  mDoc proofs with upstream's verifier, which every run gets through
 #  LONGFELLOW_UPSTREAM (scripts/cross-check-upstream.sh, ADR 0087).
 #  The status is posted from this machine, with the developer's gh
 #  account; the VM holds no GitHub credential beyond its read-only
-#  deploy key.
+#  deploy key, and a host of kind ssh none.
 set -eu
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/remote-check-result.sh
 . scripts/remote-check-result.sh
+CONTEXT=prove
+#  The proving host (#285), read from a local configuration outside the
+#  repository: the file named by REMOTE_CHECK_CONFIG, by default
+#  ~/.config/longfellow-spark/remote-check.conf. Without that file, the
+#  host is the Google Cloud VM prove-runner, of kind gcloud: it is
+#  started for a run, powers itself off at the end, and needs gcloud's
+#  session. A host of kind ssh is always on and reached by ssh with a
+#  key: nothing is started or stopped, and no cloud session is checked.
+#  The file has one KEY=value per line, and # for comments:
+#     kind=ssh
+#     host=<the name or address ssh connects to, without a colon>
+#     user=<the account the runs use>
+#     key=<the private key, ~ allowed>
+#     label=<the host's name in statuses and messages>
+#  The label is the only name of the host that leaves this machine, in
+#  the status `prove` on GitHub: letters, digits and hyphens, so that a
+#  host name with its domain cannot be given as the label, and at most
+#  12 characters, so that every description fits GitHub's 140. The host's
+#  key must be in ~/.ssh/known_hosts: it is checked.
+KIND=gcloud
+HOST=""
+HOST_USER=""
+HOST_KEY=""
+LABEL=""
+CONFIG="${REMOTE_CHECK_CONFIG:-$HOME/.config/longfellow-spark/remote-check.conf}"
+if [ -e "$CONFIG" ]; then
+   while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+         ""|"#"*) continue ;;
+         *=*) ;;
+         *) echo "remote-check: $CONFIG: a line that is not KEY=value: $line" >&2; exit 2 ;;
+      esac
+      value="${line#*=}"
+      case "${line%%=*}" in
+         kind)  KIND="$value" ;;
+         host)  HOST="$value" ;;
+         user)  HOST_USER="$value" ;;
+         key)   HOST_KEY="${value/#\~/$HOME}" ;;
+         label) LABEL="$value" ;;
+         *) echo "remote-check: $CONFIG: an unknown key: ${line%%=*}" >&2; exit 2 ;;
+      esac
+   done < "$CONFIG"
+fi
+case "$KIND" in
+   gcloud)
+      if [ -n "$HOST$HOST_USER$HOST_KEY$LABEL" ]; then
+         echo "remote-check: $CONFIG: host, user, key and label are for a host of kind ssh" >&2
+         exit 2
+      fi ;;
+   ssh)
+      if [ -z "$HOST" ] || [ -z "$HOST_USER" ] || [ -z "$HOST_KEY" ] || [ -z "$LABEL" ]; then
+         echo "remote-check: $CONFIG: a host of kind ssh needs host, user, key and label" >&2
+         exit 2
+      fi
+      if ! [[ "$LABEL" =~ ^[A-Za-z0-9-]+$ ]]; then
+         echo "remote-check: $CONFIG: the label may hold letters, digits and hyphens only" >&2
+         exit 2
+      fi
+      #  rsync's destination is user@host:path, which an IPv6 address
+      #  would break: a name, or an alias of ~/.ssh/config, instead.
+      if [[ "$HOST" == *:* ]]; then
+         echo "remote-check: $CONFIG: the host may not contain a colon; give a name, or an alias of ~/.ssh/config" >&2
+         exit 2
+      fi
+      #  No longer than prove-runner: the statuses' descriptions are made
+      #  to fit GitHub's 140 characters with that name.
+      if [ "${#LABEL}" -gt 12 ]; then
+         echo "remote-check: $CONFIG: the label may have 12 characters at most" >&2
+         exit 2
+      fi ;;
+   *)
+      echo "remote-check: $CONFIG: an unknown kind of host: $KIND (gcloud or ssh)" >&2
+      exit 2 ;;
+esac
 PROJECT=longfellow-512114
 ZONE=europe-west4-c
-VM=prove-runner
-CONTEXT=prove
+if [ "$KIND" = gcloud ]; then
+   VM=prove-runner
+   HOST="$VM"
+else
+   VM="$LABEL"
+fi
 #  The least free space, in MB of 1,048,576 bytes, with which a run
 #  starts on the VM (#276): scripts/space-guard.sh, sent with every
 #  launch, reads it after the run's own cleaning and refuses the run
@@ -132,17 +213,28 @@ MIN_FREE_MB=50000
 #  REMOTE_CHECK_POLL, for the tests only (scripts/proof-scripts-test.sh).
 POLL="${REMOTE_CHECK_POLL:-60}"
 
-PROXY="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --zone $ZONE --project $PROJECT --quiet"
-KEY="$HOME/.ssh/google_compute_engine"
-#  ForwardAgent=no: the developer's keys never reach the VM, which
-#  fetches with its own read-only deploy key (core.sshCommand of its
-#  clone names that key and no agent).
-SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no
-          -o ConnectTimeout=30 -o "ProxyCommand=$PROXY"
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-          -o LogLevel=ERROR)
-#  The same options as one string, for rsync -e, which honours quotes.
-SSH_STRING="ssh -i '$KEY' -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no -o 'ProxyCommand=$PROXY' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+#  ForwardAgent=no: the developer's keys never reach the machine, which
+#  fetches with its own read-only deploy key (core.sshCommand of the
+#  VM's clone names that key and no agent), or anonymously over https.
+if [ "$KIND" = gcloud ]; then
+   PROXY="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --zone $ZONE --project $PROJECT --quiet"
+   KEY="$HOME/.ssh/google_compute_engine"
+   SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no
+             -o ConnectTimeout=30 -o "ProxyCommand=$PROXY"
+             -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+             -o LogLevel=ERROR)
+   #  The same options as one string, for rsync -e, which honours quotes.
+   SSH_STRING="ssh -i '$KEY' -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no -o 'ProxyCommand=$PROXY' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+else
+   #  The host's key is checked against ~/.ssh/known_hosts.
+   KEY="$HOST_KEY"
+   SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no
+             -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o LogLevel=ERROR)
+   SSH_STRING="ssh -i '$KEY' -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o LogLevel=ERROR"
+fi
+#  The machine powers itself off five minutes after a run unless
+#  REMOTE_CHECK_KEEP is set; a host of kind ssh never does.
+if [ -n "${REMOTE_CHECK_KEEP:-}" ] || [ "$KIND" = ssh ]; then KEEP=yes; else KEEP=""; fi
 
 repo() { gh repo view --json nameWithOwner --jq .nameWithOwner; }
 
@@ -210,6 +302,10 @@ session_expired() {
 #  EXPIRED when its session has expired.
 vm_status() {
    local state
+   if [ "$KIND" = ssh ]; then
+      echo RUNNING
+      return
+   fi
    if state="$(gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" \
                   --format='value(status)' 2> "$GCLOUD_ERR")"; then
       echo "$state"
@@ -227,6 +323,9 @@ waiting() {  # the command that picks the run up
 
 vm_start() {
    local state
+   if [ "$KIND" = ssh ]; then
+      return
+   fi
    state="$(vm_status)"
    if [ "$state" = EXPIRED ]; then
       session_expired
@@ -239,7 +338,7 @@ vm_start() {
 }
 
 vm_stop() {
-   if [ -z "${REMOTE_CHECK_KEEP:-}" ]; then
+   if [ -z "$KEEP" ]; then
       echo "remote-check: stopping $VM"
       gcloud compute instances stop "$VM" --zone "$ZONE" --project "$PROJECT" --quiet > /dev/null || true
    fi
@@ -273,6 +372,10 @@ UNLOCK='flock -u 9; exec 9>&-'
 
 USER_NAME=""
 need_user() {
+   if [ "$KIND" = ssh ]; then
+      USER_NAME="$HOST_USER"
+      return
+   fi
    if ! USER_NAME="$(gcloud compute os-login describe-profile --project "$PROJECT" \
                         --format='value(posixAccounts[0].username)' 2> "$GCLOUD_ERR")"; then
       if gcloud_expired; then
@@ -282,12 +385,15 @@ need_user() {
       exit 1
    fi
 }
-remote() { ssh "${SSH_OPTS[@]}" "$USER_NAME@$VM" "$1"; }
+remote() { ssh "${SSH_OPTS[@]}" "$USER_NAME@$HOST" "$1"; }
 
 #  Stop the VM unless another run holds it: collecting an old result
 #  must not stop someone else's run.
 stop_if_idle() {
    local held
+   if [ "$KIND" = ssh ]; then
+      return
+   fi
    held="$(remote "if $BUSY; then echo busy; fi" 2> /dev/null || echo unreachable)"
    if [ -z "$held" ]; then
       vm_stop
@@ -839,7 +945,7 @@ if [ "$MODE" = commit ]; then
    #  those five minutes first cancels the pending poweroff. The log
    #  starts with the tools' versions (scripts/tool-versions.sh, when the
    #  commit has it).
-   if [ -n "${REMOTE_CHECK_KEEP:-}" ]; then OFF=true; else OFF='echo $$ > ~/runs/off.pid; sleep 300 && sudo poweroff'; fi
+   if [ -n "$KEEP" ]; then OFF=true; else OFF='echo $$ > ~/runs/off.pid; sleep 300 && sudo poweroff'; fi
    launched="$(remote "mkdir -p ~/runs
       $LOCK || { echo busy launching; exit 0; }
       if $BUSY; then $UNLOCK; echo busy \$(cat ~/runs/current 2> /dev/null); exit 0; fi
@@ -1078,7 +1184,11 @@ if [ "$reserved" = unreachable ]; then
    #  run's, and stop the VM if nothing else holds it.
    remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reserved; fi" 2> /dev/null || true
    stop_if_idle
-   echo "remote-check: no answer from $VM while reserving it; if it is still running, stop it with gcloud compute instances stop $VM" >&2
+   if [ "$KIND" = gcloud ]; then
+      echo "remote-check: no answer from $VM while reserving it; if it is still running, stop it with gcloud compute instances stop $VM" >&2
+   else
+      echo "remote-check: no answer from $VM while reserving it" >&2
+   fi
    exit 1
 fi
 if [ "$reserved" != reserved ]; then
@@ -1098,7 +1208,7 @@ trap 'remote "if [ -e ~/runs/tree.reserved/$RUN ]; then rm -rf ~/runs/tree.reser
 #  the check before the VM is reserved refuses a tree it cannot follow.
 echo "remote-check: copying the working tree"
 rsync -az --delete --exclude .git --exclude remote-check.log --exclude remote-check-results.tgz \
-   --exclude-from=.gitignore -e "$SSH_STRING" ./ "$USER_NAME@$VM:remote-check/"
+   --exclude-from=.gitignore -e "$SSH_STRING" ./ "$USER_NAME@$HOST:remote-check/"
 #  The copy has no .git: what it was copied from, for the log of
 #  prove-alone (scripts/check.sh).
 if [ -n "$(git status --porcelain)" ]; then changes=", with uncommitted changes"; else changes=""; fi
@@ -1114,7 +1224,7 @@ else
    CACHE_ENV=''
 fi
 echo "remote-check: make $TARGETS on $VM, detached, as $RUN"
-if [ -n "${REMOTE_CHECK_KEEP:-}" ]; then OFF=true; else OFF='echo $$ > ~/runs/off.pid; sleep 300 && sudo poweroff'; fi
+if [ -n "$KEEP" ]; then OFF=true; else OFF='echo $$ > ~/runs/off.pid; sleep 300 && sudo poweroff'; fi
 #  The targets travel on stdin, so that their quoting reaches the VM's
 #  shell as typed; the worker evaluates them as the attached mode did.
 printf '%s\n' "$TARGETS" | remote "cat > ~/runs/$RUN.targets"
