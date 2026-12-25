@@ -1,6 +1,6 @@
 #!/bin/bash
 #  The tests of ten rules of the proof's scripts (#233, #239, #262,
-#  #264, #261, #276, #280), on
+#  #264, #261, #276, #280, #286), on
 #  temporary trees. Run by the lint step of make check; needs only git,
 #  and runs remote-check.sh with stand-ins for gh and gcloud, so no
 #  network.
@@ -31,6 +31,8 @@
 #    none of an earlier run's. --tree does not start while the latest
 #    tree run was not collected, or its results could not be fetched,
 #    and does once it is (#264).
+#    A run that starts while the collector reads its state is collected,
+#    not taken for lost (#286).
 #  - The check of the free space (#276): a run starts only with the
 #    threshold free, read after the cleaning of the proof session when
 #    the run proves; its log gives the free space at the start, the
@@ -418,6 +420,33 @@ tree --tree-collect "$run5"
 [ "$status" -eq 0 ] || fail "--tree-collect after a mark not cleared: $out"
 tree --tree build
 [ "$status" -eq 0 ] || fail "a tree run after a collection: status $status, $out"
+#  A run that starts while the collector reads its state (#286). The
+#  stand-in for find, at its first call on the reservation, takes the
+#  worker's first steps in their order: it writes ~/runs/tree.pid for a
+#  live process, then removes the reservation. That process ends the
+#  run two seconds later. The collector must see the run as running,
+#  then collect it, never take it for lost.
+starting=tree-20991231-000000-1
+mkdir -p "$T/vm/runs/tree.reserved"
+touch "$T/vm/runs/tree.reserved/$starting" "$T/race"
+echo "$starting" > "$T/vm/runs/current"
+echo build > "$T/vm/runs/$starting.targets"
+real_find="$(command -v find)"
+cat > "$T/bin/find" <<EOF
+#!/bin/bash
+if [ -e "$T/race" ] && [[ "\$*" == *tree.reserved* ]]; then
+   rm -f "$T/race"
+   ( sleep 2; echo "exit 0" > "$T/vm/runs/$starting.log"; touch "$T/vm/runs/$starting.uncollected"
+     echo "0 1" > "$T/vm/runs/$starting.done"; rm -f "$T/vm/runs/current" "$T/vm/runs/tree.pid" ) > /dev/null 2>&1 &
+   echo "\$! \$(cat /proc/sys/kernel/random/boot_id 2> /dev/null)" > "$T/vm/runs/tree.pid"
+   rm -rf "$T/vm/runs/tree.reserved"
+fi
+exec "$real_find" "\$@"
+EOF
+chmod +x "$T/bin/find"
+tree --tree-collect "$starting"
+rm -f "$T/bin/find"
+[ "$status" -eq 0 ] && [ ! -e "$T/race" ] || fail "a run collected while it starts: status $status, $out"
 
 #  8. prove-alone, with a stand-in for alr that records its arguments:
 #  the session cleaned first, then the proof with prove-partition's
