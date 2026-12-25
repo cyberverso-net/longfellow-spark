@@ -35,7 +35,7 @@
 #    threshold free, read after the cleaning of the proof session when
 #    the run proves; its log gives the free space at the start, the
 #    least free space and the peak of /tmp, and names a run that used
-#    more than 35,000 MB; a refused commit run posts error, not failure.
+#    more than 40,000 MB; a refused commit run posts error, not failure.
 #  - prove-alone (#261) cleans the session before its proof and gives
 #    gnatprove the flags prove-partition gives it; its log names the
 #    subprogram, the sources and "session cleaned", and lists the
@@ -490,39 +490,39 @@ grep -q 'p.adb:4:7: ' <<< "$out" && fail "prove-alone listed a proved check as n
 #  9. The check of the free space (#276), first alone: a run that proves
 #  has its session cleaned before the free space is read; the sampler
 #  keeps the least free space and the peak of /tmp; a run that used more
-#  than 35,000 MB is named; below the threshold the run does not start.
+#  than 40,000 MB is named; below the threshold the run does not start.
 guard() {  # arguments of space-guard.sh
    out="$(cd "$T/vm" && PATH="$T/bin:$PATH" bash "$ROOT/scripts/space-guard.sh" "$@" 2>&1)"
    status=$?
 }
 rm -f "$T/alr-calls"
-echo 50000 > "$T/free"; echo 10000 > "$T/free-next"; echo 20000 > "$T/tmp-size"
+echo 50000 > "$T/free"; echo 9000 > "$T/free-next"; echo 20000 > "$T/tmp-size"
 sleep 60 & watch=$!
-guard start 45000 "$T/space" "$watch" prove-partition PARTITION=one
+guard start 50000 "$T/space" "$watch" prove-partition PARTITION=one
 [ "$status" -eq 0 ] || fail "the guard refused a run with the threshold free: $out"
 grep -q -- '--clean' "$T/alr-calls" 2> /dev/null || fail "the guard did not clean the session of a run that proves"
 for line in "space: the proof session cleaned first, as the run's proof does" \
-            'space: free at the start: 50000 MB (threshold 45000 MB)'; do
+            'space: free at the start: 50000 MB (threshold 50000 MB)'; do
    grep -q -x -F -- "$line" <<< "$out" || fail "the guard's start lacks \"$line\": $out"
 done
 for _ in $(seq 1 100); do
-   read -r _ least _ < "$T/space" && [ "$least" = 10000 ] && break
+   read -r _ least _ < "$T/space" && [ "$least" = 9000 ] && break
    sleep 0.1
 done
 guard end "$T/space"
 kill "$watch" 2> /dev/null
-for line in 'space: free at the start: 50000 MB' 'space: least free: 10000 MB' 'space: peak of /tmp: 20000 MB' \
-            'space: most used above the start: 40000 MB' \
-            'space: more than 35000 MB used above the start: to be reported to the maintainer, with a proposal for a new threshold'; do
+for line in 'space: free at the start: 50000 MB' 'space: least free: 9000 MB' 'space: peak of /tmp: 20000 MB' \
+            'space: most used above the start: 41000 MB' \
+            'space: more than 40000 MB used above the start: to be reported to the maintainer, with a proposal for a new threshold'; do
    grep -q -x -F -- "$line" <<< "$out" || fail "the guard's end lacks \"$line\": $out"
 done
 grep -q '^=== ' <<< "$out" && fail "the guard's end has a header, which the collector would take for the failed step: $out"
 [ ! -e "$T/space" ] && [ ! -e "$T/space.pid" ] || fail "the guard's end left its record"
 rm -f "$T/alr-calls"
-echo 44999 > "$T/free"
-guard start 45000 "$T/space" $$ build
+echo 49999 > "$T/free"
+guard start 50000 "$T/space" $$ build
 [ "$status" -eq 75 ] || fail "the guard did not refuse a run below the threshold: status $status, $out"
-grep -q -x -F 'space: 44999 MB free, below the threshold of 45000 MB: the run does not start; free the disk (docs/process.md)' <<< "$out" \
+grep -q -x -F 'space: 49999 MB free, below the threshold of 50000 MB: the run does not start; free the disk (docs/process.md)' <<< "$out" \
    || fail "the guard's refusal: $out"
 [ ! -e "$T/alr-calls" ] || fail "the guard cleaned the session of a run that does not prove"
 [ ! -e "$T/space" ] || fail "a refused run started the sampler"
@@ -534,7 +534,7 @@ tree --tree prove-partition
 [ "$status" -eq 1 ] || fail "a tree run below the threshold: status $status, $out"
 grep -q 'make prove-partition did not start: too little free space on prove-runner' <<< "$out" \
    || fail "a tree run below the threshold: $out"
-grep -q -x 'space: free at the start: 1000 MB (threshold 45000 MB)' "$T/repo/remote-check.log" \
+grep -q -x 'space: free at the start: 1000 MB (threshold 50000 MB)' "$T/repo/remote-check.log" \
    || fail "the log of a refused tree run: $(cat "$T/repo/remote-check.log")"
 run6="$(cat "$T/vm/runs/tree.last")"
 [ ! -e "$T/vm/runs/$run6.uncollected" ] || fail "a refused tree run was not counted as collected"
@@ -565,7 +565,7 @@ commit_run() {
 }
 commit_run
 [ "$status" -eq 0 ] || fail "a commit run above the threshold: status $status, $out"
-grep -q '^remote-check: space: free at the start: 50000 MB (threshold 45000 MB)$' <<< "$out" \
+grep -q '^remote-check: space: free at the start: 50000 MB (threshold 50000 MB)$' <<< "$out" \
    || fail "a commit run's space on the terminal: $out"
 grep -q 'state=success' "$T/gh-calls" || fail "a commit run above the threshold did not post success: $(cat "$T/gh-calls")"
 echo 1000 > "$T/free"

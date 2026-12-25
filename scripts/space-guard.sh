@@ -21,18 +21,18 @@
 #     space-guard.sh end STATE
 #        Run after make. Stops the sampler and writes the free space at
 #        the start, the least free space, the peak of /tmp and the most
-#        used above the start. A run that used more than 35,000 MB above
+#        used above the start. A run that used more than 40,000 MB above
 #        its start is named, to be reported with a proposal for a new
 #        threshold.
 #
 #  Sizes are in MB of 1,048,576 bytes, as df -B1M and du -sm count them.
 #  The provers' temporary files are written to /tmp, on the same disk:
-#  the proof of 22 December 2026 needed 29,375 MB above its start, up to
-#  19,206 MB of them in /tmp at once (docs/process.md).
+#  the proof of 24 to 25 December 2026 needed 35,331 MB above its start,
+#  up to 25,247 MB of them in /tmp at once (docs/process.md).
 
 set -u
 
-REPORT_MB=35000
+REPORT_MB=40000
 
 free_mb() { df -B1M --output=avail / | tail -1 | tr -d ' '; }
 tmp_mb() { du -sm /tmp 2> /dev/null | cut -f1; }
