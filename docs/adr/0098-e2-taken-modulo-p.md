@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-12-15, with #231; decided by the maintainer on 14 December 2026, aligned with upstream).
+Accepted (2026-12-15, with #231; decided by the maintainer on 14 December 2026, aligned with upstream). Amended on 2026-12-25, with #289: point 3 names the difference p only; a signature on a digest that differs from e2 by p - n also verifies for the session, and by n as in any ECDSA verifier. The issuer's digest is bound to its signature modulo p in the same way, though it is not a public input. Chapter 9 Section 6 lists both conditions.
 
 ## Date
 

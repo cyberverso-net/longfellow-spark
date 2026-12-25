@@ -64,6 +64,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
+- The conditions on the digests modulo p, and ECDSA's own premise, listed (#289). The signature circuit binds the 256-bit scalar it verifies to the digest only modulo p, and a signature verifies for a scalar equal to its digest modulo n, so a signature on a digest that differs by p or by p - n can pass:
+  - chapter 9 Section 6 gains the soundness row "The issuer's digest bound modulo p", and the row "e2 bound modulo p" names p - n beside p, and n as ECDSA's own;
+  - the register gains row S7, the unforgeability of ECDSA with SHA-256 on P-256, a standard premise not reduced to the discrete logarithm, and row S8, preimage resistance of SHA-256 for these targets; S6 refers to S7;
+  - ADR 0098 carries a Status note: its point 3 named p only, and said the issuer's signature was untouched.
+
+  Documents only: no source changes.
 - The free-space thresholds of the proving machine (#279). A run now starts only with 50,000 MB free, not 45,000, and a run that used more than 40,000 MB above its start, not 35,000, is named in its log. The proof from scratch of 24 to 25 December 2026 needed 35,331 MB above its start, with up to 25,247 MB in `/tmp`; that of 22 December needed 29,375 MB. From 50,000 MB, the later run would have ended with about 14,700 MB free at its least. `docs/process.md` gives the figures.
 - The time limit of the job `verify` is 45 minutes, not 30 (#280, a note on ADR 0034). On 24 December 2026 the job took 22 to 28 minutes and once went over 30: its steps `test` and `cli` vary with the runner, from 12 to 16 and from 7 to 11 minutes on the same commit. `make test` now prints each harness's time on the clock and of the processor, slowest first.
 - The documents describe the limits of the provers as they are (#269, a note on ADR 0020). The timeout and the recorded times are processor time, not time on the clock, and with a step budget set a prover is stopped at twice the timeout plus one second, 241 seconds. The rule on slow checks is stated once: no check above 60 seconds of processor time on the proving machine, so that the proof is reproduced on a processor up to four times slower. Ten older checks are above it (#268). No prover setting changes. Section B9.5 of the primer says what an evaluator on a slower machine can see fail, and what to do.
