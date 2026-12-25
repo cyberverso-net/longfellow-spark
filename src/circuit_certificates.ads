@@ -15,10 +15,15 @@
 --  against the circuit and refuses a wrong one; a wrong binding can make
 --  it refuse, not accept.
 --
+--  Version 4 has the layout of version 3 (ADR 0099). A number in the
+--  section of assertions may also name one of the circuit's outputs,
+--  numbered after all its terms; a version 3 certificate does not hold
+--  the required set as it now stands.
+--
 --  The bytes, all integers ULEB128 as in the circuit file (Uleb128):
 --
 --    "LFCK"  magic
---    3       version
+--    4       version
 --    32      the identifier of the circuit the certificate is for
 --    NL      the number of layers
 --    then, for each layer from the last to 0:
@@ -30,16 +35,19 @@
 --    NA      the required assertions
 --    NA times: the zigzag of the term less the previous term (0 before
 --              the first); terms are numbered from 1 over the layers in
---              the order of the walk, and in a layer in the file's order
+--              the order of the walk, and in a layer in the file's order;
+--              output G of the circuit is the count of terms plus 1 + G
 --
 --  and nothing after. The zigzag of d is 2 d for d >= 0 and -2 d - 1
 --  for d < 0. Read refuses a file that does not follow it, or whose
 --  counts exceed the bounds below, with a status of its own; a file of
---  version 2, the walk's counts alone, with Old_Version.
+--  version 2, the walk's counts alone, or of version 3, with
+--  Old_Version.
 --
 --  Documentation: docs/guide/10-certified-circuits.md, Section 3 and
 --  the section on the catalogue. Decisions: ADR 0091 (the certificate),
---  ADR 0093 (the model), ADR 0094 (no hints), ADR 0095 (the bindings).
+--  ADR 0093 (the model), ADR 0094 (no hints), ADR 0095 (the bindings),
+--  ADR 0099 (version 4).
 --
 --  Proof status: Silver (absence of run-time errors on any bytes, and
 --  the Post of Read). Nothing here relates the certificate to a circuit:
@@ -74,7 +82,7 @@ package Circuit_Certificates is
 
    --  The catalogue's capacities for the bindings (ADR 0095, the limits),
    --  and the largest variable or term a binding may name.
-   Max_Bindings : constant := 2 ** 22;
+   Max_Bindings : constant := 2 ** 23;
    Max_Required : constant := 2 ** 19;
    Max_Ref      : constant := 2 ** 26;
 
@@ -93,7 +101,8 @@ package Circuit_Certificates is
    --  A binding: 0 for none, or a variable.
    subtype Binding is Natural range 0 .. Max_Ref;
    type Binding_Array is array (Natural range <>) of Binding;
-   --  A term of the circuit, numbered from 1.
+   --  A term of the circuit, numbered from 1, or one of its outputs,
+   --  numbered after the terms.
    subtype Term_Ref is Positive range 1 .. Max_Ref;
    type Term_Ref_Array is array (Natural range <>) of Term_Ref;
 
@@ -134,8 +143,8 @@ package Circuit_Certificates is
    type Status is
      (Ok,
       Bad_Magic,          --  not "LFCK"
-      Old_Version,        --  version 2, without the bindings
-      Bad_Version,        --  a version other than 2 or 3
+      Old_Version,        --  version 2 or 3
+      Bad_Version,        --  a version other than 2, 3 or 4
       Truncated,          --  the bytes end inside the certificate
       Bad_Integer,        --  an integer of more than four bytes
       Bound_Exceeded,     --  a count, variable or term beyond the

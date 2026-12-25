@@ -6,7 +6,9 @@ What the catalogue checks. The required set of four clauses of the hash
 relation (Bits, Chain, Zero_Tail and Length of src/mdoc_relation-hash.ads)
 is computed from the relation's layout of the inputs and from upstream's
 gadget code at 0d92f80c, in the order of scripts/values-check.py, the
-required set of register row V15. Each template is run over polynomials
+required set of register row V15, with the item's two SHA-256 blocks
+added to the chain's 40 in the same loops (ADR 0099), as
+Catalogue_Hash.Run makes them. Each template is run over polynomials
 in the circuit's variables. At each binding point the certificate gives
 a declared variable or none:
 
@@ -100,8 +102,12 @@ MAX_CLAIM_TERMS = 15_300
 MAX_TERMS = 2 ** 15
 MAX_DEGREE = 18
 MAX_SUBSTITUTIONS = 20
-MAX_BINDINGS = 2 ** 22
+MAX_BINDINGS = 2 ** 23        # ADR 0099
 MAX_REQUIRED = 2 ** 19
+
+# The item and its two block traces in the private inputs
+# (src/mdoc_relation-hash.ads W_Item, W_Item_Blocks).
+W_ITEM, W_ITEM_BLOCKS = 80_040, 81_064
 
 
 class Refused(Exception):
@@ -741,20 +747,30 @@ def required(E):
     for i in VC.bit_positions():
         L.assert_is_bit(x(i), "input")
 
+    # The blocks: the 40 of the signed message's chain, then the item's
+    # two, numbered 40 and 41 (ADR 0099), whose traces are attr_sha_
+    # (mdoc_hash.h 461 to 466). Run takes all 42 in the same loops.
+    all_blocks = VC.MAX_BLOCKS + 2
+
+    def base_of(b):
+        if b < VC.MAX_BLOCKS:
+            return NX + VC.W_BLOCKS + VC.TRACE * b
+        return NX + W_ITEM_BLOCKS + VC.TRACE * (b - VC.MAX_BLOCKS)
+
     def trace(b):
         # BlockWitness::input, flatsha256_circuit.h 69 to 87.
-        base = NX + VC.W_BLOCKS + VC.TRACE * b
+        base = base_of(b)
         outw = [[base + 8 * k + i for i in range(8)] for k in range(48)]
         oute = [[base + 384 + 16 * k + i for i in range(8)] for k in range(64)]
         outa = [[base + 392 + 16 * k + i for i in range(8)] for k in range(64)]
         h1 = [[base + 1408 + 8 * k + i for i in range(8)] for k in range(8)]
         return outw, oute, outa, h1
 
-    # G1: every element of the signed message's traces plucked, each bit
-    # asserted (bit_plucker.h 140 to 151).
-    for b in range(VC.MAX_BLOCKS):
+    # G1: every element of the blocks' traces plucked, each bit asserted
+    # (bit_plucker.h 140 to 151).
+    for b in range(all_blocks):
         E.where = "G1 block %d" % b
-        base = NX + VC.W_BLOCKS + VC.TRACE * b
+        base = base_of(b)
         for el in range(base, base + VC.TRACE):
             bits_of[el] = P.pluck(x(el), "pluck")
 
@@ -773,16 +789,25 @@ def required(E):
         return [x(NX + VC.W_MESSAGE + 8 * (p - len(VC.PREFIX)) + t)
                 for t in range(8)]
 
+    def block_byte(b, p):
+        # Byte p of block b: the preimage's for the chain; for the item's
+        # blocks, attrb_ (mdoc_hash.h 461 to 466).
+        if b < VC.MAX_BLOCKS:
+            return byte(64 * b + p)
+        return [x(NX + W_ITEM + 8 * (64 * (b - VC.MAX_BLOCKS) + p) + t)
+                for t in range(8)]
+
     # Chain: assert_message, flatsha256_circuit.h 192 to 221, the words
     # big-endian (204 and 205), the transform of each block (177 to 187,
-    # then 91 to 150).
-    for b in range(VC.MAX_BLOCKS):
+    # then 91 to 150). Block 40 starts from the initial state, as block 0.
+    for b in range(all_blocks):
         E.where = "Chain block %d" % b
-        win = [byte(64 * b + 4 * i + 3) + byte(64 * b + 4 * i + 2)
-               + byte(64 * b + 4 * i + 1) + byte(64 * b + 4 * i)
+        win = [block_byte(b, 4 * i + 3) + block_byte(b, 4 * i + 2)
+               + block_byte(b, 4 * i + 1) + block_byte(b, 4 * i)
                for i in range(16)]
         outw, oute, outa, h1 = trace(b)
-        h0 = ([L.vbit(32, v) for v in Sha.H_INIT] if b == 0
+        h0 = ([L.vbit(32, v) for v in Sha.H_INIT]
+              if b in (0, VC.MAX_BLOCKS)
               else [word_of(w) for w in trace(b - 1)[3]])
         S.transform(win, h0, [word_of(w) for w in outw],
                     [word_of(w) for w in oute], [word_of(w) for w in outa],
@@ -840,7 +865,7 @@ def zigzag(d):
 
 
 def section_bytes(bindings, asserts):
-    """The section of version 3 (src/circuit_certificates.ads)."""
+    """The section of version 4 (src/circuit_certificates.ads)."""
     out = bytearray(cv.uleb(len(bindings)))
     prev = 0
     for v in bindings:

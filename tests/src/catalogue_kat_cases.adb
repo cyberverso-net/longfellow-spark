@@ -126,17 +126,23 @@ procedure Catalogue_KAT_Cases is
    end With_Section;
 
    No_Terms : constant Term_List (1 .. 0) := [others => 1];
+   No_Bindings : constant Binding_List (1 .. 0) := [others => 0];
 
    -------------------------------------------------------------------
    --  The template, on any engine
    -------------------------------------------------------------------
 
-   type Step is (Product, Cube, Assertion);
+   --  Output_First: the cube's value (variable 5, output o0 of c1)
+   --  asserted; Output_Last: output o1 of c1, 6 x1 + x2 + 3 x3 + 5,
+   --  built without a product and asserted (ADR 0099).
+   type Step is (Product, Cube, Assertion, Output_First, Output_Last);
    type Steps is array (Positive range <>) of Step;
    All_Steps : constant Steps := [Product, Cube, Assertion];
 
    --  6 x1 + x2 is Scale (Six, x1) + x2: 1 + 7 is 6 in GF(2^128).
    Six : constant SA.Element := (Limbs => [0 => 6, 1 => 0]);
+   Three : constant SA.Element := (Limbs => [0 => 3, 1 => 0]);
+   Five  : constant SA.Element := (Limbs => [0 => 5, 1 => 0]);
 
    --  The template on engine CE (the same text for each engine: GNAT
    --  16.1 does not instantiate a generic whose formal package is a
@@ -195,6 +201,21 @@ procedure Catalogue_KAT_Cases is
                   when Assertion =>
                      CE.Times (E, Cx, K, X1, X3, R);
                      CE.Assert0 (E, Cx, K, R);
+                  when Output_First =>
+                     CE.Times (E, Cx, K, X1, X2, X12,
+                                Points => [False, False, False]);
+                     CE.Scale (E, Six, X1, A);
+                     CE.Add (E, A, X2, W2);
+                     CE.Times (E, Cx, K, X12, W2, R,
+                                Points => [False, False, True]);
+                     CE.Assert0 (E, Cx, K, R);
+                  when Output_Last =>
+                     CE.Scale (E, Six, X1, A);
+                     CE.Add (E, A, X2, W2);
+                     CE.Scale (E, Three, X3, A);
+                     CE.Add (E, W2, A, R);
+                     CE.Add (E, R, V.Const (Five), W2);
+                     CE.Assert0 (E, Cx, K, W2);
                end case;
             end loop;
             St := E.St;
@@ -210,7 +231,7 @@ procedure Catalogue_KAT_Cases is
          FSt     : CF.Forms_Status;
       begin
          CF.Build (P.all, Honest.all, Pool, Start, Asserts, FSt);
-         if FSt /= CF.Built or else Asserts'Length /= 1 then
+         if FSt /= CF.Built or else Asserts'Length /= 3 then
             raise Program_Error with "c1: the build of its forms";
          end if;
          return Asserts (1).Term;
@@ -275,6 +296,8 @@ procedure Catalogue_KAT_Cases is
                   when Assertion =>
                      CE_Many.Times (E, Cx, K, X1, X3, R);
                      CE_Many.Assert0 (E, Cx, K, R);
+                  when Output_First | Output_Last =>
+                     null;
                end case;
             end loop;
             St := E.St;
@@ -290,7 +313,7 @@ procedure Catalogue_KAT_Cases is
          FSt     : CF_Many.Forms_Status;
       begin
          CF_Many.Build (P.all, Honest.all, Pool, Start, Asserts, FSt);
-         if FSt /= CF_Many.Built or else Asserts'Length /= 1 then
+         if FSt /= CF_Many.Built or else Asserts'Length /= 3 then
             raise Program_Error with "c1: the build of its forms";
          end if;
          return Asserts (1).Term;
@@ -355,6 +378,8 @@ procedure Catalogue_KAT_Cases is
                   when Assertion =>
                      CE_Large.Times (E, Cx, K, X1, X3, R);
                      CE_Large.Assert0 (E, Cx, K, R);
+                  when Output_First | Output_Last =>
+                     null;
                end case;
             end loop;
             St := E.St;
@@ -370,7 +395,7 @@ procedure Catalogue_KAT_Cases is
          FSt     : CF_Large.Forms_Status;
       begin
          CF_Large.Build (P.all, Honest.all, Pool, Start, Asserts, FSt);
-         if FSt /= CF_Large.Built or else Asserts'Length /= 1 then
+         if FSt /= CF_Large.Built or else Asserts'Length /= 3 then
             raise Program_Error with "c1: the build of its forms";
          end if;
          return Asserts (1).Term;
@@ -435,6 +460,8 @@ procedure Catalogue_KAT_Cases is
                   when Assertion =>
                      CE_Deep.Times (E, Cx, K, X1, X3, R);
                      CE_Deep.Assert0 (E, Cx, K, R);
+                  when Output_First | Output_Last =>
+                     null;
                end case;
             end loop;
             St := E.St;
@@ -450,7 +477,7 @@ procedure Catalogue_KAT_Cases is
          FSt     : CF_Deep.Forms_Status;
       begin
          CF_Deep.Build (P.all, Honest.all, Pool, Start, Asserts, FSt);
-         if FSt /= CF_Deep.Built or else Asserts'Length /= 1 then
+         if FSt /= CF_Deep.Built or else Asserts'Length /= 3 then
             raise Program_Error with "c1: the build of its forms";
          end if;
          return Asserts (1).Term;
@@ -459,7 +486,7 @@ procedure Catalogue_KAT_Cases is
    end T_Deep;
 
    -------------------------------------------------------------------
-   --  Reading c1
+   --  Reading c1, or c2
    -------------------------------------------------------------------
 
    function From_Hex (S : String) return Byte_Array is
@@ -501,7 +528,11 @@ procedure Catalogue_KAT_Cases is
       return "";
    end Word;
 
-   procedure Load (Path : String) is
+   --  The circuit Circ of the file and its certificate named Cert, into
+   --  P and Honest.
+   procedure Load
+     (Path : String; Circ : String := "c1"; Cert : String := "honest")
+   is
       Circuit_Hex, Cert_Hex : access String;
       H   : CR.Header;
       CSt : Circuit_Status.Status;
@@ -514,25 +545,26 @@ procedure Catalogue_KAT_Cases is
          declare
             L : constant String := TIO.Get_Line (F);
          begin
-            if Word (L, 1) = "circuit" and then Word (L, 2) = "c1" then
+            if Word (L, 1) = "circuit" and then Word (L, 2) = Circ then
                Circuit_Hex := new String'(Word (L, 3));
-            elsif Word (L, 1) = "cert" and then Word (L, 2) = "honest" then
+            elsif Word (L, 1) = "cert" and then Word (L, 2) = Cert then
                Cert_Hex := new String'(Word (L, 7));
             end if;
          end;
       end loop;
       TIO.Close (F);
       if Circuit_Hex = null or else Cert_Hex = null then
-         raise Program_Error with "c1 or its honest certificate not found";
+         raise Program_Error with Circ & " or its certificate not found";
       end if;
       CR.Read_Packed (From_Hex (Circuit_Hex.all), False,
                       No_Pin, P, H, CSt);
       if CSt /= Circuit_Status.Ok then
-         raise Program_Error with "c1 refused: " & CSt'Image;
+         raise Program_Error with Circ & " refused: " & CSt'Image;
       end if;
       CC.Read (From_Hex (Cert_Hex.all), Honest, KSt);
       if KSt /= CC.Ok then
-         raise Program_Error with "c1's certificate refused: " & KSt'Image;
+         raise Program_Error with Circ & "'s certificate refused: "
+           & KSt'Image;
       end if;
    end Load;
 
@@ -633,6 +665,57 @@ procedure Catalogue_KAT_Cases is
                       [1 => Cube], CE_Deep.Claim_Too_Deep);
          Expect_Deep ("degree_two", With_Section ([4], No_Terms),
                       [1 => Product], CE_Deep.Running);
+
+         --  The outputs as entries (ADR 0099). c1's terms are 1 to 7 on
+         --  layer 1 and 8 to 11 on layer 0, none of the four an
+         --  assertion; output o0 is term 12 and o1 term 13. The first
+         --  output, then the last, each named by its term; the term of
+         --  an output replaced with the other's, and a number beyond the
+         --  last output, each refused.
+         Expect_R ("output_first", With_Section ([1 => 5], [1 => 12]),
+                   [1 => Output_First], CE.Running);
+         Expect_R ("output_last", With_Section (No_Bindings, [1 => 13]),
+                   [1 => Output_Last], CE.Running);
+         Expect_R ("output_first_replaced",
+                   With_Section ([1 => 5], [1 => 13]),
+                   [1 => Output_First], CE.Claim_Mismatch);
+         Expect_R ("output_last_replaced",
+                   With_Section (No_Bindings, [1 => 12]),
+                   [1 => Output_Last], CE.Claim_Mismatch);
+         Expect_R ("output_beyond", With_Section (No_Bindings, [1 => 14]),
+                   [1 => Output_Last], CE.Not_An_Assertion);
+      end;
+
+      --  The table of assertions of c1: its one assertion term, then its
+      --  two outputs, each on layer 0 after its four terms, with the
+      --  constant one as the second meaning (ADR 0099).
+      declare
+         use type CF.Forms_Status;
+         Pool    : CF.Pool_Access;
+         Start   : CF.Start_Access;
+         Asserts : CF.Assert_Access;
+         FSt     : CF.Forms_Status;
+      begin
+         CF.Build (P.all, Honest.all, Pool, Start, Asserts, FSt);
+         Check (FSt = CF.Built and then Asserts'Length = 3,
+                "outputs_built: expected three entries");
+         if FSt = CF.Built and then Asserts'Length = 3 then
+            Check (Asserts (1).Term = 7 and then Asserts (1).Layer = 1,
+                   "outputs_built: the assertion term first");
+            for I in 2 .. 3 loop
+               Check (Asserts (I).Term = 10 + I
+                      and then Asserts (I).Layer = 0
+                      and then Asserts (I).Index = 3 + I
+                      and then Asserts (I).A.S.N >= 1
+                      and then Asserts (I).B.S.N = 1
+                      and then Asserts (I).B.S.V (1) = 0
+                      and then Asserts (I).B.C (1).Limbs (0) = 1
+                      and then Asserts (I).B.C (1).Limbs (1) = 0,
+                      "outputs_built: entry" & I'Image);
+            end loop;
+            Check (Asserts (2).A.S.N = 1 and then Asserts (3).A.S.N = 4,
+                   "outputs_built: o0 declared, o1 linear in four entries");
+         end if;
       end;
 
       --  Forms_Too_Large: two slots for c1's eleven.
@@ -663,6 +746,67 @@ procedure Catalogue_KAT_Cases is
          Bad (0, 0) := GF2_128.One;
          Check (not Catalogue_Hash.Plucker_Ok (Bad),
                 "bad_plucker: a constant term 1 accepted");
+      end;
+
+      --  Max_Value_Terms of the registered instance, 129 (ADR 0099): a
+      --  sum of 129 variables is a value; a 130th is refused (Ok False).
+      declare
+         R, S : CV.Value := CV.Var (1);
+         Ok   : Boolean := True;
+      begin
+         for X in 2 .. 129 loop
+            CV.Add (R, CV.Var (X), S, Ok);
+            exit when not Ok;
+            R := S;
+         end loop;
+         Check (Ok and then R.N = 129, "value_terms: 129 terms refused");
+         CV.Add (R, CV.Var (130), S, Ok);
+         Check (not Ok, "value_terms: a 130th term accepted");
+      end;
+
+      --  A zero output (ADR 0099): c2 is c1 with o1 = 0 * w0 * w0, no
+      --  slot and an empty meaning, between its two outputs. Its terms
+      --  are 1 to 7 on layer 1 and 8 to 12 on layer 0; o0 is term 13,
+      --  the zero output 14, the last output 15. A term of coefficient
+      --  zero is an assertion term, so o1's term, 9, is an entry too,
+      --  after w4's. The table keeps the zero output's entry, and the
+      --  last output is still found by its number.
+      Load ((if Ada.Command_Line.Argument_Count >= 1
+             then Ada.Command_Line.Argument (1) else Default_Path),
+            "c2", "honest_c2");
+      Expect_R ("c2_output_first", With_Section ([1 => 5], [1 => 13]),
+                [1 => Output_First], CE.Running);
+      Expect_R ("c2_output_last", With_Section (No_Bindings, [1 => 15]),
+                [1 => Output_Last], CE.Running);
+      Expect_R ("c2_output_zero_named",
+                With_Section (No_Bindings, [1 => 14]),
+                [1 => Output_Last], CE.Claim_Mismatch);
+      Expect_R ("c2_output_beyond", With_Section (No_Bindings, [1 => 16]),
+                [1 => Output_Last], CE.Not_An_Assertion);
+      declare
+         use type CF.Forms_Status;
+         Pool    : CF.Pool_Access;
+         Start   : CF.Start_Access;
+         Asserts : CF.Assert_Access;
+         FSt     : CF.Forms_Status;
+      begin
+         CF.Build (P.all, Honest.all, Pool, Start, Asserts, FSt);
+         Check (FSt = CF.Built and then Asserts'Length = 5,
+                "c2_outputs_built: expected five entries");
+         if FSt = CF.Built and then Asserts'Length = 5 then
+            Check (Asserts (1).Term = 7 and then Asserts (2).Term = 9,
+                   "c2_outputs_built: the two assertion terms first");
+            for I in 3 .. 5 loop
+               Check (Asserts (I).Term = 10 + I
+                      and then Asserts (I).Layer = 0
+                      and then Asserts (I).Index = 3 + I
+                      and then Asserts (I).B.S.N = 1,
+                      "c2_outputs_built: entry" & I'Image);
+            end loop;
+            Check (Asserts (3).A.S.N = 1 and then Asserts (4).A.S.N = 0
+                   and then Asserts (5).A.S.N = 4,
+                   "c2_outputs_built: o1 with an empty meaning");
+         end if;
       end;
 
    end Cases;

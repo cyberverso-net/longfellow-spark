@@ -77,6 +77,10 @@ package body Catalogue_Hash.Tail is
      (Sh : Shape_State; Cx : CE.Context; V, W : SA.Element_Array;
       I  : Block_Index; J : Block_Byte)
    is
+      --  The bits are compared as they are named, without the shifts
+      --  of Bit_Set: Lemma_Bits_Eq gives what the end needs of them.
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Bit_Set);
       R  : constant Pad_Rec := Sh.Zt.Pd (I, J);
       Pb : constant Interfaces.Unsigned_64 :=
         Interfaces.Unsigned_64
@@ -87,6 +91,10 @@ package body Catalogue_Hash.Tail is
       for T in 0 .. 7 loop
          C.Lemma_Byte_Val_At (64 * I + J, T, V, W);
          CVG.Lemma_EvalV_Cong (R.A (T), Byte_Val (64 * I + J, T), V);
+         --  This step's bit alone, so that the invariant only adds it.
+         pragma Assert
+           (Is_B (CVG.EvalV (R.A (T), V))
+            and then B_Of (CVG.EvalV (R.A (T), V)) = Bit_Set (Pb, T));
          pragma Loop_Invariant
            (for all T2 in 0 .. T =>
               Is_B (CVG.EvalV (R.A (T2), V))

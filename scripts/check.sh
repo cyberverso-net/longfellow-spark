@@ -491,8 +491,8 @@ do_cli() {
    #  The checker's walk on the registered hash circuit with its pinned
    #  certificate (ADR 0094), in the release build; then one changed
    #  count of the certificate, one changed byte of the circuit and the
-   #  certificate in the previous version, 2, without the bindings (ADR
-   #  0095), each refused (exit status 1).
+   #  certificate in version 2, without the bindings (ADR 0095), each
+   #  refused (exit status 1).
    header "cli: longfellow_check_circuit, the walk on the registered hash circuit"
    local cert=tests/vectors/certificates/${h}_hash.lfck out mut
    out="$(cli/bin/longfellow_check_circuit --field gf2_128 \
@@ -529,7 +529,7 @@ def nxt():
         b = d[p]; p += 1; v |= (b & 0x7F) << s; s += 7
         if b < 0x80:
             return v
-assert nxt() == 3, "the pinned certificate is not version 3"
+assert nxt() == 4, "the pinned certificate is not version 4"
 p += 32
 for _ in range(nxt()):
     for _ in range(nxt()):
@@ -559,19 +559,22 @@ open(sys.argv[2], "wb").write(d[:p])' "$cert" "$mut/old.lfck"
       echo "cli: a certificate of version 2 is not refused (exit $status)" >&2
       exit 1
    fi
-   #  The catalogue's hostile cases on the registered pair (ADR 0095):
-   #  one binding of the certificate changed; in the circuit, the
-   #  plucker's coefficient of x in p_0 changed, and x^(K_0), round 0's
-   #  constant, made x^(K_0 xor 1), and the header's npublic made 0,
-   #  each with the identifier recomputed and given to the certificate.
-   #  The walk accepts all four; the catalogue must refuse each, or not
-   #  run on a header that is not the relation's (exit status 1).
+   #  The catalogue's hostile cases on the registered pair (ADR 0095,
+   #  ADR 0099): one binding of the certificate changed; in the circuit,
+   #  the plucker's coefficient of x in p_0 changed, and x^(K_0), round
+   #  0's constant, made x^(K_0 xor 1), and the header's npublic made 0,
+   #  each with the identifier recomputed and given to the certificate;
+   #  a required assertion's term replaced with the circuit's first
+   #  output. The walk accepts all five; the catalogue must refuse each,
+   #  or not run on a header that is not the relation's (exit status 1).
+   #  Then the certificate in version 3, which the reader refuses.
    python3 -I scripts/catalogue-hostile.py "$m/${h}_hash.lfc2" "$cert" "$mut"
    local hostile name hc hk
    for hostile in "binding:$m/${h}_hash.lfc2:$mut/binding.lfck" \
                   "plucker:$mut/plucker.lfc2:$mut/plucker.lfck" \
                   "round constant:$mut/round.lfc2:$mut/round.lfck" \
-                  "public count:$mut/npublic.lfc2:$mut/npublic.lfck"; do
+                  "public count:$mut/npublic.lfc2:$mut/npublic.lfck" \
+                  "term named as an output:$m/${h}_hash.lfc2:$mut/output.lfck"; do
       IFS=: read -r name hc hk <<< "$hostile"
       status=0
       out="$(cli/bin/longfellow_check_circuit --field gf2_128 \
@@ -584,6 +587,13 @@ open(sys.argv[2], "wb").write(d[:p])' "$cert" "$mut/old.lfck"
          exit 1
       fi
    done
+   status=0
+   cli/bin/longfellow_check_circuit --field gf2_128 --circuit $m/${h}_hash.lfc2 \
+      --certificate "$mut/version3.lfck" || status=$?
+   if [ "$status" -ne 1 ]; then
+      echo "cli: a certificate of version 3 is not refused (exit $status)" >&2
+      exit 1
+   fi
    status=0
    cli/bin/longfellow_check_circuit --field gf2_128 --circuit "$mut/none.lfc2" \
       --certificate $cert || status=$?

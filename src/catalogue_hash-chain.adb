@@ -69,6 +69,10 @@ package body Catalogue_Hash.Chain is
          = (if Set then GF2_128.One else GF2_128.Zero));
       pragma Assert (Blk (4 * I + 3 - J / 8)
                      = MH.Preimage_Byte (MH.Decode_Private (W), P));
+      --  Block Bk is of the chain, so its message is the preimage's.
+      pragma Assert
+        (Block_Byte_Val (Bk, 4 * I + 3 - J / 8, T) = Byte_Val (P, T));
+      pragma Assert (Msg_Port (Bk, I) (J) = Byte_Val (P, T));
       pragma Assert
         (B.Block_M (Bk, V) (I) (J) = CVG.EvalV (Byte_Val (P, T), V));
       if P < Prefix_Length then
@@ -138,16 +142,16 @@ package body Catalogue_Hash.Chain is
 
    --  Bit K of word J of the initial state.
    procedure Lemma_H0_Bit
-     (Hw : H0_Recs; V : SA.Element_Array; J : Sha256.Word_Index;
-      K  : Gadgets.Bit_Index)
+     (Hw : H0_Recs; Bk : Hash_Block; V : SA.Element_Array;
+      J  : Sha256.Word_Index; K : Gadgets.Bit_Index)
    with Global => null,
-        Pre  => CVG.Model_Fits,
-        Post => B.Block_H0 (Hw, 0, V) (J) (K)
+        Pre  => CVG.Model_Fits and then Starts (Bk),
+        Post => B.Block_H0 (Hw, Bk, V) (J) (K)
                 = Gadgets.Bits_Of (Sha256.Initial_State (J)) (K);
 
    procedure Lemma_H0_Bit
-     (Hw : H0_Recs; V : SA.Element_Array; J : Sha256.Word_Index;
-      K  : Gadgets.Bit_Index)
+     (Hw : H0_Recs; Bk : Hash_Block; V : SA.Element_Array;
+      J  : Sha256.Word_Index; K : Gadgets.Bit_Index)
    is
       Nv  : constant Interfaces.Unsigned_64 :=
         Interfaces.Unsigned_64 (Sha256.Initial_State (J));
@@ -156,7 +160,7 @@ package body Catalogue_Hash.Chain is
    begin
       pragma Assert (Bit_Set (Nv, K) = Set);
       pragma Assert
-        (B.Block_H0 (Hw, 0, V) (J) (K)
+        (B.Block_H0 (Hw, Bk, V) (J) (K)
          = CVG.EvalV (VBit_Of (Nv, K), V));
       pragma Assert
         (Gadgets.Bits_Of (Sha256.Initial_State (J)) (K)
@@ -173,19 +177,20 @@ package body Catalogue_Hash.Chain is
       end if;
    end Lemma_H0_Bit;
 
-   procedure Lemma_H0_Initial (Hw : H0_Recs; V : SA.Element_Array) is
+   procedure Lemma_H0_Initial
+     (Hw : H0_Recs; Bk : Hash_Block; V : SA.Element_Array) is
    begin
       for J in Sha256.Word_Index loop
          for K in Gadgets.Bit_Index loop
-            Lemma_H0_Bit (Hw, V, J, K);
+            Lemma_H0_Bit (Hw, Bk, V, J, K);
             pragma Loop_Invariant
               (for all L in 0 .. K =>
-                 B.Block_H0 (Hw, 0, V) (J) (L)
+                 B.Block_H0 (Hw, Bk, V) (J) (L)
                  = Gadgets.Bits_Of (Sha256.Initial_State (J)) (L));
          end loop;
          pragma Loop_Invariant
            (for all J2 in Sha256.Word_Index'First .. J =>
-              B.Block_H0 (Hw, 0, V) (J2)
+              B.Block_H0 (Hw, Bk, V) (J2)
               = Gadgets.Bits_Of (Sha256.Initial_State (J2)));
       end loop;
    end Lemma_H0_Initial;
@@ -215,7 +220,7 @@ package body Catalogue_Hash.Chain is
    -------------------
 
    procedure Lemma_H0_Next
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array) is
    begin
       pragma Assert (CVG.Model_Fits);
@@ -309,7 +314,7 @@ package body Catalogue_Hash.Chain is
       pragma Assert (CVG.Model_Fits);
       for Bk in Block_Index loop
          if Bk = 0 then
-            Lemma_H0_Initial (Sh.Hw, V);
+            Lemma_H0_Initial (Sh.Hw, 0, V);
             pragma Assert
               (MH.State_After (MH.Decode_Private (W), 0)
                = Sha256.Initial_State);

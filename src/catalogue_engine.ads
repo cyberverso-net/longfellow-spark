@@ -53,7 +53,7 @@ package Catalogue_Engine is
       Too_Many_Substitutions,  --  a claim not zero after the limit
       Claim_Mismatch,          --  a claim not zero, no variable left
       Bad_Binding,             --  a bound variable not declared
-      Not_An_Assertion,        --  a named term not an assertion
+      Not_An_Assertion,        --  a named term not an assertion or an output
       Bindings_Short);         --  the section ends before the run
 
    type Poly_Access is access CP.Poly;

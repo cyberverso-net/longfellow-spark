@@ -86,6 +86,12 @@ is
    with Global => null,
         Pre => W'First = 0 and then W'Last = MH.Private_Count - 1;
 
+   --  All the public inputs at V.
+   function X_Is_V (X, V : SA.Element_Array) return Boolean
+   is (for all I in X'Range => SA.Same (CPG.V_At (V, I), X (I)))
+   with Global => null,
+        Pre => X'First = 0 and then X'Last = Public_Count - 1;
+
    --  The message words block Bk reads at V are the words of block Bk of
    --  the preimage.
    procedure Lemma_Block_M
@@ -105,12 +111,14 @@ is
    --  The state
    -------------------------------------------------------------------
 
-   --  Block 0 reads SHA-256's initial state, as constants.
-   procedure Lemma_H0_Initial (Hw : H0_Recs; V : SA.Element_Array)
+   --  Block 0, and the item's first block, read SHA-256's initial
+   --  state, as constants.
+   procedure Lemma_H0_Initial
+     (Hw : H0_Recs; Bk : Hash_Block; V : SA.Element_Array)
    with Global => null,
-        Pre  => CVG.Model_Fits,
+        Pre  => CVG.Model_Fits and then Starts (Bk),
         Post => (for all J in Sha256.Word_Index =>
-                   B.Block_H0 (Hw, 0, V) (J)
+                   B.Block_H0 (Hw, Bk, V) (J)
                    = Gadgets.Bits_Of (Sha256.Initial_State (J)));
 
    --  Two unpacks of the same eight elements give the same word at V.
@@ -130,10 +138,10 @@ is
    --  Block Bk + 1 reads the elements block Bk's final words are asserted
    --  at (H1_El): the same words at V.
    procedure Lemma_H0_Next
-     (Sh : Shape_State; Cx : CE.Context; Bk : Block_Index;
+     (Sh : Shape_State; Cx : CE.Context; Bk : Hash_Block;
       V  : SA.Element_Array)
    with Global => null,
-        Pre  => Bk < Max_Blocks - 1
+        Pre  => Bk < All_Blocks - 1 and then not Starts (Bk + 1)
                 and then CE.Context_Ok (Cx) and then Shape_G1 (Sh, Cx)
                 and then Shape_Words (Sh, Cx) and then Facts_At (Cx, V),
         Post => CVG.Model_Fits

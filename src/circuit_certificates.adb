@@ -66,10 +66,10 @@ package body Circuit_Certificates is
       if St /= Ok then
          return;
       end if;
-      if V = 2 then
+      if V = 2 or else V = 3 then
          St := Old_Version;
          return;
-      elsif V /= 3 then
+      elsif V /= 4 then
          St := Bad_Version;
          return;
       end if;

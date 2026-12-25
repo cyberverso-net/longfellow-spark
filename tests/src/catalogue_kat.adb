@@ -24,6 +24,14 @@
 --  with a constant term 0 or 1; Section_Read on a run of the template
 --  that leaves a binding, then a term, unread.
 --
+--  The outputs as entries of the table of assertions (ADR 0099): c1's two
+--  outputs, each named by its number after the terms, and each replaced
+--  with the other's; c2, c1 with a zero output between the two (a term
+--  of coefficient zero, so no slot and an empty meaning), whose entry
+--  the table keeps and after which the last output is still found.
+--  Max_Value_Terms of the registered instance, 129: a sum of 129
+--  variables is a value, a 130th term is refused.
+--
 --  Test code, outside the proof perimeter: SPARK_Mode is Off. Built with
 --  -gnata, so the library's executable contracts run. Reads the vector
 --  file given as argument (default: tests/vectors/checker.txt).

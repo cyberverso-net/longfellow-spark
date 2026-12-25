@@ -120,6 +120,78 @@ package body Catalogue_Forms is
       end loop;
    end Collect_Layer;
 
+   --  The constant one as a meaning: one entry, variable 0, coefficient
+   --  one. An output's second meaning (ADR 0099).
+   One_Meaning : constant Meaning :=
+     (S => (N => 1, V => [others => 0]),
+      C => [1 => SA.One, others => SA.Zero]);
+
+   --  Records the circuit's outputs after its terms, T0 of them: output
+   --  G numbered T0 + 1 + G, with the meaning NM (G), NC (G) of output
+   --  wire G on layer 0, as Next_Layer gives it, and the constant one.
+   --  Ok is False when the table is full or a number does not fit.
+   procedure Collect_Outputs
+     (P     : PC.Packed_Circuit;
+      K     : CC.Certificate;
+      NM    : CK.Shape_Array;
+      NC    : CK.Coef_Array;
+      T0    : Natural;
+      Table : in out Assert_Table;
+      NA    : in out Natural;
+      Ok    : out Boolean)
+   with
+     Global => null,
+     Pre    =>
+       (Runtime    => Table'First = 1 and then NA <= Table'Last
+                      and then NM'First = 0
+                      and then NM'Last = CK.Out_Count (P, 0) - 1
+                      and then NC'First = 0 and then NC'Last = NM'Last,
+        Proof_Only => CK.Len (P, 0) <= SA.Max_Terms
+                      and then CK.Out_Count (P, 0) <= SA.Max_Wires
+                      and then
+                      CK.Same_Shapes
+                        (NM, CK.Out_Shapes (P, K, 0, CK.Reads (P, K, 0),
+                                            CK.First_Var (P, K, 0)))
+                      and then
+                      CK.Same_Coefs
+                        (NC, CK.Out_Coefs (P, K, 0, CK.Reads (P, K, 0),
+                                           CK.Read_Coefs (P, K, 0)))
+                      and then Asserts_Match (P, K, Table)),
+     Post   =>
+       (Proof_Only =>
+          NA <= Table'Last and then Asserts_Match (P, K, Table))
+   is
+      L : constant Natural := CK.Len (P, 0);
+   begin
+      Ok := True;
+      for G in NM'Range loop
+         pragma Loop_Invariant (NA <= Table'Last and then Ok);
+         pragma Loop_Invariant (Proof_Only => Asserts_Match (P, K, Table));
+         if NA = Table'Last or else T0 > Natural'Last - 1 - G
+           or else L > Natural'Last - 1 - G
+         then
+            Ok := False;
+            return;
+         end if;
+         --  Output G's meaning, cell by cell, as Output_Is states it.
+         pragma Assert
+           (Proof_Only =>
+              CK."="
+                (CK.Out_Shapes (P, K, 0, CK.Reads (P, K, 0),
+                                CK.First_Var (P, K, 0)) (G),
+                 CK.Out_Shape (P, K, 0, CK.Reads (P, K, 0),
+                               CK.First_Var (P, K, 0), G)));
+         NA := NA + 1;
+         Table (NA) :=
+           (Term  => T0 + 1 + G,
+            A     => (S => NM (G), C => NC (G)),
+            B     => One_Meaning,
+            Layer => 0,
+            Index => L + 1 + G);
+         pragma Assert (Proof_Only => Output_Is (P, K, Table (NA)));
+      end loop;
+   end Collect_Outputs;
+
    -------------------------------------------------------------------
    --  What the walk's acceptance gives a layer, and one step of the
    --  hidden functions of the model
@@ -827,12 +899,13 @@ package body Catalogue_Forms is
       for J in 0 .. P.Last_Layer loop
          Count_Layer (P, J, NA);
       end loop;
-      if NA = Natural'Last then
+      --  The outputs after the terms (ADR 0099).
+      if NA >= Natural'Last - CK.Out_Count (P, 0) then
          Pool := null;
          St := Forms_Too_Large;
          return;
       end if;
-      Asserts := new Assert_Table (1 .. NA);
+      Asserts := new Assert_Table (1 .. NA + CK.Out_Count (P, 0));
       NA := 0;
       Pool := new CU.Slot_Pool (1 .. Max_Form_Pool);
       St0 := new CU.Start_Array (0 .. CK.Max_Vars);
@@ -925,6 +998,24 @@ package body Catalogue_Forms is
             end if;
             CK.Next_Layer
               (P, K, J, Vb, Mono.all, C.all, NM.all, NC.all, Lin.all);
+            if J = 0 then
+               Collect_Outputs
+                 (P, K, NM.all, NC.all, T0, Asserts.all, NA, Ok);
+               if not Ok then
+                  Free (NM);
+                  Free (NC);
+                  Free (Lin);
+                  Free (M);
+                  Free (CM);
+                  Free (Mono);
+                  Free (C);
+                  Free (St0);
+                  Free (Pool);
+                  Free (Asserts);
+                  St := Forms_Too_Large;
+                  return;
+               end if;
+            end if;
             Lemma_Declared_Step (P, K, J, 0);
             Copy_Layer
               (P, K, J, Mono.all, C.all, Lin.all, Pool.all, St0.all,
@@ -1151,6 +1242,22 @@ package body Catalogue_Forms is
       pragma Assert (CK.Layer_Facts (P, K, J, V));
    end Lemma_Asserts_Of;
 
+   --  The facts of layer 0 give its outputs' zeros.
+   procedure Lemma_Outputs_Of
+     (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CK.Facts_Hold (P, K, V),
+        Post => CK.Outputs_Zero (P, K, 0, V);
+
+   procedure Lemma_Outputs_Of
+     (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array)
+   is
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Layer_Facts);
+   begin
+      pragma Assert (CK.Layer_Facts (P, K, 0, V));
+   end Lemma_Outputs_Of;
+
    procedure Lemma_Entry_Zero
      (P   : PC.Packed_Circuit;
       K   : CC.Certificate;
@@ -1161,6 +1268,26 @@ package body Catalogue_Forms is
       if Ent.A.S.N = 0 then
          SA.Lemma_Mul_Comm (SA.Zero, Meaning_At (Ent.B, V));
          SA.RL.Lemma_Mul_Zero (Meaning_At (Ent.B, V));
+      elsif not Entry_Is (P, K, Ent) then
+         --  An output: its meaning is zero (Outputs_Zero), so the product
+         --  is, whatever the second meaning.
+         declare
+            G    : constant Natural := Ent.Index - CK.Len (P, 0) - 1;
+            Sh_A : constant CK.Form_Shape :=
+              CK.Out_Shape (P, K, 0, CK.Reads (P, K, 0),
+                            CK.First_Var (P, K, 0), G);
+            Co_A : constant CK.Coef_List :=
+              CK.Coefs_At (CK.Out_Coefs (P, K, 0, CK.Reads (P, K, 0),
+                                         CK.Read_Coefs (P, K, 0)), G);
+         begin
+            Lemma_Outputs_Of (P, K, V);
+            CP.Lemma_Eq_Same (CK.Eval_Meaning (Sh_A, Co_A, V, Sh_A.N),
+                              SA.Zero);
+            Lemma_Meaning_Cong (Ent.A.S, Ent.A.C, Sh_A, Co_A, V, Sh_A.N);
+            pragma Assert (SA.Same (Meaning_At (Ent.A, V), SA.Zero));
+            SA.Lemma_Mul_Comm (SA.Zero, Meaning_At (Ent.B, V));
+            SA.RL.Lemma_Mul_Zero (Meaning_At (Ent.B, V));
+         end;
       else
          declare
             J  : constant Natural := Ent.Layer;

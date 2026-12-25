@@ -256,6 +256,7 @@ A large proof is a chain of such lemmas. Chapter 3, for example, rests on a hand
 
 - **Type predicates** (`Dynamic_Predicate`): a property every value of a type must have, checked wherever a value is made; for example that a Ligero geometry's numbers are consistent.
 - **Variants** (`Subprogram_Variant`, loop variants), which prove termination ([B5](#b5-loops-recursion-and-termination)).
+- **Cuts** (`pragma Assert_And_Cut`): an assertion the provers prove, after which they forget everything they knew before it except what it states. Forgetting can make a later proof harder, never accept something false: it is not an assumption. It keeps the checks that follow a long loop from paying for the loop's facts (chapter 10, `Catalogue_Hash.Run`).
 
 ### B3.6 What a contract does not say
 
