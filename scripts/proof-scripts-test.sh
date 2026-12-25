@@ -42,7 +42,8 @@
 #    checks not proved.
 #  - The step test (#280) gives each harness's time, slowest first, and
 #    a harness killed by a signal fails with its status and the shell's
-#    message in its log, its time still given.
+#    message in its log, its time still given; the times have a decimal
+#    point under a locale whose mark is a comma.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -576,8 +577,14 @@ for h in $names; do
 done
 printf '#!/bin/bash\necho "catalogue_kat started"\nkill -9 $$\n' > "$T/harness/tests/bin/catalogue_kat"
 chmod +x "$T/harness/bin/alr" "$T/harness/tests/bin/"*
-out="$(cd "$T/harness" && GIT_CEILING_DIRECTORIES="$T" PATH="$T/harness/bin:$PATH" scripts/check.sh test 2>&1)" \
-   && fail "the step test passed with a harness killed: $out"
+#  Under a locale whose decimal mark is a comma, if the system has one,
+#  as the user's may be: the times are still written with a point.
+comma=""
+for l in de_DE.UTF-8 de_DE.utf8 it_IT.UTF-8 it_IT.utf8 fr_FR.UTF-8 fr_FR.utf8; do
+   if [ "$(LC_ALL=$l awk 'BEGIN { printf "%.1f", 1.5 }' 2> /dev/null)" = "1,5" ]; then comma="$l"; break; fi
+done
+out="$(cd "$T/harness" && GIT_CEILING_DIRECTORIES="$T" PATH="$T/harness/bin:$PATH" env ${comma:+LC_ALL=$comma} scripts/check.sh test 2>&1)" \
+   && fail "the step test passed with a harness killed${comma:+ (locale $comma)}: $out"
 grep -q -x 'test: catalogue_kat failed (exit status 137)' <<< "$out" \
    || fail "a killed harness did not fail with its status: $out"
 grep -q 'Killed' <<< "$out" || fail "the shell's message on the killed harness is not shown: $out"

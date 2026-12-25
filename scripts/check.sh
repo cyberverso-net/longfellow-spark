@@ -343,9 +343,11 @@ do_test() {
    #  over the cores on fewer. The subshell does not stop at a failure,
    #  so that a harness killed by a signal still has its status (128
    #  plus the signal) and its time; the shell's message on the signal
-   #  goes to the harness's log, which is printed.
+   #  goes to the harness's log, which is printed. The times are written
+   #  and read in the C locale, with a decimal point whatever the user's.
    for h in $harnesses; do
       ( set +e
+        LC_ALL=C
         TIMEFORMAT='%R %U %S'
         { time { tests/bin/"$h" > "$logs/$h.log" 2>&1; echo $? > "$logs/$h.status"; } 2>> "$logs/$h.log"; } \
            2> "$logs/$h.time" ) &
@@ -365,9 +367,9 @@ do_test() {
    header "test: the time of each harness, slowest first"
    for h in $harnesses; do
       read -r real user sys < "$logs/$h.time" 2> /dev/null || continue
-      awk -v h="$h" -v r="$real" -v u="$user" -v s="$sys" \
+      LC_ALL=C awk -v h="$h" -v r="$real" -v u="$user" -v s="$sys" \
          'BEGIN { printf "%8.1f s on the clock, %8.1f s of processor time  %s\n", r, u + s, h }'
-   done | sort -rn
+   done | LC_ALL=C sort -rn
    rm -rf "$logs"
    if [ "$status" -ne 0 ]; then
       exit "$status"
