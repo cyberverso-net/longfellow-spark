@@ -340,11 +340,15 @@ do_test() {
    #  Each harness's time on the clock and of the processor (user and
    #  system) is kept and printed after the logs (#280): the step lasts
    #  as long as the slowest on enough cores, and as long as their sum
-   #  over the cores on fewer.
+   #  over the cores on fewer. The subshell does not stop at a failure,
+   #  so that a harness killed by a signal still has its status (128
+   #  plus the signal) and its time; the shell's message on the signal
+   #  goes to the harness's log, which is printed.
    for h in $harnesses; do
-      ( TIMEFORMAT='%R %U %S'
-        { time tests/bin/"$h" > "$logs/$h.log" 2>&1; } 2> "$logs/$h.time"
-        echo $? > "$logs/$h.status" ) &
+      ( set +e
+        TIMEFORMAT='%R %U %S'
+        { time { tests/bin/"$h" > "$logs/$h.log" 2>&1; echo $? > "$logs/$h.status"; } 2>> "$logs/$h.log"; } \
+           2> "$logs/$h.time" ) &
    done
    wait
    #  A harness whose exit status is anything but 0, or was never
