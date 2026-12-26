@@ -3,7 +3,7 @@
 #  definition of done for every commit and every pull request (ADR
 #  0041, ADR 0044).
 
-.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition prove-alone partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases
+.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition prove-alone partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases sig-relation-cases
 
 check:
 	scripts/check.sh all
@@ -74,6 +74,16 @@ bindings:
 #  Needs the release build.
 mdoc-cases:
 	scripts/mdoc-cases.sh
+
+#  The relation of the signature circuit against its evaluator, case by
+#  case (tests/relation/sig_relation_cases; block 6, chapter 10 Section
+#  7). On the proving machine only, as relation_cases. Not yet a step
+#  of make check.
+sig-relation-cases:
+	alr -n exec -- gprbuild -P tests/relation/relation_cases.gpr -p -s sig_relation_cases.adb
+	tests/relation/bin/sig_relation_cases \
+	   tests/vectors/upstream/mdoc/8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121_sig.lfc2 \
+	   tests/vectors/relation_cases.txt tests/vectors/upstream/mdoc/testcases
 
 lint:
 	scripts/check.sh lint
