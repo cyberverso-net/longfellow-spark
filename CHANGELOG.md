@@ -64,8 +64,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
-- Shorter proofs for the slowest checks outside the catalogue (#268). Each change adds a ghost lemma or hides a body, so that a small goal is proved in a small context; no contract, assurance level or prover setting changes. Times of the slowest check of each subprogram proved alone on the proving machine, before and after:
-  - `Bind_H` (`sumcheck_hquad.adb`, P-256 instance): 105.3 s to 0.2 s. The body of `Corner_K` is hidden in it, and an assertion after the loop gives the other hand's indices. The GF(2^128) instance is no slower (0.2 s to 0.1 s).
+- Shorter proofs for the slowest checks outside the catalogue (#268). Each change adds a ghost lemma or hides a body, so that a small goal is proved in a small context; no contract, assurance level or prover setting changes. The slowest check of each subprogram, before and after, each from one limited proof on the proving machine (a development result, not a measurement by the rules of `docs/guide/performance.md`; the gate's per-check times are in the pull request):
+  - `Bind_H` (`sumcheck_hquad.adb`, P-256 instance): 105.3 s to 0.2 s. The body of `Corner_K` is hidden in it, and an assertion after the loop gives the other hand's indices. The GF(2^128) instance stays at a fraction of a second.
   - `Lemma_Hi_Rev` (`clmul64.adb`): 52.0 s to 0.1 s, with `Lemma_Shr_Shr` (two right shifts are one).
   - `Lemma_Shl_Step` (`gf2_128.adb`): 89.0 s to 16.0 s. The body of `Shl_C` is hidden in it, and three lemmas give its two halves and the bits that cross from the low word to the high one.
   - `Lemma_Product_Step` (`clmul64.adb`): 91.3 s to 5.5 s, with `Lemma_Class_Shift` (a word of one class, shifted, is of the shifted class) and `Lemma_Bit_Shl`, proved bit by bit.
