@@ -842,7 +842,7 @@ The cases:
 
 A case fails if the circuit accepts and the relation is false, or if the verdict is not the one expected. On the honest positive cases, the harness also runs the netlist and G4 on every block (Section 5.1), evaluates `H_Matching_By_Content` and `H_Types_In_Item`, runs the lemmas, `Fact_Padding` at every index from 0 to 4,095 and `Lemma_Byte_At` on the identifier's 32 bytes, with their preconditions and assertions checked, and checks that `Decode_Public` of the public inputs is the request they encode.
 
-**Until 26 December 2026 the program could not fail** (#291). The six calls that record why a case fails were compiled to nothing. The unit sees `Bytes.Append`, a ghost function of a level this build does not enable, and GNAT 16.1 dropped with it the calls to the procedure `Append` of `Ada.Strings.Unbounded`. Every earlier run printed the real values of the circuit and of the relation, and they were those of the table below. But the program could not count a failure, so each of those runs passed whatever the cases gave. The calls are now written in full.
+**Until 26 December 2026 no case could fail** (#291). The six calls that record why a case fails were compiled to nothing. The unit sees `Bytes.Append`, a ghost function of a level this build does not enable, and GNAT 16.1 dropped with it the calls to the procedure `Append` of `Ada.Strings.Unbounded`. Every earlier run printed the real values of the circuit and of the relation, and they were those of the table below. But no case could be counted as failed, so each of those runs passed whatever the cases gave. The program's other checks (the netlist and G4, the hypotheses, the lemmas, `Decode_Public`, the plucker) count their failures by another path, which worked. The calls are now written in full.
 
 The result of the first run in which the verdict was active, on the proving machine on 26 December 2026: **91 cases, none failed; none where the circuit accepts and the relation is false; none where the circuit refuses and the relation holds.**
 
@@ -877,7 +877,7 @@ tests/relation/bin/relation_cases tests/vectors/upstream/mdoc/8d079211715200ff06
 
 `relation_cases` (Section 5) runs the netlist and G4 on every block of every positive test document, and in the option `count` checks the fact of Section 2.3 on the registered circuit.
 
-The result, on the proving machine on 25 November 2026: `gadgets_kat` 1,330 checks, none failed; `relation_cases` 91 cases, none failed, on 26 December 2026, the first run that could fail (Section 5).
+The result, on the proving machine on 25 November 2026: `gadgets_kat` 1,330 checks, none failed; `relation_cases` 91 cases, none failed, on 26 December 2026, the first run in which a case could fail (Section 5).
 
 ### 5.2 The circuit checker
 
