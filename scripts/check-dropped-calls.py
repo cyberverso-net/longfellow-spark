@@ -29,7 +29,21 @@ The method, for each project below:
 What it does not see: generic bodies, which are expanded inside each
 instance's file without their own source lines; a dropped call that
 shares its source line with other code; the compiler's runtime and
-SPARKlib's bodies, which are compiled elsewhere.
+SPARKlib's bodies, which are compiled elsewhere. The calls in the
+generic bodies were checked once, by hand and by a script that reads
+the expanded code of each instance only, in the audit of #291; this
+step does not repeat that check.
+
+What it rests on: a reader of the .ali format and of the markers of
+-gnatDL, written from observation of what GNAT 16.1.0 writes, not from
+a specification. The review of this step found two defects in it: the
+records that continue a long list of references (". "), and the name
+of an entity that is not exported, in a token of its own. Both are
+fixed, and the tests (check-dropped-calls-test.py) pin the reader's
+behaviour on a reproducer: a dropped call, the same call named in full,
+a ghost call, a reference on a continuation record, a local procedure,
+a line of comment before the call. When the compiler changes, those
+tests are run first, before the step's verdict is trusted.
 
 Usage, from the root of the repository:
   check-dropped-calls.py               every project below

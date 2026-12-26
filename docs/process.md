@@ -112,7 +112,11 @@ The step lint (`make lint`), in both checks, holds these rules:
   build disables (#291). Each project is compiled in a temporary tree with its expanded code
   written out: the library, the tools' shipped build, and the three test projects. A statement
   removed while its name resolves, in the cross-references, to code that is not ghost fails the
-  step. It does not see generic bodies, which are expanded inside their instances
+  step. It does not see generic bodies, which are expanded inside their instances; their
+  calls were checked once in each instance's expanded code, when the defect was found. The
+  step rests on a reader of the cross-reference format written from observation of what
+  GNAT 16.1.0 writes, in which the review found two defects, now fixed; its tests pin that
+  reader's behaviour on a small reproducer, and are run first when the compiler changes
   (`scripts/check-dropped-calls.py`, after its tests `scripts/check-dropped-calls-test.py`;
   `make dropped-calls` alone; about four minutes on a laptop);
 - no em-dash in any tracked file but the files ported from upstream under `lean/Upstream/`,
