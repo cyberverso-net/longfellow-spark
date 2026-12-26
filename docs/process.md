@@ -113,7 +113,9 @@ The step lint (`make lint`), in both checks, holds these rules:
   written out: the library, the tools' shipped build, and the three test projects. A statement
   removed while its name resolves, in the cross-references, to code that is not ghost fails the
   step. It does not see generic bodies, which are expanded inside their instances; their
-  calls were checked once in each instance's expanded code, when the defect was found. The
+  calls were checked once, on 26 December 2026, by reading the expanded code of every
+  instance in the release build, and the check that repeats it at every release is tracked
+  by #297. The
   step rests on a reader of the cross-reference format written from observation of what
   GNAT 16.1.0 writes, in which the review found two defects, now fixed; its tests pin that
   reader's behaviour on a small reproducer, and are run first when the compiler changes

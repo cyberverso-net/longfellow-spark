@@ -29,10 +29,10 @@ The method, for each project below:
 What it does not see: generic bodies, which are expanded inside each
 instance's file without their own source lines; a dropped call that
 shares its source line with other code; the compiler's runtime and
-SPARKlib's bodies, which are compiled elsewhere. The calls in the
-generic bodies were checked once, by hand and by a script that reads
-the expanded code of each instance only, in the audit of #291; this
-step does not repeat that check.
+SPARKlib's bodies, which are compiled elsewhere. The calls in generic
+bodies were checked once, on 26 December 2026, by reading the expanded
+code of every instance in the release build; the check that repeats it
+at every release is tracked by #297.
 
 What it rests on: a reader of the .ali format and of the markers of
 -gnatDL, written from observation of what GNAT 16.1.0 writes, not from
