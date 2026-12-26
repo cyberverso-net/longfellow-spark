@@ -108,17 +108,28 @@ def references(ali_path):
     pos = {}
     deps = []
     xfile = None
+    name = None
+    cur = None
     with open(ali_path, errors="replace") as f:
         for line in f:
             if line.startswith("D "):
                 deps.append(line.split()[1])
             elif line.startswith("X "):
                 xfile = deps[int(line.split()[1]) - 1]
-            elif xfile and line[:1].isdigit():
+                name = None
+            elif xfile and (line[:1].isdigit() or line.startswith(". ")):
+                #  A long list of references goes on in records that
+                #  start with ". ", for the same entity and from the
+                #  same referencing file as the record before.
                 parts = line.split()
-                m = re.match(r"(\d+)(.)(\d+)(\S*)", parts[0])
-                name = re.sub(r'[*{}<>\[\]()"]', "", m.group(4)) if m else ""
-                cur = xfile
+                if parts[0] == ".":
+                    if name is None:
+                        continue
+                else:
+                    m = re.match(r"(\d+)(.)(\d+)(\S*)", parts[0])
+                    name = (re.sub(r'[*{}<>\[\]()"]', "", m.group(4))
+                            if m else "")
+                    cur = xfile
                 for token in parts[1:]:
                     for fi, ln, _, col in REF.findall(token):
                         if fi:

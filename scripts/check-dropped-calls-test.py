@@ -9,7 +9,10 @@ compares its exit status with what is expected:
   enabled, comes later in the use clauses: dropped, reported (#291);
 - the same call named in full: kept, nothing reported;
 - a call to a ghost procedure at that level: removed by the compiler,
-  as it must be, and not reported.
+  as it must be, and not reported;
+- the dropped call after thirty calls named in full to the same
+  procedure: its reference is on a continuation record of the .ali,
+  and it is reported.
 Run by the lint step of make check, from the root of the repository;
 needs the toolchain (alr exec).
 """
@@ -54,6 +57,8 @@ CASES = [
     ("a ghost call removed is not reported",
      main_unit("Mark (G);", ghost_object=True), 0,
      "2 statements reduced to null, 2 ghost, 0 dropped"),
+    ("a dropped call on a continuation record is reported",
+     main_unit("Ops.Push (A);\n   " * 30 + "Push (A);"), 1, "rep.adb:36"),
 ]
 
 
