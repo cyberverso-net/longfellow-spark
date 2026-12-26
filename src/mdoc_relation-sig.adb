@@ -41,7 +41,11 @@ package body Mdoc_Relation.Sig is
      (W : SAP.Element_Array; Pos, J : Natural; L : Unsigned_64)
    is
    begin
+      pragma Assert (Packed_Limb_Acc (W, Pos, J, 0) = 0);
       for T in 1 .. 64 loop
+         pragma Assert
+           (Packed_Bit (W, Pos, 64 * J + T - 1)
+            = (Shift_Right (L, T - 1) and 1));
          pragma Loop_Invariant
            (Packed_Limb_Acc (W, Pos, J, T) = (L and Low_Mask (T)));
       end loop;
