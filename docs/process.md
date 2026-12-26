@@ -107,6 +107,14 @@ The step lint (`make lint`), in both checks, holds these rules:
   as Ada's lexer reads it (comments removed, string and character literals blanked); a body
   outside SPARK nested in a subprogram body, and a file whose scopes the script cannot follow,
   are refused (`scripts/check-spark-off.py`, after its tests `scripts/check-spark-off-test.py`);
+- no call is dropped by the compiler: GNAT 16.1.0 removes a call statement to an ordinary
+  procedure, without a message, when the homonym it meets first is ghost code at a level the
+  build disables (#291). Each project is compiled in a temporary tree with its expanded code
+  written out: the library, the tools' shipped build, and the three test projects. A statement
+  removed while its name resolves, in the cross-references, to code that is not ghost fails the
+  step. It does not see generic bodies, which are expanded inside their instances
+  (`scripts/check-dropped-calls.py`, after its tests `scripts/check-dropped-calls-test.py`;
+  `make dropped-calls` alone; about four minutes on a laptop);
 - no em-dash in any tracked file but the files ported from upstream under `lean/Upstream/`,
   which keep upstream's bytes;
 - none of the attribution and tooling words that `scripts/check.sh` lists, in any tracked file.
