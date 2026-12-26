@@ -637,27 +637,37 @@ procedure Relation_Cases is
       R_Ok : constant Boolean := Relation_Holds (X, W);
       F    : constant String := Failing (X, W);
       Why  : Unbounded_String;
+      --  Append is written in full below. With "use Bytes", the ghost
+      --  function Bytes.Append is use-visible, and GNAT 16.1 drops a call
+      --  to the procedure Append of Unbounded_String as ghost code of a
+      --  disabled level (#291): Why stayed empty and no case could fail.
    begin
       Cases := Cases + 1;
       if C_Ok and then not R_Ok then
-         Append (Why, "the circuit accepts and the relation is false; ");
+         Ada.Strings.Unbounded.Append
+           (Why, "the circuit accepts and the relation is false; ");
       end if;
       if R_Ok /= (F = "") then
-         Append (Why, "the relation and its clauses disagree; ");
+         Ada.Strings.Unbounded.Append
+           (Why, "the relation and its clauses disagree; ");
       end if;
       case Expect is
          when Holds | Neutral | Synthetic =>
             if not R_Ok then
-               Append (Why, "the relation should hold; ");
+               Ada.Strings.Unbounded.Append
+                 (Why, "the relation should hold; ");
             elsif not C_Ok then
-               Append (Why, "the circuit should accept; ");
+               Ada.Strings.Unbounded.Append
+                 (Why, "the circuit should accept; ");
             end if;
          when Fails =>
             if R_Ok then
-               Append (Why, "the relation should be false; ");
+               Ada.Strings.Unbounded.Append
+                 (Why, "the relation should be false; ");
             elsif Target /= "" and then Index (" " & F & " ", " " & Target & " ") = 0
             then
-               Append (Why, "the clause aimed at holds; ");
+               Ada.Strings.Unbounded.Append
+                 (Why, "the clause aimed at holds; ");
             end if;
       end case;
       Put ((if Length (Why) > 0 then "FAIL " else "ok   ") & Label & ": circuit "
