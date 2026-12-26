@@ -275,6 +275,54 @@ package body GF2_128 is
             W3 => Shift_Right (A.Limbs (1), 128 - J)))
    with Ghost => Proof_Only, Global => null;
 
+   --  The words of Shl_C for a shift below 64 and for one of 64 or more,
+   --  so that Lemma_Shl_Step can hide Shl_C's case split (#268).
+   procedure Lemma_Shl_C_Low (A : Element; J : Bit_Index_128) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => J < 64,
+     Post   => Shl_C (A, J)
+               = (W0 => Shift_Left (A.Limbs (0), J),
+                  W1 => Shift_Left (A.Limbs (1), J)
+                        xor Shift_Right (A.Limbs (0), 64 - J),
+                  W2 => Shift_Right (A.Limbs (1), 64 - J),
+                  W3 => 0)
+   is
+   begin
+      null;
+   end Lemma_Shl_C_Low;
+
+   procedure Lemma_Shl_C_High (A : Element; J : Bit_Index_128) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => J >= 64,
+     Post   => Shl_C (A, J)
+               = (W0 => 0,
+                  W1 => Shift_Left (A.Limbs (0), J - 64),
+                  W2 => Shift_Left (A.Limbs (1), J - 64)
+                        xor Shift_Right (A.Limbs (0), 128 - J),
+                  W3 => Shift_Right (A.Limbs (1), 128 - J))
+   is
+   begin
+      null;
+   end Lemma_Shl_C_High;
+
+   --  One word shifted left by one across the boundary of a shift by J:
+   --  the bits carried out by the shift by J, moved up by one, joined
+   --  with the top bit of the word shifted by J. Proved with only W and
+   --  J in the context (#268).
+   procedure Lemma_Shl_Join (W : U64; J : Natural) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => J <= 62,
+     Post   => (Shift_Left (Shift_Right (W, 64 - J), 1)
+                or Shift_Right (Shift_Left (W, J), 63))
+               = Shift_Right (W, 63 - J)
+   is
+   begin
+      null;
+   end Lemma_Shl_Join;
+
    procedure Lemma_Shl_Step (A : Element; J : Natural) with
      Ghost  => Proof_Only,
      Global => null,
@@ -282,12 +330,20 @@ package body GF2_128 is
      Post   => Shl1 (Shl_C (A, J)) = Shl_C (A, J + 1)
                and then Shift_Right (Shl_C (A, J).W3, 63) = 0
    is
+      --  The words of S and T come from the two lemmas above, not from
+      --  Shl_C's case split, which every goal would otherwise carry.
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Shl_C);
       S  : constant W4 := Shl_C (A, J);
       T  : constant W4 := Shl_C (A, J + 1);
       AL : constant U64 := A.Limbs (0);
       AH : constant U64 := A.Limbs (1);
    begin
       if J < 63 then
+         Lemma_Shl_C_Low (A, J);
+         Lemma_Shl_C_Low (A, J + 1);
+         Lemma_Shl_Join (AL, J);
+         Lemma_Shl_Join (AH, J);
          pragma Assert (Shift_Left (S.W0, 1) = T.W0);
          pragma Assert
            ((Shift_Left (Shift_Right (AL, 64 - J), 1)
@@ -304,8 +360,14 @@ package body GF2_128 is
          pragma Assert ((Shift_Left (S.W3, 1) or Shift_Right (S.W2, 63))
                         = T.W3);
       elsif J = 63 then
+         Lemma_Shl_C_Low (A, J);
+         Lemma_Shl_C_High (A, J + 1);
          pragma Assert (Shl1 (S) = T);
       else
+         Lemma_Shl_C_High (A, J);
+         Lemma_Shl_C_High (A, J + 1);
+         Lemma_Shl_Join (AL, J - 64);
+         Lemma_Shl_Join (AH, J - 64);
          pragma Assert (Shift_Left (S.W0, 1) = T.W0);
          pragma Assert ((Shift_Left (S.W1, 1) or Shift_Right (S.W0, 63))
                         = T.W1);
