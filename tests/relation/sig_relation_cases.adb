@@ -23,9 +23,17 @@
 --              circuit must refuse, and the named clause must be among
 --              those the relation finds false.
 --
+--  First, a control: the program shows that it can fail. On the first
+--  document of the list it takes the mutation of the clause Tags for
+--  an honest case, a case known to be wrong. It must be counted as a
+--  failure, with Tags among the clauses found false; the control is
+--  then taken out of the counts. If it is not, the harness cannot be
+--  trusted to report a failure, and the program stops with an error.
+--
 --  Usage: sig_relation_cases <signature circuit .lfc2> <cases file>
 --         <testcases dir>
---  Exit status 0 when every case agrees, 1 otherwise.
+--  Exit status 0 when every case agrees, 1 otherwise, 2 on a usage
+--  error or when the control is not counted as a failure.
 
 with Ada.Assertions;
 with Ada.Command_Line;          use Ada.Command_Line;
@@ -107,7 +115,8 @@ procedure Sig_Relation_Cases is
    procedure Free is new Ada.Unchecked_Deallocation (X_Array, X_Access);
    procedure Free is new Ada.Unchecked_Deallocation (W_Array, W_Access);
 
-   Usage : exception;
+   Usage          : exception;
+   Control_Failed : exception;
 
    Cases    : Natural := 0;
    Failures : Natural := 0;
@@ -299,7 +308,12 @@ procedure Sig_Relation_Cases is
    Av : constant GF2_128.Element :=
      (Limbs => [0 => 16#0123_4567_89AB_CDEF#, 1 => 16#FEDC_BA98_7654_3210#]);
 
-   procedure Run_Document (Dir, Doc_Name : String; Mutate : Boolean) is
+   --  The inputs this project's builder and encoder make for the
+   --  document, and its tags. Refused names why when Ok is False.
+   procedure Prepare
+     (Dir, Doc_Name : String; X0 : out X_Array; W0 : out W_Array;
+      T : out Mdoc_Mac.Tags; Ok : out Boolean; Refused : out Unbounded_String)
+   is
       D      : constant String := Dir & "/" & Doc_Name;
       Doc    : Byte_Access := Read_File (D & "/mdoc.bin");
       Tr     : Byte_Access := Read_File (D & "/transcript.bin");
@@ -312,28 +326,94 @@ procedure Sig_Relation_Cases is
       St     : Mdoc_Parse.Status;
       Cst    : Cbor_Parse.Status;
       WS     : Mdoc_Witness.Status;
-      X0     : X_Access := new X_Array;
-      W0     : W_Access := new W_Array;
-      X      : X_Access := new X_Array;
-      W      : W_Access := new W_Array;
-      T      : Mdoc_Mac.Tags;
       E2     : F.Element;
    begin
+      X0 := [others => F.Zero];
+      W0 := [others => F.Zero];
+      T  := [others => GF2_128.Zero];
+      Ok := False;
+      Refused := Null_Unbounded_String;
       Mdoc_Parse.Parse (Doc.all, Tr.all, To_Bytes (Type_S), 7, P, St, Cst);
       if St /= Mdoc_Parse.Ok then
-         Report (Doc_Name & ": the parse refuses it, " & St'Image, False);
+         Refused := To_Unbounded_String ("the parse refuses it, " & St'Image);
+      else
+         Mdoc_Witness.Sig_Witness (Doc.all, P, Pk_X, Pk_Y, Ap, W0, WS);
+         if WS /= Mdoc_Witness.Ok then
+            Refused :=
+              To_Unbounded_String ("the builder refuses it, " & WS'Image);
+         else
+            T  := Mdoc_Mac.Legacy_Tags (Av, Ap, Mdoc_Witness.Messages (P));
+            E2 := F.From_Canonical
+              (F.Limbs_Of_Bytes
+                 (Reversed (Device_Auth.Digest (Tr.all, To_Bytes (Type_S)))));
+            Mdoc_Inputs.Sig_Inputs (Pk_X, Pk_Y, E2, T, Av, X0);
+            Ok := True;
+         end if;
+      end if;
+      Free (Doc);
+      Free (Tr);
+   end Prepare;
+
+   --  The mutation of the clause Tags: one bit of the first tag
+   --  flipped, still a bit.
+   procedure Flip_Tag (X : in out X_Array) is
+   begin
+      X (X_Tags) := (if X (X_Tags) = F.Zero then F.One else F.Zero);
+   end Flip_Tag;
+
+   --  The control: the mutation of Tags checked as if it were honest.
+   --  It must be counted as a failure with Tags found false; it is then
+   --  taken out of the counts, and Control_Failed raised otherwise.
+   procedure Control (Dir, Doc_Name : String) is
+      X0      : X_Access := new X_Array;
+      W0      : W_Access := new W_Array;
+      T       : Mdoc_Mac.Tags;
+      Ok      : Boolean;
+      Refused : Unbounded_String;
+      Before  : constant Natural := Failures;
+      Counted : Boolean;
+   begin
+      Prepare (Dir, Doc_Name, X0.all, W0.all, T, Ok, Refused);
+      if not Ok then
+         Put_Line ("control " & Doc_Name & ": " & To_String (Refused));
+         raise Control_Failed;
+      end if;
+      Flip_Tag (X0.all);
+      Check ("control " & Doc_Name & " (a wrong case, to be counted as a"
+             & " failure)", X0.all, W0.all, Expect_Holds => True);
+      Counted := Failures = Before + 1
+        and then Index (Failing (X0.all, W0.all), " " & C_Tags'Image) > 0;
+      Free (X0);
+      Free (W0);
+      if not Counted then
+         Put_Line ("control " & Doc_Name & ": not counted as a failure;"
+                   & " the harness cannot report one");
+         raise Control_Failed;
+      end if;
+      Failures := Before;
+      Cases := Cases - 1;
+      Put_Line ("ok   control " & Doc_Name & ": counted as a failure, then"
+                & " taken out of the counts");
+   end Control;
+
+   procedure Run_Document (Dir, Doc_Name : String; Mutate : Boolean) is
+      X0      : X_Access := new X_Array;
+      W0      : W_Access := new W_Array;
+      X       : X_Access := new X_Array;
+      W       : W_Access := new W_Array;
+      T       : Mdoc_Mac.Tags;
+      Ok      : Boolean;
+      Refused : Unbounded_String;
+   begin
+      Prepare (Dir, Doc_Name, X0.all, W0.all, T, Ok, Refused);
+      if not Ok then
+         Report (Doc_Name & ": " & To_String (Refused), False);
+         Free (X0);
+         Free (W0);
+         Free (X);
+         Free (W);
          return;
       end if;
-      Mdoc_Witness.Sig_Witness (Doc.all, P, Pk_X, Pk_Y, Ap, W0.all, WS);
-      if WS /= Mdoc_Witness.Ok then
-         Report (Doc_Name & ": the builder refuses it, " & WS'Image, False);
-         return;
-      end if;
-      T  := Mdoc_Mac.Legacy_Tags (Av, Ap, Mdoc_Witness.Messages (P));
-      E2 := F.From_Canonical
-        (F.Limbs_Of_Bytes
-           (Reversed (Device_Auth.Digest (Tr.all, To_Bytes (Type_S)))));
-      Mdoc_Inputs.Sig_Inputs (Pk_X, Pk_Y, E2, T, Av, X0.all);
 
       --  The tags and av decode as the encoder wrote them, and the
       --  lemma of the decoding applies to them.
@@ -396,12 +476,10 @@ procedure Sig_Relation_Cases is
          --  Tags: one bit of the first tag flipped, still a bit.
          X.all := X0.all;
          W.all := W0.all;
-         X (X_Tags) := (if X (X_Tags) = F.Zero then F.One else F.Zero);
+         Flip_Tag (X.all);
          Check ("mutation tags " & Doc_Name, X.all, W.all, False, C_Tags);
       end if;
 
-      Free (Doc);
-      Free (Tr);
       Free (X0);
       Free (W0);
       Free (X);
@@ -416,6 +494,7 @@ procedure Sig_Relation_Cases is
    CSt  : Circuit_Status.Status;
    F_In : Ada.Text_IO.File_Type;
    Seen : Unbounded_String;
+   Controlled : Boolean := False;
 begin
    if Argument_Count /= 3 then
       raise Usage;
@@ -449,6 +528,10 @@ begin
                then
                   Ada.Strings.Unbounded.Append
                     (Seen, " " & Name & " ");
+                  if not Controlled then
+                     Control (Argument (3), Name);
+                     Controlled := True;
+                  end if;
                   Run_Document (Argument (3), Name,
                                 Mutate => Index (L, "mutate") > 0);
                end if;
@@ -457,6 +540,11 @@ begin
       end;
    end loop;
    Close (F_In);
+   if not Controlled then
+      Put_Line ("FAIL the control: no document in the list");
+      Set_Exit_Status (2);
+      return;
+   end if;
    Put_Line ("sig_relation_cases:" & Cases'Image & " cases," & Failures'Image
              & " failures," & Weaker'Image
              & " where the circuit refuses and the relation holds");
@@ -465,5 +553,9 @@ exception
    when Usage =>
       Put_Line ("usage: sig_relation_cases <signature circuit> <cases file>"
                 & " <testcases dir>");
+      Set_Exit_Status (2);
+   when Control_Failed =>
+      Put_Line ("FAIL the control: the harness cannot be trusted to report"
+                & " a failure");
       Set_Exit_Status (2);
 end Sig_Relation_Cases;

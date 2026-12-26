@@ -1105,5 +1105,5 @@ Two limits of completeness are predicates: a value whose integer is n or above c
 ### 7.5 What is proved, tested and trusted, today
 
 - **Proved:** nothing yet. The relation and its conditions are to be proved Silver, and the lemmas of the decoding Gold, in the partition `relation-sig` (block 6).
-- **Tested:** to come. A harness evaluates the relation on the honest witness of every test document, and mutations make each clause fail. It runs on the proving machine.
+- **Tested:** to come. A harness evaluates the relation on the honest witness of every test document, and mutations make each clause fail. It runs on the proving machine. Before its cases, it shows that it can fail: it checks the mutation of `Tags` on the first document as if it were honest, a case known to be wrong. That case must be counted as a failure, with `Tags` among the clauses found false, and is then taken out of the counts. Otherwise the harness stops with an error, since it could not be trusted to report a failure.
 - **Trusted:** that the clauses are the generator's checks, by reading (register row R2), until block 6's catalogue proves them.
