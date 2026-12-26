@@ -12,7 +12,11 @@ compares its exit status with what is expected:
   as it must be, and not reported;
 - the dropped call after thirty calls named in full to the same
   procedure: its reference is on a continuation record of the .ali,
-  and it is reported.
+  and it is reported;
+- a dropped call to a procedure local to the main, whose ghost
+  homonym is declared after it: the .ali gives the name of a local
+  entity in a token of its own, and the call is reported;
+- a dropped call after a line of comment only: reported.
 Run by the lint step of make check, from the root of the repository;
 needs the toolchain (alr exec).
 """
@@ -39,9 +43,15 @@ OPS_BODY = ("package body Ops is\n"
             "      S := S + 1;\n   end Push;\nend Ops;\n")
 
 
-def main_unit(statement, ghost_object=False):
+LOCAL = ("   procedure Bump (S : in out Integer) is\n   begin\n"
+         "      S := S + 1;\n   end Bump;\n"
+         "   function Bump (X : Ghosts.T) return Ghosts.T\n"
+         "     with Ghost => Off_Level, Import;\n")
+
+
+def main_unit(statement, ghost_object=False, local=False):
     decl = ("   G : Ghosts.T := (null record) with Ghost => Off_Level;\n"
-            if ghost_object else "")
+            if ghost_object else "") + (LOCAL if local else "")
     return ("with Levels;\n"
             "with Ops;    use Ops;\n"
             "with Ghosts; use Ghosts;\n"
@@ -59,6 +69,10 @@ CASES = [
      "2 statements reduced to null, 2 ghost, 0 dropped"),
     ("a dropped call on a continuation record is reported",
      main_unit("Ops.Push (A);\n   " * 30 + "Push (A);"), 1, "rep.adb:36"),
+    ("a dropped call to a local procedure is reported",
+     main_unit("Bump (A);", local=True), 1, "rep.adb:12"),
+    ("a dropped call after a comment is reported",
+     main_unit("--  a comment\n   Push (A);"), 1, "rep.adb:7"),
 ]
 
 

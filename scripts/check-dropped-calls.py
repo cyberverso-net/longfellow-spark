@@ -88,6 +88,10 @@ def reduced_to_null(dg_path):
     with open(dg_path, errors="replace") as f:
         for line in f.read().split("\n"):
             m = MARKER.match(line)
+            if m and m.group(2).lstrip().startswith("--"):
+                #  A line of comment only: no statement of its own, and
+                #  the expansion that follows is not its.
+                continue
             if m:
                 if body or cur is None:
                     flush()
@@ -129,6 +133,11 @@ def references(ali_path):
                     m = re.match(r"(\d+)(.)(\d+)(\S*)", parts[0])
                     name = (re.sub(r'[*{}<>\[\]()"]', "", m.group(4))
                             if m else "")
+                    if not name and len(parts) > 1:
+                        #  An entity that is not exported (local to a
+                        #  body) has its name in a token of its own:
+                        #  "5U14 Bump 12s4", not "5U14*Bump 12s4".
+                        name = re.sub(r'[*{}<>\[\]()"]', "", parts[1])
                     cur = xfile
                 for token in parts[1:]:
                     for fi, ln, _, col in REF.findall(token):
