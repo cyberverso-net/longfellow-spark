@@ -234,12 +234,16 @@ procedure Sig_Relation_Cases is
       when Ada.Assertions.Assertion_Error => return False;
    end Relation_Holds;
 
+   --  Append is named in full here and below: with Bytes in use, its
+   --  ghost function Append (level SPARKlib_Full, off in this build) is
+   --  visible too, and GNAT 16.1 then drops the call to the procedure
+   --  of Ada.Strings.Unbounded as if it were ghost code.
    function Failing (X : X_Array; W : W_Array) return String is
       S : Unbounded_String;
    begin
       for C in Clause loop
          if not Clause_Holds (C, X, W) then
-            Append (S, " " & C'Image);
+            Ada.Strings.Unbounded.Append (S, " " & C'Image);
          end if;
       end loop;
       return To_String (S);
@@ -443,7 +447,8 @@ begin
                if Index (To_String (Seen), " " & Name & " ") = 0
                  and then Index (L, "rename=") = 0
                then
-                  Append (Seen, " " & Name & " ");
+                  Ada.Strings.Unbounded.Append
+                    (Seen, " " & Name & " ");
                   Run_Document (Argument (3), Name,
                                 Mutate => Index (L, "mutate") > 0);
                end if;
