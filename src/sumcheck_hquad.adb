@@ -253,6 +253,11 @@ package body Sumcheck_HQuad is
    procedure Bind_H (T : in out Term_Array; H : Hand; R : Element;
                      N : out Natural)
    is
+      --  Corner_K's body, and with it the field's operations, stays out
+      --  of the goals: the loop needs only Lemma_Corner_Frame's facts on
+      --  it, and the conjuncts after the loop none (#268).
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Corner_K);
       T0 : constant Term_Array := T with Ghost => Proof_Only;
       P  : Natural := 0;
       W  : Natural := 0;
@@ -315,6 +320,12 @@ package body Sumcheck_HQuad is
            (for all K in 0 .. W - 1 =>
               Hand_Index (T (T'First + K), H)
               = Hand_Index (T0 (T'First + Rd (T0, H, K)), H) / 2));
+      --  The other hand likewise.
+      pragma Assert
+        (Proof_Only =>
+           (for all K in 0 .. W - 1 =>
+              Hand_Index (T (T'First + K), 1 - H)
+              = Hand_Index (T0 (T'First + Rd (T0, H, K)), 1 - H)));
       N := W;
    end Bind_H;
 
