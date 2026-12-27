@@ -213,19 +213,48 @@ package body Catalogue_Forms is
                               CK.Out_Count (P, J))
                          <= CK.Max_Vars;
 
-   procedure Lemma_Accepted_Layer
+   --  What one accepted layer gives, from Layer_Accepted alone: the
+   --  bodies of Layer_Accepted and Layer_Ok are unhidden here only, in
+   --  a context without Accepts, so that the goal does not carry the
+   --  quantifier over every layer.
+   procedure Lemma_Layer_Accepted_Gives
+     (P : PC.Packed_Circuit; K : CC.Certificate; J : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => J <= P.Last_Layer and then CK.Layer_Accepted (P, K, J),
+        Post => CK.Span (P, K, J).Wires = CK.Out_Count (P, J)
+                and then CK.Slot_Base (P, K, J, CK.Out_Count (P, J))
+                         <= Long_Long_Integer (CK.Max_Layer_Slots)
+                and then (for all G in 0 .. CK.Out_Count (P, J) - 1 =>
+                            CK.Count_Of (P, K, J, G) <= CK.Max_Slots)
+                and then CK.First_Var (P, K, J)
+                         + CK.Declared_Before
+                             (P, K, J, CK.Reads (P, K, J),
+                              CK.Out_Count (P, J))
+                         <= CK.Max_Vars;
+
+   procedure Lemma_Layer_Accepted_Gives
      (P : PC.Packed_Circuit; K : CC.Certificate; J : Natural)
    is
-      pragma Annotate
-        (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Accepts);
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body",
          CK.Layer_Accepted);
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Layer_Ok);
    begin
-      pragma Assert (CK.Layer_Accepted (P, K, J));
       pragma Assert (CK.Layer_Ok (P, K, J, CK.Reads (P, K, J)));
+   end Lemma_Layer_Accepted_Gives;
+
+   --  Accepts is unhidden alone: Layer_Accepted at J is then one
+   --  instance of its quantifier, with the body of Layer_Accepted
+   --  hidden, and the lemma above takes its content apart.
+   procedure Lemma_Accepted_Layer
+     (P : PC.Packed_Circuit; K : CC.Certificate; J : Natural)
+   is
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Accepts);
+   begin
+      pragma Assert (CK.Layer_Accepted (P, K, J));
+      Lemma_Layer_Accepted_Gives (P, K, J);
    end Lemma_Accepted_Layer;
 
    procedure Lemma_Slot_Base_Step
@@ -1232,14 +1261,35 @@ package body Catalogue_Forms is
         Pre  => J <= P.Last_Layer and then CK.Facts_Hold (P, K, V),
         Post => CK.Asserts_Hold (P, K, J, V);
 
-   procedure Lemma_Asserts_Of
+   --  The content of one layer's facts: the body of Layer_Facts is
+   --  unhidden here only, in a context without Facts_Hold, so that the
+   --  goal does not carry the quantifier over every layer.
+   procedure Lemma_Layer_Facts_Give
+     (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array;
+      J : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => J <= P.Last_Layer and then CK.Layer_Facts (P, K, J, V),
+        Post => CK.Asserts_Hold (P, K, J, V)
+                and then CK.Outputs_Zero (P, K, J, V);
+
+   procedure Lemma_Layer_Facts_Give
      (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array;
       J : Natural)
    is
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Layer_Facts);
    begin
+      null;
+   end Lemma_Layer_Facts_Give;
+
+   procedure Lemma_Asserts_Of
+     (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array;
+      J : Natural)
+   is
+   begin
+      --  One instance of Facts_Hold, with the body of Layer_Facts hidden.
       pragma Assert (CK.Layer_Facts (P, K, J, V));
+      Lemma_Layer_Facts_Give (P, K, V, J);
    end Lemma_Asserts_Of;
 
    --  The facts of layer 0 give its outputs' zeros.
@@ -1252,10 +1302,10 @@ package body Catalogue_Forms is
    procedure Lemma_Outputs_Of
      (P : PC.Packed_Circuit; K : CC.Certificate; V : SA.Element_Array)
    is
-      pragma Annotate
-        (GNATprove, Unhide_Info, "Expression_Function_Body", CK.Layer_Facts);
    begin
+      --  One instance of Facts_Hold, with the body of Layer_Facts hidden.
       pragma Assert (CK.Layer_Facts (P, K, 0, V));
+      Lemma_Layer_Facts_Give (P, K, V, 0);
    end Lemma_Outputs_Of;
 
    procedure Lemma_Entry_Zero
