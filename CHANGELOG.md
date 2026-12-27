@@ -69,6 +69,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
+- Shorter proofs for the slowest checks outside the catalogue (#268). Each change adds a ghost lemma or hides a body, so that a small goal is proved in a small context; no contract, assurance level or prover setting changes. The slowest check of each subprogram, before and after, each from one limited proof on the proving machine (a development result, not a measurement by the rules of `docs/guide/performance.md`; the gate's per-check times are in the pull request):
+  - `Bind_H` (`sumcheck_hquad.adb`, P-256 instance): 105.3 s to 0.2 s. The body of `Corner_K` is hidden in it, and an assertion after the loop gives the other hand's indices. The GF(2^128) instance stays at a fraction of a second.
+  - `Lemma_Hi_Rev` (`clmul64.adb`): 52.0 s to 0.1 s, with `Lemma_Shr_Shr` (two right shifts are one).
+  - `Lemma_Shl_Step` (`gf2_128.adb`): 89.0 s to 16.0 s. The body of `Shl_C` is hidden in it, and three lemmas give its two halves and the bits that cross from the low word to the high one.
+  - `Lemma_Product_Step` (`clmul64.adb`): 91.3 s to 5.5 s, with `Lemma_Class_Shift` (a word of one class, shifted, is of the shifted class) and `Lemma_Bit_Shl`, proved bit by bit.
+
+  `Lemma_Lt_Node_Cells` (`catalogue_hash.adb`, 44.3 s) stays as it is: the lemma tried for it did not prove its postcondition. The comment of the package `Prove` in `longfellow_spark.gpr` now says that the timeout is of processor time and that Why3 stops a prover at 241 s.
+
 - The conditions on the digests modulo p, and ECDSA's own premise, listed (#289). The signature circuit binds the 256-bit scalar it verifies to the digest only modulo p, and a signature verifies for a scalar equal to its digest modulo n, so a signature on a digest that differs by p or by p - n can pass:
   - chapter 9 Section 6 gains the soundness row "The issuer's digest bound modulo p", and the row "e2 bound modulo p" names p - n beside p, and n as ECDSA's own;
   - the register gains row S7, the unforgeability of ECDSA with SHA-256 on P-256, a standard premise not reduced to the discrete logarithm, and row S8, preimage resistance of SHA-256 for these targets; S6 refers to S7;
