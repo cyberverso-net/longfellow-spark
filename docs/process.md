@@ -146,11 +146,12 @@ like any other commit. `scripts/remote-check.sh --digest [commit]` shows both li
 digests and the proved ancestor of each without starting anything.
 
 The proof from scratch stays the rule at three points, with `scripts/remote-check.sh --full`:
-every release tag, every milestone close, and once a week on `main`. The maintainer starts the
-weekly proof by hand, on Monday or on the first working day after it:
+every release tag, every milestone close, and once a week on `main`. The weekly proof runs on
+the dedicated server (ADR 0101). A scheduled job of the maintainer's laptop is to start it on
+Monday at 03:00; until that job exists, the maintainer starts it by hand, on Monday or on the
+first working day after it, with the server's configuration (below, "A host that is always on"):
 
 ```bash
-gcloud auth login                           # when gcloud's session has expired
 git fetch origin                            # origin/main at the head of main
 scripts/upstream-watch.sh --notify          # the watch on upstream, below
 scripts/remote-check.sh --full origin/main  # the proof from scratch of the head of main
@@ -159,9 +160,10 @@ scripts/remote-check.sh --full origin/main  # the proof from scratch of the head
 The fetch comes first and must succeed: `--full` proves the commit that `origin/main` names
 in the local clone, without fetching, so a stale `origin/main` would prove an older commit.
 
-The run is detached on the machine, takes about 700 minutes, and posts its status on the head
-of `main` when it ends. If gcloud's session expires before then, the proof goes on and its
-result is picked up later (below).
+The run is detached on the machine, takes about 550 minutes on the server, and posts its
+status on the head of `main` when it ends. The server needs no cloud session. On the Google
+machine a proof needs gcloud's session at the start and at the collection; if it expires
+before then, the proof goes on and its result is picked up later (below).
 
 From 14 to 21 December 2026 a scheduled job on the maintainer's machine (a launchd agent,
 `scripts/weekly-proof.plist` and `scripts/weekly-proof.sh`, #236, #254, #262) was meant to start
@@ -194,9 +196,16 @@ status of its own instead of retrying:
   status `prove` stays `pending`, as posted at the launch, not a failure. `gcloud auth login`,
   then `scripts/remote-check.sh --collect <commit>`, post the result.
 
-## The proving machine
+## The proving machines
 
-The proving machine is a virtual machine on Google Cloud (c4-standard-24, 12 cores, one thread per core; ADR 0060, ADR 0062). It runs `make check` on demand through `scripts/remote-check.sh`:
+Two machines prove, and the status `prove` counts from either (ADR 0101). Each gate runs on one of them, chosen by the maintainer when launching it:
+
+- **The Google machine,** a virtual machine on Google Cloud (c4-standard-24, Intel Xeon Platinum 8581C, 12 cores, one thread per core; ADR 0060, ADR 0062). Its status says "on prove-runner". A proof from scratch takes about 650 minutes. The performance measurements stay on it.
+- **The dedicated server,** always on (AMD Ryzen 9 7950X3D, 16 cores, one thread per core: the processor's second hardware threads are switched off by the kernel parameter `nosmt`). Its status says "on prove-server". A proof from scratch takes about 550 minutes. The weekly proof runs on it.
+
+Per check, the server takes 0.90 times the Google machine's processor time (the median over 49,889 checks; ninety per cent at or below 1.04). The tools are the same on both, and so are the digests of a commit's proof inputs, so a proof made on one machine may be reused by a run on the other. A change of either machine's configuration needs the maintainer's agreement.
+
+Each runs `make check` on demand through `scripts/remote-check.sh`:
 
 ```bash
 scripts/remote-check.sh               # make check on the pushed commit, posts the status prove
@@ -259,6 +268,7 @@ No run depends on the connection: the laptop may sleep. The machine keeps the re
 
 - **Success only with the evidence read.** The status is `success` only for a run whose log was read back and whose kind (`make check` or a reuse, with the commit and digest reused) is known. A missing or unknown kind, a log that could not be read, a run lost, or a run that could not start (the fetch or the checkout failed) posts `error`.
 - **One run at a time.** A run started while another holds the machine is refused, in either mode. Both modes take the machine under one lock on it, so two runs launched at the same moment cannot both start. One job at a time stays the rule, since a refused run must be started again.
+- **One job per machine (ADR 0101).** Two jobs on one machine, measured on the server on 26 December 2026, finished no sooner than one after the other: 148 minutes against 144. Each was slowed by waiting for cores, the partition 2.1 times, the longest proof by 37 per cent. The processor time of each check barely changed, 1.2 per cent in the median: the reason is the gate's length, not the 60-second rule.
 - **The tools' versions** start each run's log (`scripts/tool-versions.sh`): the system, Alire, GNAT, gnatprove with Why3 and each prover, Lean, Rust, Python, and the commit of upstream's clone.
 - **The free space (#276).** Every run starts only with 50,000 MB free on the machine's disk (`MIN_FREE_MB` in `scripts/remote-check.sh`). The details follow.
 
@@ -282,12 +292,19 @@ No run depends on the connection: the laptop may sleep. The machine keeps the re
   carries the label `needs: approval` until it is given.
 - The prover settings (`longfellow_spark.gpr`, package `Prove`) change only with a recorded
   rationale.
-- **No check above 60 seconds of processor time** in the per-check results of the proving machine
-  (c4-standard-24, Intel Xeon Platinum 8581C). It is one rule, for a subprogram proved alone and
-  for a gate. The provers are stopped at 241 seconds of processor time, twice the timeout plus
-  one, so a check that keeps the rule is proved again on a processor up to four times slower
-  ([the primer, B9.5](guide/00-primer-spark.md#b95-a-slower-machine)). A check above it in new
-  code is split by the change that adds it. The ten above it in older code are in #268.
+- **No check above 60 seconds of processor time** in the per-check results of the machine that
+  ran the gate, the Google machine or the dedicated server (ADR 0101). It is one rule, for a
+  subprogram proved alone and for a gate. The provers are stopped at 241 seconds of processor
+  time, twice the timeout plus one, so a check that keeps the rule is proved again on a processor
+  up to four times slower ([the primer, B9.5](guide/00-primer-spark.md#b95-a-slower-machine)). A
+  check above it in new code is split by the change that adds it.
+- **The rule does not hold on `main` yet.** Four checks of older code are above it in the gate
+  of 318267b (27 December 2026): `Lemma_Mac_Close` of the P-256 field (72.8 s) and of the Q-256
+  field (66.3 s), `Fixed_Rows` (70.0 s) and `Quad_Rows` (66.1 s) of the Ligero prover on
+  GF(2^128). They are four of the ten that #268 listed; it brought the other six under 60.
+  #298 brings the four, and `Place_Pads`, to 40 seconds or less.
+- **A check proved on one machine and not on the other** fails the gate on the machine that ran
+  it. It is reported, and treated as a slow check to harden.
 - An unproved check in existing code is reported with a diagnosis before it is touched. Unproved
   checks in the code a block adds are fixed by the block and listed, with their diagnosis and
   fix, in the pull request.

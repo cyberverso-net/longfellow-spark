@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amended 2026-11-09 by [ADR 0088](0088-proof-inputs-and-the-reuse-of-a-proof.md): the text-only mode of `scripts/remote-check.sh` and its list of harmless files are replaced by the reuse of the proof for a commit whose proof inputs equal a proved ancestor's; the machine then runs every check but the proof.
+Accepted. Amended 2026-11-09 by [ADR 0088](0088-proof-inputs-and-the-reuse-of-a-proof.md): the text-only mode of `scripts/remote-check.sh` and its list of harmless files are replaced by the reuse of the proof for a commit whose proof inputs equal a proved ancestor's; the machine then runs every check but the proof. Amended 2026-12-26 by [ADR 0101](0101-the-dedicated-server-as-a-second-proving-machine.md): the status `prove` may come from either of two machines and names the one that ran it, "on prove-runner" or "on prove-server".
 
 ## Date
 

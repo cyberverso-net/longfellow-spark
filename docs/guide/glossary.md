@@ -920,9 +920,9 @@ The project's units of work and time: phases A to E, milestones within them, blo
 
 ### Proving machine
 
-The dedicated virtual machine on Google Cloud (c4-standard-24) that checks every change before it is merged. ([B9.3](00-primer-spark.md#b93-the-proving-machine-and-the-gate))
+A machine that checks a change before it is merged: the dedicated virtual machine on Google Cloud (c4-standard-24), or since December 2026 a dedicated server (ADR 0101). Each gate runs on one of them. ([B9.3](00-primer-spark.md#b93-the-proving-machine-and-the-gate))
 
-Aliases: "prove-runner" (the gate's status).
+Aliases: "prove-runner" (the Google machine in the gate's status), "prove-server" (the dedicated server).
 
 ### Reuse of a proof
 
