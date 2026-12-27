@@ -8,10 +8,21 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 - A check of the calls in generic bodies, instance by instance (#297). The step of `make check` that fails when the compiler drops a call (#294) read each generic body's own expanded code, but not each instance's, which has no source lines. It now also does the following, in each build it compiles:
   - it collects the names that are both a procedure that is not ghost and a ghost entity;
+  - it finds the instances of each generic, package or subprogram, and follows an instance declared inside a generic into each instance of that generic;
   - it counts the calls to each such name in each subprogram body of each generic, and in the same body of every instance;
   - it fails when an instance has fewer, and treats an instance or a body it cannot find as unclassified.
 
-  On today's tree it compares 64 bodies and names in the library and in the tools' shipped build, 208 in the tests, and 39 in the two other test projects. No instance has fewer calls than its generic. This repeats, at every gate, the check of 26 December 2026, which was done once by reading the expanded code. The check takes about half a minute of the step. Its tests add a small generic: a call present in its instance is not reported; the same call taken out of the instance's expanded code is; and a call dropped in the generic's own expanded code is, even though the instance keeps it. `docs/process.md` says that the release's gate runs it.
+  On today's tree it compares bodies and names as follows: 65 in the library, 71 in the tools' shipped build, 229 in the tests, 17 in the relation's cases and 22 in the checker's census. No instance has fewer calls than its generic. This repeats, at every gate, the check of 26 December 2026, which was done once by reading the expanded code. The check takes about half a minute of the step, which takes about five minutes on a laptop.
+
+  Its tests add a small generic:
+  - a call present in its instance is not reported;
+  - the same call taken out of the instance's expanded code is reported;
+  - a call dropped in the generic's own expanded code is reported, even though the instance keeps it, which errs on the safe side;
+  - a call taken out of an instance of a generic procedure is reported;
+  - a call taken out of an instance declared inside a generic, in an instance of that generic, is reported;
+  - a call taken out beside a call broken after a dot is reported.
+
+  One more test covers the collection of names: a procedure's body beside a ghost function of its name. No compiled program has produced a call kept in a generic and dropped in an instance, so the cases that take a call out by hand pin what the reader does if one occurs. `docs/process.md` says that the release's gate runs this check.
 - A check that no call is dropped by the compiler (#294, #291). GNAT 16.1.0 removes a call statement to an ordinary procedure, without a message, when the homonym it meets first is ghost code at an assertion level the build disables. That is how the harness of the hash relation lost its calls to `Append` and could not report a failure (#291). The step lint of `make check` now:
   - compiles the library, the tools' shipped build and the three test projects in a temporary tree, with their expanded code written out;
   - fails on a statement removed while its name resolves, in the cross-references, to code that is not ghost (`scripts/check-dropped-calls.py`, `make dropped-calls` alone).

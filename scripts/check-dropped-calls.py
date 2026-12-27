@@ -31,26 +31,34 @@ expanded code has source lines: steps 2 and 3 read it as they read any
 unit. On GNAT 16.1.0 a call the defect drops in an instance is dropped
 there too; the converse does not hold, and a call dropped in the
 generic's own expansion fails the step even when every instance keeps
-it: a failure that errs on the safe side. Each instance has its own expansion of the body, without source
-lines, in the file of the unit that instantiates it. So, in each tree:
+it: a failure that errs on the safe side. Each instance has its own
+expansion of the body, without source lines, in the file of the unit
+that instantiates it. So, in each tree:
 
 4. Collect the names that are both a procedure that is not ghost and a
    ghost entity, from the source text of every unit compiled and of the
    compiler's runtime. A subprogram is taken for ghost when its
    declaration, up to its first semicolon, names Ghost, and so is
-   everything in a file that declares a ghost package: on the side of
-   more names.
-5. For each subprogram body of each generic, count the statements that
+   everything in a file that declares a ghost package; a procedure's
+   body is ghost only beside a ghost procedure's spec of its name: on
+   the side of more names.
+5. Find the instances of each generic, package or subprogram. One
+   declared outside every generic is expanded in its own unit. One
+   declared inside a generic is expanded again in each instance of that
+   generic, under that instance's name: it is followed there, through
+   any depth of nesting.
+6. For each subprogram body of each generic, count the statements that
    call each such name or assign to it, in the generic's expansion and in
    the same body of every instance. A statement is a line at parenthesis
    and bracket depth 0, so that the text of a pragma or a check is not
-   one. An instance with fewer than the generic fails the step; an
-   instance or a body that cannot be found makes it unclassified.
+   one; a name broken after a dot is joined and counted once. An
+   instance with fewer than the generic fails the step; an instance or a
+   body that cannot be found makes it unclassified.
 
 What it does not see: a dropped call that shares its source line with
 other code; the bodies of the compiler's runtime, compiled elsewhere;
-an instance inside a generic's own expansion, which is checked through
-the instances of that generic.
+the statements of a generic package's own body, outside its
+subprograms (none of the repository's generics has any).
 
 What it rests on: a reader of the .ali format and of the expanded code
 of -gnatDL (its markers, the names GNAT gives the bodies of generics
@@ -58,13 +66,23 @@ and instances, the way it wraps a long line), written from observation
 of what GNAT 16.1.0 writes, not from a specification. The review of
 this step found two defects in it: the records that continue a long
 list of references (". "), and the name of an entity that is not
-exported, in a token of its own. Both are fixed, and the tests
+exported, in a token of its own. The review of the comparison of
+instances (#297) found four: instances declared inside a generic, the
+instances of generic subprograms, a procedure's body beside a ghost
+function of its name, and a call broken after a dot counted twice. All
+are fixed, and the tests
 (check-dropped-calls-test.py) pin the reader's behaviour on a
 reproducer: a dropped call, the same call named in full, a ghost call,
 a reference on a continuation record, a local procedure, a line of
 comment before the call; and on a small generic, a call present in its
-instance, the same call taken out of the instance's expansion, and a
-call dropped in the generic's own expansion. When the compiler changes,
+instance, the same call taken out of the instance's expansion, a call
+dropped in the generic's own expansion, a call taken out of an instance
+of a generic procedure, of an instance inside a generic's instance, and
+beside a call broken after a dot; and the collection of names, on a
+procedure's body beside a ghost function. No compiled program has
+produced a call kept in a generic and dropped in an instance: the cases
+that take a call out of an instance's expansion by hand pin what the
+reader does if one occurs. When the compiler changes,
 those tests are run first, before the step's verdict is trusted.
 
 Usage, from the root of the repository:
@@ -311,15 +329,18 @@ def ghost_homonyms(texts):
             parts = re.split(r"\bis\b", decl, maxsplit=1, flags=re.I)
             if ghost_file or re.search(r"\bGhost\b", decl):
                 ghost.add(name)
+            kind = m.group(1).lower()
             if ghost_file or re.search(r"\bGhost\b", parts[0]):
-                ghost_here.add(name)
-            elif m.group(1).lower() == "procedure":
-                #  A body completes its spec: ghost if a spec here is.
+                ghost_here.add((kind, name))
+            elif kind == "procedure":
+                #  A body completes its spec: ghost if a procedure's spec
+                #  of the name here is (a ghost function of the name
+                #  does not make a procedure's body ghost).
                 body = len(parts) > 1 and not re.match(
                     r"\s*(new|separate)\b", parts[1], re.I)
                 plain.append((name, body))
         for name, body in plain:
-            if not (body and name in ghost_here):
+            if not (body and ("procedure", name) in ghost_here):
                 procedure.add(name)
         for m in GHOST_OBJECT.finditer(t):
             ghost.add(m.group(1).lower())
@@ -351,14 +372,16 @@ def statement_names(lines):
     overload suffix ("__2")."""
     counts = {}
     depth = 0
+    consumed = -1
     for k, x in enumerate(lines):
         if x.startswith("--") or not x.strip():
             continue
-        if depth == 0:
+        if depth == 0 and k > consumed:
             text, j = x, k
             while text.rstrip().endswith(".") and j + 1 < len(lines):
                 j += 1
                 text = text.rstrip() + lines[j].strip()
+            consumed = j
             m = CALL_TARGET.match(text)
             if m:
                 last = re.sub(r"__\d+$", "", m.group(1).lower().split(".")[-1])
@@ -375,14 +398,21 @@ END_NAME = re.compile(r"^(\s*)end\s+(\w+)\s*;\s*$")
 
 def bodies(lines, prefix):
     """The subprogram bodies whose expanded name is prefix__name, with no
-    further "__" in name but an overload suffix: name to the statement
-    names of its body, nested bodies included."""
+    further "__" in name but an overload suffix, and the body named
+    prefix itself under "": name to the statement names of its body,
+    nested bodies included."""
     out = {}
     for k, x in enumerate(lines):
         m = END_NAME.match(x)
-        if not m or not m.group(2).lower().startswith(prefix + "__"):
+        if not m:
             continue
-        name = m.group(2).lower()[len(prefix) + 2:]
+        full = m.group(2).lower()
+        if full == prefix:
+            name = ""      # a generic subprogram's or an instance's own body
+        elif full.startswith(prefix + "__"):
+            name = full[len(prefix) + 2:]
+        else:
+            continue
         if "__" in re.sub(r"__\d+$", "", name):
             continue
         ind = m.group(1)
@@ -398,18 +428,21 @@ def bodies(lines, prefix):
     return out
 
 
-def prefixes(lines, name):
-    """The expanded prefixes of the bodies of name: name itself, or a
-    longer one ending in __name. A bare name that a longer one ends with
-    is the same entity."""
+def prefixes(lines, name, subprogram=False):
+    """The expanded prefixes of the bodies of name, a package's or a
+    subprogram's: name itself, or a longer one ending in __name. A bare
+    name that a longer one ends with is the same entity."""
     found = set()
     for x in lines:
         m = END_NAME.match(x)
         if not m:
             continue
         full = m.group(2).lower()
-        if full.startswith(name + "__"):
+        if full.startswith(name + "__") or full == name:
             found.add(name)
+        if subprogram and full.endswith("__" + name):
+            #  A generic subprogram's or its instance's own body.
+            found.add(full)
         i = full.find("__" + name + "__")
         if i >= 0:
             found.add(full[:i + 2 + len(name)])
@@ -443,19 +476,20 @@ def check_instances(dg_root, runtime):
     #  (its template is its body and subunits), and a generic declared
     #  inside a unit (its template is in that unit's files).
     specs = {unit_of(p): p for p in files if p.endswith(".ads.dg")}
-    generics = {}
+    generics, subprograms = {}, set()
     for u, p in specs.items():
-        for x in files[p]:
-            if x.startswith("--") or not x.strip():
-                continue
-            if re.match(r"^generic\s*$", x):
-                tfiles = [q for q in files if q.endswith(".adb.dg") and (
-                    unit_of(q) == u or (unit_of(q).startswith(u + "__")
-                                        and unit_of(q) not in specs))]
-                generics[u] = (u.split("__")[-1], tfiles, {u})
-            if re.match(r"^(package|procedure|function|generic|private)\b",
-                        x):
-                break
+        lines = [x for x in files[p] if not x.startswith("--") and x.strip()]
+        heads = [i for i, x in enumerate(lines) if re.match(
+            r"^(private\s+)?(package|procedure|function|generic)\b", x)]
+        if not heads or not re.match(r"^generic\s*$", lines[heads[0]]):
+            continue
+        ufiles = [q for q in files if unit_of(q) == u or (
+            unit_of(q).startswith(u + "__") and unit_of(q) not in specs)]
+        tfiles = [q for q in ufiles if q.endswith(".adb.dg")]
+        generics[u] = (u.split("__")[-1], tfiles, {u}, ufiles)
+        if len(heads) > 1 and re.match(r"^(procedure|function)\b",
+                                       lines[heads[1]]):
+            subprograms.add(u)
     for p, lines in files.items():
         for k, x in enumerate(lines):
             m = re.match(r"^(\s+)generic\s*$", x)
@@ -466,16 +500,75 @@ def check_instances(dg_root, runtime):
                               % m.group(1), y)
                 if mm:
                     n, u = mm.group(2).lower(), unit_of(p)
+                    sub = mm.group(1).lower() != "package"
                     tfiles = [q for q in files if unit_of(q) == u
                               or unit_of(q).startswith(u + "__")]
                     pres = set()
                     for q in tfiles:
-                        pres |= prefixes(files[q], n)
-                    generics.setdefault(u + "." + n, (n, tfiles, pres))
+                        pres |= prefixes(files[q], n, sub)
+                    #  Not the name of an instance's copy of the body.
+                    pres = {q for q in pres if not re.search(r"gp\d+__", q)}
+                    generics.setdefault(u + "." + n,
+                                        (n, tfiles, pres, tfiles))
+                    if sub:
+                        subprograms.add(u + "." + n)
                     break
 
+    fewer, unchecked = [], []
+
+    #  Where each generic's template lies: every line of a library
+    #  generic's files, the body of a generic declared inside a unit.
+    regions = {}
+    for G, (n, tfiles, tpres, ufiles) in generics.items():
+        if "." not in G:
+            for q in ufiles:
+                regions.setdefault(q, []).append((G, 0, len(files[q])))
+            continue
+        for q in tfiles:
+            lines = files[q]
+            for k, x in enumerate(lines):
+                m = END_NAME.match(x)
+                if not m or m.group(2).lower() not in tpres:
+                    continue
+                lo = 0
+                for j in range(k - 1, -1, -1):
+                    if re.match(r"^%s(procedure|function|package\s+body)\s"
+                                % m.group(1), lines[j]):
+                        lo = j
+                        break
+                regions.setdefault(q, []).append((G, lo, k))
+
+    def template_of(p, k):
+        """The innermost generic whose template holds line k of p."""
+        inside = [(lo, G) for G, lo, hi in regions.get(p, ()) if lo <= k <= hi]
+        return max(inside)[1] if inside else None
+
+    ends = {p: sorted({m.group(2).lower() for m in map(END_NAME.match, lines)
+                       if m}) for p, lines in files.items()}
+
+    def expansions(f, inst, sub, base):
+        """The expanded prefixes of an instance named inst in f, under
+        the prefix base if one is given. GNAT names the body of an
+        instance of a generic subprogram <inst>GPnnn__<inst>R, or <inst>
+        for a library unit."""
+        head = re.escape(base) + "__" if base else ""
+        found = set()
+        #  A subprogram's instance named <inst> alone only at library
+        #  level: elsewhere <unit>__<inst> names what is nested in it.
+        for tail in ([r"%sgp\d+__%sr" % (inst, inst), inst] if sub
+                     else [inst]):
+            rx = re.compile(r"^(%s(?:\w+?__)*?%s)(?:__|$)" % (head, tail))
+            found = {m.group(1) for m in map(rx.match, ends[f]) if m}
+            if found:
+                break
+        return {q for q in found
+                if not any(r != q and r.endswith("__" + q) for r in found)}
+
     #  The instances, from the source lines "X is new G" of every unit.
-    instances = {}
+    #  One outside every template is expanded in its own unit. One inside
+    #  a generic's template is expanded again, without source lines, in
+    #  each instance of that generic: it is followed there.
+    real, nested = {}, set()
     for p, lines in files.items():
         for k, x in enumerate(lines):
             if not x.startswith("-- "):
@@ -489,14 +582,45 @@ def check_instances(dg_root, runtime):
             if not m:
                 continue
             inst, gname = m.group(2).lower(), m.group(3).lower()
+            sub = m.group(1).lower() != "package"
             for g in (gname.replace(".", "__"),
                       unit_of(p) + "." + gname.split(".")[-1]):
-                if g in generics:
-                    instances.setdefault(g, set()).add((p, inst))
+                if g not in generics:
+                    continue
+                G = template_of(p, k)
+                if G is not None:
+                    nested.add((g, G, inst, sub))
+                    continue
+                found = expansions(p, inst, sub, None)
+                if not found:
+                    unchecked.append((g, inst, "no body of the instance "
+                                      "found in " + os.path.basename(p)))
+                for pre in found:
+                    real.setdefault(g, set()).add((p, pre))
+    done, changed = set(), True
+    while changed:
+        changed = False
+        for g, G, inst, sub in sorted(nested):
+            for f, base in sorted(real.get(G, ())):
+                if (g, inst, f, base) in done:
+                    continue
+                done.add((g, inst, f, base))
+                changed = True
+                #  Inside an instance of a generic subprogram, GNAT names
+                #  the nested entities after the instance (<unit>__<inst>),
+                #  not after its body (<inst>GPnnn__<inst>R).
+                alias = re.sub(r"(\w+?)gp\d+__\1r$", r"\1", base)
+                found = (expansions(f, inst, sub, base)
+                         | expansions(f, inst, sub, alias))
+                if not found:
+                    unchecked.append((g, base + "." + inst, "no body of the "
+                                      "instance found in " +
+                                      os.path.basename(f)))
+                for pre in found:
+                    real.setdefault(g, set()).add((f, pre))
 
-    fewer, unchecked = [], []
     n_generics = n_instances = n_compared = 0
-    for g, (n, tfiles, pres) in sorted(generics.items()):
+    for g, (n, tfiles, pres, _) in sorted(generics.items()):
         template = {}
         for q in tfiles:
             for pre in pres:
@@ -504,37 +628,31 @@ def check_instances(dg_root, runtime):
                     t = template.setdefault(s, {})
                     for c, k in counts.items():
                         t[c] = t.get(c, 0) + k
+        if g not in real:
+            continue
+        if g in subprograms and "" not in template:
+            unchecked.append((g, "-", "no body of the generic found"))
+            continue
         pairs = [(s, c, k) for s, counts in template.items()
                  for c, k in counts.items() if c in names]
-        if not pairs or g not in instances:
+        if not pairs:
             continue
         n_generics += 1
-        for p, inst in sorted(instances[g]):
-            local_nested = {v[0] for k2, v in generics.items()
-                            if "." in k2 and k2.split(".")[0] == unit_of(p)}
-            for ipre in sorted(prefixes(files[p], inst)) or [None]:
-                if ipre is None:
-                    unchecked.append((g, inst, "no body of the instance "
-                                      "found in " + os.path.basename(p)))
+        for p, ipre in sorted(real[g]):
+            ib = bodies(files[p], ipre)
+            if not ib:
+                unchecked.append((g, ipre, "no body of the instance found "
+                                  "in " + os.path.basename(p)))
+                continue
+            n_instances += 1
+            for s, c, k in pairs:
+                if s not in ib:
+                    unchecked.append((g, ipre, "no body %s in the instance"
+                                      % (s or ipre)))
                     continue
-                if any(c in local_nested for c in ipre.split("__")[:-1]):
-                    #  An instance inside a generic's own template: its
-                    #  enclosing generic's instances hold the real ones.
-                    continue
-                ib = bodies(files[p], ipre)
-                if not ib:
-                    unchecked.append((g, ipre, "no body of the instance "
-                                      "found in " + os.path.basename(p)))
-                    continue
-                n_instances += 1
-                for s, c, k in pairs:
-                    if s not in ib:
-                        unchecked.append((g, ipre, "no body %s in the "
-                                          "instance" % s))
-                        continue
-                    n_compared += 1
-                    if ib[s].get(c, 0) < k:
-                        fewer.append((g, ipre, s, c, k, ib[s].get(c, 0)))
+                n_compared += 1
+                if ib[s].get(c, 0) < k:
+                    fewer.append((g, ipre, s or ipre, c, k, ib[s].get(c, 0)))
     return fewer, unchecked, (n_generics, n_instances, n_compared)
 
 

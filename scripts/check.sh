@@ -835,7 +835,7 @@ sys.exit(0 if census[-2:] == b"\0\0" and pinned.startswith(census[:-2]) else 1)'
 #  expanded code written out, in a temporary tree; a statement removed
 #  while its name resolves to code that is not ghost fails the step.
 #  Generic bodies are compared with each of their instances (#297).
-#  Needs the toolchain; about six minutes on a laptop.
+#  Needs the toolchain; about five minutes on a laptop.
 do_dropped_calls() {
    header "lint: calls the compiler drops (check-dropped-calls.py)"
    python3 -I scripts/check-dropped-calls-test.py
