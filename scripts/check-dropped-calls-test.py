@@ -17,10 +17,38 @@ compares its exit status with what is expected:
   homonym is declared after it: the .ali gives the name of a local
   entity in a token of its own, and the call is reported;
 - a dropped call after a line of comment only: reported.
+
+Three more cases on a small generic (#297), whose body calls a procedure
+that has a ghost homonym, and one instance:
+- the call, present in the instance's expanded code: the checker's
+  --generics-classify compares the instance with the generic's own
+  expansion and reports nothing;
+- the same, with the call taken out of the instance's expanded code by
+  hand: reported. No case is known where the compiler drops a call in an
+  instance and not in the generic's own expansion; this case pins what
+  the checker does if one occurs;
+- the ghost homonym's use clause last in the generic body's context: the
+  generic's own expansion has the call dropped, and --classify reports
+  it there, though the instance keeps it (GNAT 16.1.0); the check errs
+  on the safe side;
+- a call taken out of the expansion of an instance of a generic
+  procedure: reported;
+- a call taken out of an instance declared inside a generic, in the
+  copy that an instance of that generic holds: reported;
+- one call of two taken out, the other broken after a dot as GNAT
+  breaks a long line: reported (the broken call is counted once);
+- a call taken out of an instance of a generic declared inside another
+  unit's package, named through that package: reported;
+- a call taken out of a procedure of a package nested, not generic, in
+  a generic: reported.
+And two on the collection of names: a procedure's body beside a ghost
+function, or a ghost procedure of another profile, of the same name
+makes the name a homonym.
 Run by the lint step of make check, from the root of the repository;
 needs the toolchain (alr exec).
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -95,8 +123,202 @@ def compile_case(tmp, rep):
     return True
 
 
-def main():
+GEN_SPEC = ("with Ops; use Ops;\ngeneric\n   Step : Integer;\n"
+            "package Gen is\n   procedure Run (A : in out Integer);\n"
+            "end Gen;\n")
+GEN_BODY = ("package body Gen is\n"
+            "   procedure Run (A : in out Integer) is\n   begin\n"
+            "      Push (A);\n      A := A + Step;\n   end Run;\nend Gen;\n")
+GEN_SPEC_PLAIN = ("generic\n   Step : Integer;\n"
+                  "package Gen is\n   procedure Run (A : in out Integer);\n"
+                  "end Gen;\n")
+GEN_BODY_USE = ("with Levels;\nwith Ops;    use Ops;\n"
+                "with Ghosts; use Ghosts;\n" + GEN_BODY)
+INST = "with Gen;\npackage Inst is new Gen (Step => 10);\n"
+GEN_MAIN = ("with Levels; with Ghosts; with Inst;\n"
+            "procedure Rep (A : in out Integer) is\n"
+            "begin\n   Inst.Run (A);\nend Rep;\n")
+GEN_UNITS = ["levels.ads", "ghosts.ads", "gen.adb", "inst.ads", "rep.adb"]
+
+GEN_PROC_SPEC = ("with Ops; use Ops;\ngeneric\n   Step : Integer;\n"
+                 "procedure Gen (A : in out Integer);\n")
+GEN_PROC_BODY = ("procedure Gen (A : in out Integer) is\nbegin\n"
+                 "   Push (A);\n   A := A + Step;\nend Gen;\n")
+GEN_PROC = {"gen.ads": GEN_PROC_SPEC, "gen.adb": GEN_PROC_BODY,
+            "inst.ads": "with Gen;\nprocedure Inst is new Gen (Step => 10);\n",
+            "rep.adb": "with Inst;\nprocedure Rep (A : in out Integer) is\n"
+                       "begin\n   Inst (A);\nend Rep;\n"}
+GEN_NESTED = {"gen.ads": GEN_SPEC, "gen.adb": GEN_BODY,
+              "outer.ads": "with Gen;\ngeneric\npackage Outer is\n"
+                           "   package I is new Gen (Step => 1);\nend Outer;\n",
+              "inst.ads": "with Outer;\npackage Inst is new Outer;\n",
+              "rep.adb": "with Inst;\nprocedure Rep (A : in out Integer) is\n"
+                         "begin\n   Inst.I.Run (A);\nend Rep;\n"}
+GEN_HELD = {"holder.ads": "with Ops; use Ops;\npackage Holder is\n"
+                         "   generic\n      Step : Integer;\n"
+                         "   package Gen is\n"
+                         "      procedure Run (A : in out Integer);\n"
+                         "   end Gen;\nend Holder;\n",
+            "holder.adb": "package body Holder is\n   package body Gen is\n"
+                          "      procedure Run (A : in out Integer) is\n"
+                          "      begin\n         Push (A);\n"
+                          "         A := A + Step;\n      end Run;\n"
+                          "   end Gen;\nend Holder;\n",
+            "inst.ads": "with Holder;\n"
+                        "package Inst is new Holder.Gen (Step => 10);\n"}
+GEN_INNER = {"gen.ads": "with Ops; use Ops;\ngeneric\n   Step : Integer;\n"
+                        "package Gen is\n   package Inner is\n"
+                        "      procedure Run (A : in out Integer);\n"
+                        "   end Inner;\nend Gen;\n",
+             "gen.adb": "package body Gen is\n   package body Inner is\n"
+                        "      procedure Run (A : in out Integer) is\n"
+                        "      begin\n         Push (A);\n"
+                        "         A := A + Step;\n      end Run;\n"
+                        "   end Inner;\nend Gen;\n",
+             "rep.adb": "with Inst;\nprocedure Rep (A : in out Integer) is\n"
+                        "begin\n   Inst.Inner.Run (A);\nend Rep;\n"}
+GEN_TWICE = {"gen.ads": GEN_SPEC,
+             "gen.adb": GEN_BODY.replace("      Push (A);\n",
+                                         "      Push (A);\n      Push (A);\n")}
+
+
+def drop_in_instance(dg):
+    """Takes the call to Push out of the instance's expanded code."""
+    path = os.path.join(dg, "inst.ads.dg")
+    with open(path) as f:
+        text = f.read()
+    if "ops__push (a);" not in text:
+        return False
+    with open(path, "w") as f:
+        f.write(text.replace("ops__push (a);", "null;", 1))
+    return True
+
+
+def wrap_and_drop(dg):
+    """Breaks the first call to Push after a dot, as GNAT breaks a long
+    line, and takes the second out."""
+    path = os.path.join(dg, "inst.ads.dg")
+    with open(path) as f:
+        text = f.read()
+    if text.count("ops__push (a);") != 2:
+        return False
+    text = text.replace("ops__push (a);", "ops.\n           ops__push (a);", 1)
+    i = text.rindex("ops__push (a);")
+    with open(path, "w") as f:
+        f.write(text[:i] + "null;" + text[i + len("ops__push (a);"):])
+    return True
+
+
+#  Each case: its label, the checker's mode, the units that differ from
+#  the plain generic, the units compiled, the edit of the instance's
+#  expanded code, the exit status expected, and a line of the output.
+GENERIC_CASES = [
+    ("a call in a generic body, present in its instance, is not reported",
+     "--generics-classify", {}, GEN_UNITS, None, 0,
+     "1 generics, 1 instances, 1 bodies and names compared, 0 with fewer"),
+    ("a call dropped in an instance is reported",
+     "--generics-classify", {}, GEN_UNITS, drop_in_instance, 1,
+     "gen, instance inst, body run: 1 call(s) to push in the generic, "
+     "0 in the instance"),
+    ("a call dropped in a generic's own expansion is reported",
+     "--classify", {"gen.ads": GEN_SPEC_PLAIN, "gen.adb": GEN_BODY_USE},
+     GEN_UNITS, None, 1, "gen.adb:7"),
+    ("a call dropped in an instance of a generic procedure is reported",
+     "--generics-classify", GEN_PROC, GEN_UNITS, drop_in_instance, 1,
+     "gen, instance inst, body inst: 1 call(s) to push in the generic, "
+     "0 in the instance"),
+    ("a call dropped in an instance inside a generic's instance is reported",
+     "--generics-classify", GEN_NESTED, GEN_UNITS + ["outer.ads"],
+     drop_in_instance, 1,
+     "gen, instance inst__i, body run: 1 call(s) to push in the generic, "
+     "0 in the instance"),
+    ("a call dropped in an instance of a generic held by another unit "
+     "is reported",
+     "--generics-classify", GEN_HELD,
+     ["levels.ads", "ghosts.ads", "holder.adb", "inst.ads", "rep.adb"],
+     drop_in_instance, 1,
+     "holder.gen, instance inst, body run: 1 call(s) to push in the "
+     "generic, 0 in the instance"),
+    ("a call dropped in a package nested in a generic's instance is "
+     "reported",
+     "--generics-classify", GEN_INNER, GEN_UNITS, drop_in_instance, 1,
+     "gen, instance inst, body inner__run: 1 call(s) to push in the "
+     "generic, 0 in the instance"),
+    ("a call dropped beside a call broken after a dot is reported",
+     "--generics-classify", GEN_TWICE, GEN_UNITS, wrap_and_drop, 1,
+     "gen, instance inst, body run: 2 call(s) to push in the generic, "
+     "1 in the instance"),
+]
+
+
+def homonym_cases():
+    """A procedure's body beside a ghost function, or a ghost procedure
+    of another profile, of the same name."""
+    spec = importlib.util.spec_from_file_location("checker", CHECKER)
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
     failures = 0
+    overload = LOCAL.replace("function Bump (X : Ghosts.T) return Ghosts.T",
+                             "procedure Bump (X : in out Ghosts.T)")
+    for label, text in (
+            ("a ghost function", main_unit("Bump (A);", local=True)),
+            ("a ghost procedure of another profile",
+             main_unit("Bump (A);").replace("is\nbegin", "is\n" + overload
+                                            + "begin"))):
+        names = checker.ghost_homonyms([text])
+        ok = names == {"bump"}
+        print("%s a procedure's body beside %s of its name is a homonym "
+              "(%s)" % ("ok  " if ok else "FAIL", label, sorted(names)))
+        failures += 0 if ok else 1
+    return failures
+
+
+def compile_generic(tmp, units, compiled):
+    files = {"levels.ads": LEVELS, "ghosts.ads": GHOSTS, "ops.ads": OPS,
+             "ops.adb": OPS_BODY, "gen.ads": GEN_SPEC, "gen.adb": GEN_BODY,
+             "inst.ads": INST, "rep.adb": GEN_MAIN}
+    files.update(units)
+    for sub, extra in (("dg", "-gnatDL"), ("xref", "")):
+        d = os.path.join(tmp, sub)
+        os.makedirs(d)
+        for name, text in files.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(text)
+        script = "cd '%s' && for u in %s; do gcc -c -gnat2022 -gnatws %s $u " \
+                 "|| exit 1; done" % (d, " ".join(compiled), extra)
+        r = subprocess.run(["alr", "-n", "exec", "--", "sh", "-c", script],
+                           cwd=ROOT, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True)
+        if r.returncode != 0:
+            print(r.stdout)
+            return False
+    return True
+
+
+def main():
+    failures = homonym_cases()
+    for label, mode, units, compiled, edit, expected, needle in GENERIC_CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            if not compile_generic(tmp, units, compiled):
+                print("FAIL %s: the case does not compile" % label)
+                failures += 1
+                continue
+            dg = os.path.join(tmp, "dg")
+            if edit and not edit(dg):
+                print("FAIL %s: the instance's expanded code is not as "
+                      "expected" % label)
+                failures += 1
+                continue
+            args = [dg] if mode == "--generics-classify" else [
+                dg, os.path.join(tmp, "xref")]
+            r = subprocess.run([sys.executable, "-I", CHECKER, mode] + args,
+                               cwd=ROOT, stdout=subprocess.PIPE, text=True)
+            ok = r.returncode == expected and needle in r.stdout
+            print("%s %s (exit %d, expected %d)"
+                  % ("ok  " if ok else "FAIL", label, r.returncode, expected))
+            if not ok:
+                print(r.stdout)
+                failures += 1
     for label, rep, expected, needle in CASES:
         with tempfile.TemporaryDirectory() as tmp:
             if not compile_case(tmp, rep):
@@ -115,7 +337,7 @@ def main():
                 print(r.stdout)
                 failures += 1
     print("check-dropped-calls-test: %d cases, %d failures"
-          % (len(CASES), failures))
+          % (2 + len(GENERIC_CASES) + len(CASES), failures))
     return 1 if failures else 0
 
 

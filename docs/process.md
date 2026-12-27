@@ -112,15 +112,19 @@ The step lint (`make lint`), in both checks, holds these rules:
   build disables (#291). Each project is compiled in a temporary tree with its expanded code
   written out: the library, the tools' shipped build, and the three test projects. A statement
   removed while its name resolves, in the cross-references, to code that is not ghost fails the
-  step. It does not see generic bodies, which are expanded inside their instances; their
-  calls were checked once, on 26 December 2026, by reading the expanded code of every
-  instance in the release build, and the check that repeats it at every release is tracked
-  by #297. The
-  step rests on a reader of the cross-reference format written from observation of what
-  GNAT 16.1.0 writes, in which the review found two defects, now fixed; its tests pin that
-  reader's behaviour on a small reproducer, and are run first when the compiler changes
-  (`scripts/check-dropped-calls.py`, after its tests `scripts/check-dropped-calls-test.py`;
-  `make dropped-calls` alone; about four minutes on a laptop);
+  step. A generic body is read twice. Its own expansion is read as any unit's; a call dropped
+  there fails the step even when every instance keeps it, which errs on the safe side. Each
+  instance's expansion has no source lines, so for each name that is both a procedure that
+  is not ghost and a ghost entity, the calls in each body of the generic are counted in the
+  same body of every instance, including those declared inside another generic and those of
+  a generic held by another unit's package; an instance with fewer fails the step (#297).
+  The step rests on a reader of the
+  cross-reference format and of the expanded code written from observation of what
+  GNAT 16.1.0 writes, in which the reviews found nine defects, now fixed; its tests pin that
+  reader's behaviour on a small reproducer and a small generic, and are run first when the
+  compiler changes (`scripts/check-dropped-calls.py`, after its tests
+  `scripts/check-dropped-calls-test.py`; `make dropped-calls` alone; about five minutes on a
+  laptop, of which the instances take about half a minute);
 - no em-dash in any tracked file but the files ported from upstream under `lean/Upstream/`,
   which keep upstream's bytes;
 - none of the attribution and tooling words that `scripts/check.sh` lists, in any tracked file.
@@ -428,6 +432,10 @@ clean tree of that commit; register row L2); the release's pull request reports 
 Before the tag, run `scripts/remote-check.sh --full` on the commit to be tagged. Its status
 `prove` must say "make check passed", not "proof inputs ... as ...": a reused proof does not
 count for a release or a milestone close, even when the inputs are unchanged.
+That run includes the check that no call is dropped, in every instance of every generic body
+(step `lint`; `make dropped-calls` alone): so it runs at every release and milestone close,
+and at every pull request, a change that gives a generic body a call to a name that a ghost
+entity also has included.
 Until the interface
 of the project is more than the pinned specification, the version numbers mark milestones, not
 API compatibility, as [CHANGELOG.md](../CHANGELOG.md) says.
