@@ -36,9 +36,14 @@ that has a ghost homonym, and one instance:
 - a call taken out of an instance declared inside a generic, in the
   copy that an instance of that generic holds: reported;
 - one call of two taken out, the other broken after a dot as GNAT
-  breaks a long line: reported (the broken call is counted once).
-And one on the collection of names: a procedure's body beside a ghost
-function of the same name makes the name a homonym.
+  breaks a long line: reported (the broken call is counted once);
+- a call taken out of an instance of a generic declared inside another
+  unit's package, named through that package: reported;
+- a call taken out of a procedure of a package nested, not generic, in
+  a generic: reported.
+And two on the collection of names: a procedure's body beside a ghost
+function, or a ghost procedure of another profile, of the same name
+makes the name a homonym.
 Run by the lint step of make check, from the root of the repository;
 needs the toolchain (alr exec).
 """
@@ -149,6 +154,29 @@ GEN_NESTED = {"gen.ads": GEN_SPEC, "gen.adb": GEN_BODY,
               "inst.ads": "with Outer;\npackage Inst is new Outer;\n",
               "rep.adb": "with Inst;\nprocedure Rep (A : in out Integer) is\n"
                          "begin\n   Inst.I.Run (A);\nend Rep;\n"}
+GEN_HELD = {"holder.ads": "with Ops; use Ops;\npackage Holder is\n"
+                         "   generic\n      Step : Integer;\n"
+                         "   package Gen is\n"
+                         "      procedure Run (A : in out Integer);\n"
+                         "   end Gen;\nend Holder;\n",
+            "holder.adb": "package body Holder is\n   package body Gen is\n"
+                          "      procedure Run (A : in out Integer) is\n"
+                          "      begin\n         Push (A);\n"
+                          "         A := A + Step;\n      end Run;\n"
+                          "   end Gen;\nend Holder;\n",
+            "inst.ads": "with Holder;\n"
+                        "package Inst is new Holder.Gen (Step => 10);\n"}
+GEN_INNER = {"gen.ads": "with Ops; use Ops;\ngeneric\n   Step : Integer;\n"
+                        "package Gen is\n   package Inner is\n"
+                        "      procedure Run (A : in out Integer);\n"
+                        "   end Inner;\nend Gen;\n",
+             "gen.adb": "package body Gen is\n   package body Inner is\n"
+                        "      procedure Run (A : in out Integer) is\n"
+                        "      begin\n         Push (A);\n"
+                        "         A := A + Step;\n      end Run;\n"
+                        "   end Inner;\nend Gen;\n",
+             "rep.adb": "with Inst;\nprocedure Rep (A : in out Integer) is\n"
+                        "begin\n   Inst.Inner.Run (A);\nend Rep;\n"}
 GEN_TWICE = {"gen.ads": GEN_SPEC,
              "gen.adb": GEN_BODY.replace("      Push (A);\n",
                                          "      Push (A);\n      Push (A);\n")}
@@ -204,6 +232,18 @@ GENERIC_CASES = [
      drop_in_instance, 1,
      "gen, instance inst__i, body run: 1 call(s) to push in the generic, "
      "0 in the instance"),
+    ("a call dropped in an instance of a generic held by another unit "
+     "is reported",
+     "--generics-classify", GEN_HELD,
+     ["levels.ads", "ghosts.ads", "holder.adb", "inst.ads", "rep.adb"],
+     drop_in_instance, 1,
+     "holder.gen, instance inst, body run: 1 call(s) to push in the "
+     "generic, 0 in the instance"),
+    ("a call dropped in a package nested in a generic's instance is "
+     "reported",
+     "--generics-classify", GEN_INNER, GEN_UNITS, drop_in_instance, 1,
+     "gen, instance inst, body inner__run: 1 call(s) to push in the "
+     "generic, 0 in the instance"),
     ("a call dropped beside a call broken after a dot is reported",
      "--generics-classify", GEN_TWICE, GEN_UNITS, wrap_and_drop, 1,
      "gen, instance inst, body run: 2 call(s) to push in the generic, "
@@ -211,16 +251,26 @@ GENERIC_CASES = [
 ]
 
 
-def homonym_case():
-    """A procedure's body beside a ghost function of the same name."""
+def homonym_cases():
+    """A procedure's body beside a ghost function, or a ghost procedure
+    of another profile, of the same name."""
     spec = importlib.util.spec_from_file_location("checker", CHECKER)
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
-    names = checker.ghost_homonyms([main_unit("Bump (A);", local=True)])
-    ok = names == {"bump"}
-    print("%s a procedure's body beside a ghost function of its name is a "
-          "homonym (%s)" % ("ok  " if ok else "FAIL", sorted(names)))
-    return 0 if ok else 1
+    failures = 0
+    overload = LOCAL.replace("function Bump (X : Ghosts.T) return Ghosts.T",
+                             "procedure Bump (X : in out Ghosts.T)")
+    for label, text in (
+            ("a ghost function", main_unit("Bump (A);", local=True)),
+            ("a ghost procedure of another profile",
+             main_unit("Bump (A);").replace("is\nbegin", "is\n" + overload
+                                            + "begin"))):
+        names = checker.ghost_homonyms([text])
+        ok = names == {"bump"}
+        print("%s a procedure's body beside %s of its name is a homonym "
+              "(%s)" % ("ok  " if ok else "FAIL", label, sorted(names)))
+        failures += 0 if ok else 1
+    return failures
 
 
 def compile_generic(tmp, units, compiled):
@@ -246,7 +296,7 @@ def compile_generic(tmp, units, compiled):
 
 
 def main():
-    failures = homonym_case()
+    failures = homonym_cases()
     for label, mode, units, compiled, edit, expected, needle in GENERIC_CASES:
         with tempfile.TemporaryDirectory() as tmp:
             if not compile_generic(tmp, units, compiled):
@@ -287,7 +337,7 @@ def main():
                 print(r.stdout)
                 failures += 1
     print("check-dropped-calls-test: %d cases, %d failures"
-          % (1 + len(GENERIC_CASES) + len(CASES), failures))
+          % (2 + len(GENERIC_CASES) + len(CASES), failures))
     return 1 if failures else 0
 
 

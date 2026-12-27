@@ -116,10 +116,11 @@ The step lint (`make lint`), in both checks, holds these rules:
   there fails the step even when every instance keeps it, which errs on the safe side. Each
   instance's expansion has no source lines, so for each name that is both a procedure that
   is not ghost and a ghost entity, the calls in each body of the generic are counted in the
-  same body of every instance, those declared inside another generic included, and an
-  instance with fewer fails the step (#297). The step rests on a reader of the
+  same body of every instance, including those declared inside another generic and those of
+  a generic held by another unit's package; an instance with fewer fails the step (#297).
+  The step rests on a reader of the
   cross-reference format and of the expanded code written from observation of what
-  GNAT 16.1.0 writes, in which the reviews found six defects, now fixed; its tests pin that
+  GNAT 16.1.0 writes, in which the reviews found nine defects, now fixed; its tests pin that
   reader's behaviour on a small reproducer and a small generic, and are run first when the
   compiler changes (`scripts/check-dropped-calls.py`, after its tests
   `scripts/check-dropped-calls-test.py`; `make dropped-calls` alone; about five minutes on a

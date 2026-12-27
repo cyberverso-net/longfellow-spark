@@ -40,16 +40,20 @@ that instantiates it. So, in each tree:
    compiler's runtime. A subprogram is taken for ghost when its
    declaration, up to its first semicolon, names Ghost, and so is
    everything in a file that declares a ghost package; a procedure's
-   body is ghost only beside a ghost procedure's spec of its name: on
-   the side of more names.
-5. Find the instances of each generic, package or subprogram. One
-   declared outside every generic is expanded in its own unit. One
-   declared inside a generic is expanded again in each instance of that
-   generic, under that instance's name: it is followed there, through
-   any depth of nesting.
-6. For each subprogram body of each generic, count the statements that
-   call each such name or assign to it, in the generic's expansion and in
-   the same body of every instance. A statement is a line at parenthesis
+   body is ghost only beside a ghost procedure's spec of its name and
+   profile: on the side of more names.
+5. Find the instances of each generic, package or subprogram, named in
+   full, through the package that holds it, or by its own name when
+   one generic has it (a name that several have leaves the instance
+   unclassified). One declared outside every generic is expanded in
+   its own unit. One declared inside a generic is expanded again in
+   each instance of that generic, under that instance's name: it is
+   followed there, through any depth of nesting.
+6. For each subprogram body of each generic, those of the packages
+   nested in it included, count the statements that call each such name
+   or assign to it, in the generic's expansion and in the same body of
+   every instance. The bodies of a formal package are left out: in an
+   instance it is the actual package, expanded where it is declared. A statement is a line at parenthesis
    and bracket depth 0, so that the text of a pragma or a check is not
    one; a name broken after a dot is joined and counted once. An
    instance with fewer than the generic fails the step; an instance or a
@@ -66,20 +70,24 @@ and instances, the way it wraps a long line), written from observation
 of what GNAT 16.1.0 writes, not from a specification. The review of
 this step found two defects in it: the records that continue a long
 list of references (". "), and the name of an entity that is not
-exported, in a token of its own. The review of the comparison of
-instances (#297) found four: instances declared inside a generic, the
+exported, in a token of its own. The reviews of the comparison of
+instances (#297) found seven: instances declared inside a generic, the
 instances of generic subprograms, a procedure's body beside a ghost
-function of its name, and a call broken after a dot counted twice. All
-are fixed, and the tests
+function or a ghost procedure of another profile of its name, a call
+broken after a dot counted twice, a generic declared in another unit's
+package, and the bodies of packages nested in a generic. All are fixed,
+and the tests
 (check-dropped-calls-test.py) pin the reader's behaviour on a
 reproducer: a dropped call, the same call named in full, a ghost call,
 a reference on a continuation record, a local procedure, a line of
 comment before the call; and on a small generic, a call present in its
 instance, the same call taken out of the instance's expansion, a call
 dropped in the generic's own expansion, a call taken out of an instance
-of a generic procedure, of an instance inside a generic's instance, and
-beside a call broken after a dot; and the collection of names, on a
-procedure's body beside a ghost function. No compiled program has
+of a generic procedure, of an instance inside a generic's instance,
+beside a call broken after a dot, of an instance of a generic held by
+another unit, and of a package nested in a generic; and the collection
+of names, on a procedure's body beside a ghost function and beside a
+ghost procedure of another profile. No compiled program has
 produced a call kept in a generic and dropped in an instance: the cases
 that take a call out of an instance's expansion by hand pin what the
 reader does if one occurs. When the compiler changes,
@@ -330,17 +338,20 @@ def ghost_homonyms(texts):
             if ghost_file or re.search(r"\bGhost\b", decl):
                 ghost.add(name)
             kind = m.group(1).lower()
+            profile = " ".join(re.split(r"\bwith\b", parts[0], maxsplit=1,
+                                        flags=re.I)[0].lower().split())
             if ghost_file or re.search(r"\bGhost\b", parts[0]):
-                ghost_here.add((kind, name))
+                ghost_here.add((kind, name, profile))
             elif kind == "procedure":
-                #  A body completes its spec: ghost if a procedure's spec
-                #  of the name here is (a ghost function of the name
-                #  does not make a procedure's body ghost).
+                #  A body completes its spec: ghost if a ghost procedure's
+                #  spec of the same name and profile is in the file. Any
+                #  other homonym, a function or an overload, leaves it a
+                #  procedure that is not ghost.
                 body = len(parts) > 1 and not re.match(
                     r"\s*(new|separate)\b", parts[1], re.I)
-                plain.append((name, body))
-        for name, body in plain:
-            if not (body and ("procedure", name) in ghost_here):
+                plain.append((name, profile, body))
+        for name, profile, body in plain:
+            if not (body and ("procedure", name, profile) in ghost_here):
                 procedure.add(name)
         for m in GHOST_OBJECT.finditer(t):
             ghost.add(m.group(1).lower())
@@ -396,36 +407,73 @@ def statement_names(lines):
 END_NAME = re.compile(r"^(\s*)end\s+(\w+)\s*;\s*$")
 
 
-def bodies(lines, prefix):
-    """The subprogram bodies whose expanded name is prefix__name, with no
-    further "__" in name but an overload suffix, and the body named
-    prefix itself under "": name to the statement names of its body,
-    nested bodies included."""
-    out = {}
+SUBPROGRAM_BODIES = {}
+
+
+def subprogram_bodies(lines):
+    """Every subprogram body of the expanded code: (its expanded name,
+    its first line, its last line). In a generic's own code, a body in a
+    nested package keeps its bare name: it is qualified by the package
+    body around it. Computed once for each file."""
+    key = id(lines)
+    if key in SUBPROGRAM_BODIES:
+        return SUBPROGRAM_BODIES[key][1]
+    out, packages = [], []
     for k, x in enumerate(lines):
+        pm = re.match(r"^(\s*)package\s+body\s+(\w+)\s+is\b", x)
+        if pm:
+            packages.append((len(pm.group(1)), pm.group(2).lower()))
+            continue
         m = END_NAME.match(x)
         if not m:
             continue
-        full = m.group(2).lower()
-        if full == prefix:
-            name = ""      # a generic subprogram's or an instance's own body
-        elif full.startswith(prefix + "__"):
-            name = full[len(prefix) + 2:]
-        else:
+        full, ind = m.group(2).lower(), m.group(1)
+        if full in ("if", "loop", "case", "record", "select", "do"):
             continue
-        if "__" in re.sub(r"__\d+$", "", name):
+        while packages and packages[-1][0] >= len(ind):
+            if packages[-1][1] == full and packages[-1][0] == len(ind):
+                break
+            packages.pop()
+        if packages and packages[-1] == (len(ind), full):
+            packages.pop()
             continue
-        ind = m.group(1)
         for j in range(k - 1, -1, -1):
             if re.match(r"^%s(procedure|function)\s+\w+" % ind, lines[j]):
-                counts = statement_names(lines[j:k + 1])
-                total = out.setdefault(name, {})
-                for n, c in counts.items():
-                    total[n] = total.get(n, 0) + c
+                #  Not the package body that GNAT wraps around an
+                #  instance of a generic subprogram at library level,
+                #  which has the instance's name.
+                if ("__" not in full and packages
+                        and packages[-1][1] != full):
+                    full = packages[-1][1] + "__" + full
+                out.append((full, j, k))
                 break
             if re.match(r"^%s(package|end)\b" % ind, lines[j]):
                 break
+    SUBPROGRAM_BODIES[key] = (lines, out)
     return out
+
+
+def bodies(lines, prefix):
+    """The subprogram bodies whose expanded name is prefix__name, and the
+    body named prefix itself under "": name to the statement names of its
+    body, nested bodies included. A body inside another one found is
+    counted there only; name keeps the path through nested packages
+    (inner__run)."""
+    found = []
+    for full, j, k in subprogram_bodies(lines):
+        if full == prefix:
+            found.append(("", j, k))
+        elif full.startswith(prefix + "__"):
+            found.append((full[len(prefix) + 2:], j, k))
+    out = {}
+    for name, j, k in found:
+        if any(a < j and k < b for _, a, b in found):
+            continue
+        total = out.setdefault(name, {})
+        for n, c in statement_names(lines[j:k + 1]).items():
+            total[n] = total.get(n, 0) + c
+    return out
+
 
 
 def prefixes(lines, name, subprogram=False):
@@ -476,7 +524,8 @@ def check_instances(dg_root, runtime):
     #  (its template is its body and subunits), and a generic declared
     #  inside a unit (its template is in that unit's files).
     specs = {unit_of(p): p for p in files if p.endswith(".ads.dg")}
-    generics, subprograms = {}, set()
+    generics, subprograms, formals = {}, set(), {}
+    FORMAL = re.compile(r"\bwith\s+package\s+(\w+)\s+is\s+new\b", re.I)
     for u, p in specs.items():
         lines = [x for x in files[p] if not x.startswith("--") and x.strip()]
         heads = [i for i, x in enumerate(lines) if re.match(
@@ -487,6 +536,8 @@ def check_instances(dg_root, runtime):
             unit_of(q).startswith(u + "__") and unit_of(q) not in specs)]
         tfiles = [q for q in ufiles if q.endswith(".adb.dg")]
         generics[u] = (u.split("__")[-1], tfiles, {u}, ufiles)
+        part = lines[heads[0]:heads[1]] if len(heads) > 1 else []
+        formals[u] = {f.lower() for x in part for f in FORMAL.findall(x)}
         if len(heads) > 1 and re.match(r"^(procedure|function)\b",
                                        lines[heads[1]]):
             subprograms.add(u)
@@ -495,11 +546,15 @@ def check_instances(dg_root, runtime):
             m = re.match(r"^(\s+)generic\s*$", x)
             if not m:
                 continue
-            for y in lines[k + 1:]:
+            for i, y in enumerate(lines[k + 1:]):
                 mm = re.match(r"^%s(package|procedure|function)\s+(\w+)"
                               % m.group(1), y)
                 if mm:
+                    formals[unit_of(p) + "." + mm.group(2).lower()] = {
+                        f.lower() for x in lines[k:k + 1 + i]
+                        for f in FORMAL.findall(x)}
                     n, u = mm.group(2).lower(), unit_of(p)
+                    n = n[len(u) + 2:] if n.startswith(u + "__") else n
                     sub = mm.group(1).lower() != "package"
                     tfiles = [q for q in files if unit_of(q) == u
                               or unit_of(q).startswith(u + "__")]
@@ -583,10 +638,21 @@ def check_instances(dg_root, runtime):
                 continue
             inst, gname = m.group(2).lower(), m.group(3).lower()
             sub = m.group(1).lower() != "package"
-            for g in (gname.replace(".", "__"),
-                      unit_of(p) + "." + gname.split(".")[-1]):
-                if g not in generics:
+            last = gname.split(".")[-1]
+            keys = [g for g in {
+                gname.replace(".", "__"), unit_of(p) + "." + last,
+                gname.rsplit(".", 1)[0].replace(".", "__") + "." + last}
+                    if g in generics]
+            if not keys:
+                #  A generic named through a use clause or a renaming:
+                #  by its own name, if one generic has it.
+                keys = [g for g in generics
+                        if g.split(".")[-1].split("__")[-1] == last]
+                if len(keys) > 1:
+                    unchecked.append(("/".join(sorted(keys)), inst,
+                                      "more than one generic named " + last))
                     continue
+            for g in keys:
                 G = template_of(p, k)
                 if G is not None:
                     nested.add((g, G, inst, sub))
@@ -630,6 +696,11 @@ def check_instances(dg_root, runtime):
                         t[c] = t.get(c, 0) + k
         if g not in real:
             continue
+        #  A formal package is expanded in the generic's own code, but in
+        #  an instance it is the actual package, expanded where it is
+        #  declared: its bodies are not the generic's.
+        template = {s2: c for s2, c in template.items()
+                    if s2.split("__")[0] not in formals.get(g, ())}
         if g in subprograms and "" not in template:
             unchecked.append((g, "-", "no body of the generic found"))
             continue
@@ -640,6 +711,12 @@ def check_instances(dg_root, runtime):
         n_generics += 1
         for p, ipre in sorted(real[g]):
             ib = bodies(files[p], ipre)
+            #  What is nested in an instance of a generic subprogram is
+            #  named after the instance, not after its body.
+            alias = re.sub(r"(\w+?)gp\d+__\1r$", r"\1", ipre)
+            if alias != ipre:
+                for s2, counts in bodies(files[p], alias).items():
+                    ib.setdefault(s2, counts)
             if not ib:
                 unchecked.append((g, ipre, "no body of the instance found "
                                   "in " + os.path.basename(p)))
