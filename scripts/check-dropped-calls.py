@@ -26,32 +26,59 @@ The method, for each project below:
    entity that is not ignored ghost code: the statement was dropped by
    the defect, and the check fails.
 
-What it does not see: generic bodies, which are expanded inside each
-instance's file without their own source lines; a dropped call that
-shares its source line with other code; the compiler's runtime and
-SPARKlib's bodies, which are compiled elsewhere. The calls in generic
-bodies were checked once, on 26 December 2026, by reading the expanded
-code of every instance in the release build; the check that repeats it
-at every release is tracked by #297.
+Generic bodies (#297). A generic body is compiled on its own, and its
+expanded code has source lines: steps 2 and 3 read it as they read any
+unit. On GNAT 16.1.0 a call the defect drops in an instance is dropped
+there too; the converse does not hold, and a call dropped in the
+generic's own expansion fails the step even when every instance keeps
+it: a failure that errs on the safe side. Each instance has its own expansion of the body, without source
+lines, in the file of the unit that instantiates it. So, in each tree:
 
-What it rests on: a reader of the .ali format and of the markers of
--gnatDL, written from observation of what GNAT 16.1.0 writes, not from
-a specification. The review of this step found two defects in it: the
-records that continue a long list of references (". "), and the name
-of an entity that is not exported, in a token of its own. Both are
-fixed, and the tests (check-dropped-calls-test.py) pin the reader's
-behaviour on a reproducer: a dropped call, the same call named in full,
-a ghost call, a reference on a continuation record, a local procedure,
-a line of comment before the call. When the compiler changes, those
-tests are run first, before the step's verdict is trusted.
+4. Collect the names that are both a procedure that is not ghost and a
+   ghost entity, from the source text of every unit compiled and of the
+   compiler's runtime. A subprogram is taken for ghost when its
+   declaration, up to its first semicolon, names Ghost, and so is
+   everything in a file that declares a ghost package: on the side of
+   more names.
+5. For each subprogram body of each generic, count the statements that
+   call each such name or assign to it, in the generic's expansion and in
+   the same body of every instance. A statement is a line at parenthesis
+   and bracket depth 0, so that the text of a pragma or a check is not
+   one. An instance with fewer than the generic fails the step; an
+   instance or a body that cannot be found makes it unclassified.
+
+What it does not see: a dropped call that shares its source line with
+other code; the bodies of the compiler's runtime, compiled elsewhere;
+an instance inside a generic's own expansion, which is checked through
+the instances of that generic.
+
+What it rests on: a reader of the .ali format and of the expanded code
+of -gnatDL (its markers, the names GNAT gives the bodies of generics
+and instances, the way it wraps a long line), written from observation
+of what GNAT 16.1.0 writes, not from a specification. The review of
+this step found two defects in it: the records that continue a long
+list of references (". "), and the name of an entity that is not
+exported, in a token of its own. Both are fixed, and the tests
+(check-dropped-calls-test.py) pin the reader's behaviour on a
+reproducer: a dropped call, the same call named in full, a ghost call,
+a reference on a continuation record, a local procedure, a line of
+comment before the call; and on a small generic, a call present in its
+instance, the same call taken out of the instance's expansion, and a
+call dropped in the generic's own expansion. When the compiler changes,
+those tests are run first, before the step's verdict is trusted.
 
 Usage, from the root of the repository:
   check-dropped-calls.py               every project below
   check-dropped-calls.py --classify DG XREF
                                        classify two build trees already
                                        compiled (used by the test)
-Exit status: 0 nothing dropped, 1 a call dropped, 2 the check could not
-classify a statement or a compilation failed.
+  check-dropped-calls.py --generics-classify DG
+                                       compare the instances of a build
+                                       tree already compiled with their
+                                       generics (used by the test)
+Exit status: 0 nothing dropped, 1 a call dropped or an instance with
+fewer calls than its generic, 2 the check could not classify a
+statement or find an instance's body, or a compilation failed.
 """
 
 import os
@@ -214,6 +241,314 @@ def classify(dg_root, xref_root):
     return dropped, unclassified, (reduced, ghost)
 
 
+#  The calls in generic bodies, instance by instance (#297).
+#
+#  A generic body is compiled on its own, and its expanded code (its
+#  template) has source lines: classify() reads it like any other unit.
+#  Each instance has its own expansion of the body, inside the file of
+#  the unit that instantiates it, without source lines of its own. The
+#  defect could remove a call there and not in the template. So for each
+#  name that is both a procedure that is not ghost and a ghost entity,
+#  the calls in each subprogram body of the template are counted, and
+#  so are the calls in the same body of every instance: an instance with
+#  fewer fails the step.
+
+def expanded_lines(path):
+    """The lines of a .dg file, with "end", "procedure" and "function"
+    alone on a line joined to the name on the next, as GNAT wraps a long
+    name."""
+    lines = []
+    with open(path, errors="replace") as f:
+        for x in f.read().split("\n"):
+            if (lines and not x.startswith("--")
+                    and re.fullmatch(r"\s*(end|procedure|function)", lines[-1])):
+                lines[-1] = lines[-1] + " " + x.strip()
+            else:
+                lines.append(x)
+    return lines
+
+
+def unit_of(path):
+    """The unit of a .dg file, as GNAT names it in the expanded code."""
+    return os.path.basename(path).rsplit(".", 2)[0].replace("-", "__").lower()
+
+
+def upto_semicolon(text, i):
+    depth, j = 0, i
+    while j < len(text):
+        c = text[j]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == ";" and depth == 0:
+            break
+        j += 1
+    return text[i:j]
+
+
+SUBPROGRAM = re.compile(r"\b(procedure|function)\s+([A-Za-z]\w*)", re.I)
+GHOST_OBJECT = re.compile(
+    r"^\s*([A-Za-z]\w*)\s*:[^;:=]*?(?::=[^;]*)?\bwith\b[^;]*\bGhost\b[^;]*;",
+    re.I | re.M)
+
+
+def ghost_homonyms(texts):
+    """The names that are both a procedure that is not ghost and a ghost
+    entity, in the source texts given. On the side of caution: a
+    subprogram is taken for ghost when its declaration, up to its first
+    semicolon (into its body), names Ghost, and everything in a file that
+    declares a ghost package is."""
+    ghost, procedure = set(), set()
+    for text in texts:
+        t = re.sub(r"--[^\n]*", "", text)
+        ghost_file = re.search(r"\bpackage\s+[\w.]+\s+with\s+Ghost\b",
+                               t, re.I) is not None
+        ghost_here, plain = set(), []
+        for m in SUBPROGRAM.finditer(t):
+            decl = upto_semicolon(t, m.end())
+            name = m.group(2).lower()
+            parts = re.split(r"\bis\b", decl, maxsplit=1, flags=re.I)
+            if ghost_file or re.search(r"\bGhost\b", decl):
+                ghost.add(name)
+            if ghost_file or re.search(r"\bGhost\b", parts[0]):
+                ghost_here.add(name)
+            elif m.group(1).lower() == "procedure":
+                #  A body completes its spec: ghost if a spec here is.
+                body = len(parts) > 1 and not re.match(
+                    r"\s*(new|separate)\b", parts[1], re.I)
+                plain.append((name, body))
+        for name, body in plain:
+            if not (body and name in ghost_here):
+                procedure.add(name)
+        for m in GHOST_OBJECT.finditer(t):
+            ghost.add(m.group(1).lower())
+    return ghost & procedure
+
+
+def runtime_sources(root):
+    """The source files of the compiler's runtime (adainclude)."""
+    r = subprocess.run(["alr", "-n", "exec", "--", "gnatls", "-v"], cwd=root,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                       text=True)
+    for line in r.stdout.split("\n"):
+        d = line.strip()
+        if d.endswith("adainclude") and os.path.isdir(d):
+            return [os.path.join(d, f) for f in sorted(os.listdir(d))
+                    if f.endswith((".ads", ".adb"))]
+    return None
+
+
+CALL_TARGET = re.compile(r"^\s*([A-Za-z_][\w.]*?)(?:\.all)?\s*(?:\(|;|$|:=)")
+
+
+def statement_names(lines):
+    """How many statements of the expanded code start with each name: a
+    call, or an assignment to it. A statement is a line at parenthesis
+    and bracket depth 0, so that a line inside an expression (a pragma's,
+    a check's) is not one; a name broken after a dot is joined. The base
+    name is the last identifier, without GNAT's prefixes ("unit__") and
+    overload suffix ("__2")."""
+    counts = {}
+    depth = 0
+    for k, x in enumerate(lines):
+        if x.startswith("--") or not x.strip():
+            continue
+        if depth == 0:
+            text, j = x, k
+            while text.rstrip().endswith(".") and j + 1 < len(lines):
+                j += 1
+                text = text.rstrip() + lines[j].strip()
+            m = CALL_TARGET.match(text)
+            if m:
+                last = re.sub(r"__\d+$", "", m.group(1).lower().split(".")[-1])
+                base = last.split("__")[-1]
+                if base not in KEYWORDS:
+                    counts[base] = counts.get(base, 0) + 1
+        s = re.sub(r"'.'", "''", re.sub(r'"[^"]*"', '""', x))
+        depth += s.count("(") + s.count("[") - s.count(")") - s.count("]")
+    return counts
+
+
+END_NAME = re.compile(r"^(\s*)end\s+(\w+)\s*;\s*$")
+
+
+def bodies(lines, prefix):
+    """The subprogram bodies whose expanded name is prefix__name, with no
+    further "__" in name but an overload suffix: name to the statement
+    names of its body, nested bodies included."""
+    out = {}
+    for k, x in enumerate(lines):
+        m = END_NAME.match(x)
+        if not m or not m.group(2).lower().startswith(prefix + "__"):
+            continue
+        name = m.group(2).lower()[len(prefix) + 2:]
+        if "__" in re.sub(r"__\d+$", "", name):
+            continue
+        ind = m.group(1)
+        for j in range(k - 1, -1, -1):
+            if re.match(r"^%s(procedure|function)\s+\w+" % ind, lines[j]):
+                counts = statement_names(lines[j:k + 1])
+                total = out.setdefault(name, {})
+                for n, c in counts.items():
+                    total[n] = total.get(n, 0) + c
+                break
+            if re.match(r"^%s(package|end)\b" % ind, lines[j]):
+                break
+    return out
+
+
+def prefixes(lines, name):
+    """The expanded prefixes of the bodies of name: name itself, or a
+    longer one ending in __name. A bare name that a longer one ends with
+    is the same entity."""
+    found = set()
+    for x in lines:
+        m = END_NAME.match(x)
+        if not m:
+            continue
+        full = m.group(2).lower()
+        if full.startswith(name + "__"):
+            found.add(name)
+        i = full.find("__" + name + "__")
+        if i >= 0:
+            found.add(full[:i + 2 + len(name)])
+    return {p for p in found
+            if not any(q != p and q.endswith("__" + p) for q in found)}
+
+
+NEW_INSTANCE = re.compile(
+    r"^-- \d+:\s*(package|procedure|function)\s+(\w+)\s+is\s+new\s+([\w.]+)",
+    re.I)
+
+
+def check_instances(dg_root, runtime):
+    """Returns (fewer, unchecked, counts): fewer lists (generic, instance,
+    body, name, template's calls, instance's calls); unchecked lists
+    (generic, instance, why) for an instance whose bodies were not found;
+    counts is (generics, instances, comparisons)."""
+    files = {}
+    for d, _, fs in os.walk(dg_root):
+        for f in fs:
+            if f.endswith(".dg"):
+                files[os.path.join(d, f)] = expanded_lines(os.path.join(d, f))
+    texts = ["\n".join(re.sub(r"^-- \d+: ?", "", x) for x in lines
+                       if MARKER.match(x)) for lines in files.values()]
+    for p in runtime:
+        with open(p, errors="replace") as f:
+            texts.append(f.read())
+    names = ghost_homonyms(texts)
+
+    #  The generics: a library unit whose spec starts with "generic"
+    #  (its template is its body and subunits), and a generic declared
+    #  inside a unit (its template is in that unit's files).
+    specs = {unit_of(p): p for p in files if p.endswith(".ads.dg")}
+    generics = {}
+    for u, p in specs.items():
+        for x in files[p]:
+            if x.startswith("--") or not x.strip():
+                continue
+            if re.match(r"^generic\s*$", x):
+                tfiles = [q for q in files if q.endswith(".adb.dg") and (
+                    unit_of(q) == u or (unit_of(q).startswith(u + "__")
+                                        and unit_of(q) not in specs))]
+                generics[u] = (u.split("__")[-1], tfiles, {u})
+            if re.match(r"^(package|procedure|function|generic|private)\b",
+                        x):
+                break
+    for p, lines in files.items():
+        for k, x in enumerate(lines):
+            m = re.match(r"^(\s+)generic\s*$", x)
+            if not m:
+                continue
+            for y in lines[k + 1:]:
+                mm = re.match(r"^%s(package|procedure|function)\s+(\w+)"
+                              % m.group(1), y)
+                if mm:
+                    n, u = mm.group(2).lower(), unit_of(p)
+                    tfiles = [q for q in files if unit_of(q) == u
+                              or unit_of(q).startswith(u + "__")]
+                    pres = set()
+                    for q in tfiles:
+                        pres |= prefixes(files[q], n)
+                    generics.setdefault(u + "." + n, (n, tfiles, pres))
+                    break
+
+    #  The instances, from the source lines "X is new G" of every unit.
+    instances = {}
+    for p, lines in files.items():
+        for k, x in enumerate(lines):
+            if not x.startswith("-- "):
+                continue
+            joined, j = x, k + 1
+            while j < len(lines) and j < k + 40 and joined.count("-- ") < 4:
+                if lines[j].startswith("-- "):
+                    joined += " " + re.sub(r"^-- \d+:", "", lines[j])
+                j += 1
+            m = NEW_INSTANCE.match(joined)
+            if not m:
+                continue
+            inst, gname = m.group(2).lower(), m.group(3).lower()
+            for g in (gname.replace(".", "__"),
+                      unit_of(p) + "." + gname.split(".")[-1]):
+                if g in generics:
+                    instances.setdefault(g, set()).add((p, inst))
+
+    fewer, unchecked = [], []
+    n_generics = n_instances = n_compared = 0
+    for g, (n, tfiles, pres) in sorted(generics.items()):
+        template = {}
+        for q in tfiles:
+            for pre in pres:
+                for s, counts in bodies(files[q], pre).items():
+                    t = template.setdefault(s, {})
+                    for c, k in counts.items():
+                        t[c] = t.get(c, 0) + k
+        pairs = [(s, c, k) for s, counts in template.items()
+                 for c, k in counts.items() if c in names]
+        if not pairs or g not in instances:
+            continue
+        n_generics += 1
+        for p, inst in sorted(instances[g]):
+            local_nested = {v[0] for k2, v in generics.items()
+                            if "." in k2 and k2.split(".")[0] == unit_of(p)}
+            for ipre in sorted(prefixes(files[p], inst)) or [None]:
+                if ipre is None:
+                    unchecked.append((g, inst, "no body of the instance "
+                                      "found in " + os.path.basename(p)))
+                    continue
+                if any(c in local_nested for c in ipre.split("__")[:-1]):
+                    #  An instance inside a generic's own template: its
+                    #  enclosing generic's instances hold the real ones.
+                    continue
+                ib = bodies(files[p], ipre)
+                if not ib:
+                    unchecked.append((g, ipre, "no body of the instance "
+                                      "found in " + os.path.basename(p)))
+                    continue
+                n_instances += 1
+                for s, c, k in pairs:
+                    if s not in ib:
+                        unchecked.append((g, ipre, "no body %s in the "
+                                          "instance" % s))
+                        continue
+                    n_compared += 1
+                    if ib[s].get(c, 0) < k:
+                        fewer.append((g, ipre, s, c, k, ib[s].get(c, 0)))
+    return fewer, unchecked, (n_generics, n_instances, n_compared)
+
+
+def report_instances(label, fewer, unchecked, counts):
+    print("check-dropped-calls: %s: generic bodies: %d generics, %d "
+          "instances, %d bodies and names compared, %d with fewer calls"
+          % ((label,) + counts + (len(fewer),)))
+    for g, inst, body, name, k, i in fewer:
+        print("  %s, instance %s, body %s: %d call(s) to %s in the generic, "
+              "%d in the instance" % (g, inst, body, k, name, i))
+    for g, inst, why in unchecked:
+        print("  %s, instance %s: not checked: %s" % (g, inst, why))
+
+
 def compile_tree(root, gpr, xargs, tree, expanded):
     cargs = ["-gnatws", "-gnatyN"] + (["-gnatDL"] if expanded else [])
     cmd = (["alr", "-n", "exec", "--", "gprbuild", "-P", gpr, "-c",
@@ -242,11 +577,23 @@ def main(argv):
         dropped, unclassified, counts = classify(argv[2], argv[3])
         report(argv[2], dropped, unclassified, counts)
         return 2 if unclassified else (1 if dropped else 0)
+    if len(argv) == 3 and argv[1] == "--generics-classify":
+        runtime = runtime_sources(os.getcwd())
+        if runtime is None:
+            print("check-dropped-calls: the runtime's sources not found")
+            return 2
+        fewer, unchecked, counts = check_instances(argv[2], runtime)
+        report_instances(argv[2], fewer, unchecked, counts)
+        return 2 if unchecked else (1 if fewer else 0)
     if len(argv) != 1:
         sys.stderr.write(__doc__)
         return 2
     root = os.getcwd()
     status = 0
+    runtime = runtime_sources(root)
+    if runtime is None:
+        print("check-dropped-calls: the runtime's sources not found")
+        return 2
     work = tempfile.mkdtemp(prefix="dropped-calls-")
     try:
         for label, gpr, xargs in PROJECTS:
@@ -275,6 +622,15 @@ def main(argv):
             if unclassified:
                 status = 2
             elif dropped and status == 0:
+                status = 1
+            #  The whole tree: SPARKlib's units, compiled above the
+            #  repository's part, hold ghost homonyms and generics too.
+            fewer, unchecked, icounts = check_instances(
+                os.path.join(work, "dg"), runtime)
+            report_instances(label, fewer, unchecked, icounts)
+            if unchecked:
+                status = 2
+            elif fewer and status == 0:
                 status = 1
     finally:
         shutil.rmtree(work, ignore_errors=True)

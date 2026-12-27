@@ -17,6 +17,20 @@ compares its exit status with what is expected:
   homonym is declared after it: the .ali gives the name of a local
   entity in a token of its own, and the call is reported;
 - a dropped call after a line of comment only: reported.
+
+Three more cases on a small generic (#297), whose body calls a procedure
+that has a ghost homonym, and one instance:
+- the call, present in the instance's expanded code: the checker's
+  --generics-classify compares the instance with the generic's own
+  expansion and reports nothing;
+- the same, with the call taken out of the instance's expanded code by
+  hand: reported. No case is known where the compiler drops a call in an
+  instance and not in the generic's own expansion; this case pins what
+  the checker does if one occurs;
+- the ghost homonym's use clause last in the generic body's context: the
+  generic's own expansion has the call dropped, and --classify reports
+  it there, though the instance keeps it (GNAT 16.1.0); the check errs
+  on the side of failing.
 Run by the lint step of make check, from the root of the repository;
 needs the toolchain (alr exec).
 """
@@ -95,8 +109,88 @@ def compile_case(tmp, rep):
     return True
 
 
+GEN_SPEC = ("with Ops; use Ops;\ngeneric\n   Step : Integer;\n"
+            "package Gen is\n   procedure Run (A : in out Integer);\n"
+            "end Gen;\n")
+GEN_BODY = ("package body Gen is\n"
+            "   procedure Run (A : in out Integer) is\n   begin\n"
+            "      Push (A);\n      A := A + Step;\n   end Run;\nend Gen;\n")
+GEN_SPEC_PLAIN = ("generic\n   Step : Integer;\n"
+                  "package Gen is\n   procedure Run (A : in out Integer);\n"
+                  "end Gen;\n")
+GEN_BODY_USE = ("with Levels;\nwith Ops;    use Ops;\n"
+                "with Ghosts; use Ghosts;\n" + GEN_BODY)
+INST = "with Gen;\npackage Inst is new Gen (Step => 10);\n"
+GEN_MAIN = ("with Levels; with Ghosts; with Inst;\n"
+            "procedure Rep (A : in out Integer) is\n"
+            "begin\n   Inst.Run (A);\nend Rep;\n")
+GEN_UNITS = ["levels.ads", "ghosts.ads", "gen.adb", "inst.ads", "rep.adb"]
+
+
+def drop_in_instance(dg):
+    """Takes the call to Push out of the instance's expanded code."""
+    path = os.path.join(dg, "inst.ads.dg")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text.replace("ops__push (a);", "null;", 1))
+
+
+GENERIC_CASES = [
+    ("a call in a generic body, present in its instance, is not reported",
+     "--generics-classify", GEN_SPEC, GEN_BODY, None, 0,
+     "1 generics, 1 instances, 1 bodies and names compared, 0 with fewer"),
+    ("a call dropped in an instance is reported",
+     "--generics-classify", GEN_SPEC, GEN_BODY, drop_in_instance, 1,
+     "gen, instance inst, body run: 1 call(s) to push in the generic, "
+     "0 in the instance"),
+    ("a call dropped in a generic's own expansion is reported",
+     "--classify", GEN_SPEC_PLAIN, GEN_BODY_USE, None, 1, "gen.adb:7"),
+]
+
+
+def compile_generic(tmp, spec, body):
+    files = {"levels.ads": LEVELS, "ghosts.ads": GHOSTS, "ops.ads": OPS,
+             "ops.adb": OPS_BODY, "gen.ads": spec, "gen.adb": body,
+             "inst.ads": INST, "rep.adb": GEN_MAIN}
+    for sub, extra in (("dg", "-gnatDL"), ("xref", "")):
+        d = os.path.join(tmp, sub)
+        os.makedirs(d)
+        for name, text in files.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(text)
+        script = "cd '%s' && for u in %s; do gcc -c -gnat2022 -gnatws %s $u " \
+                 "|| exit 1; done" % (d, " ".join(GEN_UNITS), extra)
+        r = subprocess.run(["alr", "-n", "exec", "--", "sh", "-c", script],
+                           cwd=ROOT, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True)
+        if r.returncode != 0:
+            print(r.stdout)
+            return False
+    return True
+
+
 def main():
     failures = 0
+    for label, mode, spec, body, edit, expected, needle in GENERIC_CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            if not compile_generic(tmp, spec, body):
+                print("FAIL %s: the case does not compile" % label)
+                failures += 1
+                continue
+            dg = os.path.join(tmp, "dg")
+            if edit:
+                edit(dg)
+            args = [dg] if mode == "--generics-classify" else [
+                dg, os.path.join(tmp, "xref")]
+            r = subprocess.run([sys.executable, "-I", CHECKER, mode] + args,
+                               cwd=ROOT, stdout=subprocess.PIPE, text=True)
+            ok = r.returncode == expected and needle in r.stdout
+            print("%s %s (exit %d, expected %d)"
+                  % ("ok  " if ok else "FAIL", label, r.returncode, expected))
+            if not ok:
+                print(r.stdout)
+                failures += 1
     for label, rep, expected, needle in CASES:
         with tempfile.TemporaryDirectory() as tmp:
             if not compile_case(tmp, rep):
@@ -115,7 +209,7 @@ def main():
                 print(r.stdout)
                 failures += 1
     print("check-dropped-calls-test: %d cases, %d failures"
-          % (len(CASES), failures))
+          % (len(GENERIC_CASES) + len(CASES), failures))
     return 1 if failures else 0
 
 
