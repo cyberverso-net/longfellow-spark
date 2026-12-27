@@ -187,6 +187,49 @@ package body Clmul64 is
      ((V and not Mask (C)) = 0)
    with Ghost => Proof_Only, Global => null;
 
+   --  Bit I of X shifted left by N is bit I - N of X.
+   procedure Lemma_Bit_Shl (X : U64; N, I : Natural) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => N < 64 and then I < 64 and then I >= N,
+     Post   => Bit (Shift_Left (X, N), I) = Bit (X, I - N)
+   is
+   begin
+      null;
+   end Lemma_Bit_Shl;
+
+   --  A word of class A shifted left by N is of class A + N, modulo 4:
+   --  each bit of the result is zero or comes from a bit of class A,
+   --  N places lower. Proved bit by bit.
+   procedure Lemma_Class_Shift (X : U64; A : Cls; N : Natural) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => N < 64 and then In_Class (X, A),
+     Post   => In_Class (Shift_Left (X, N), (A + N mod 4) mod 4)
+   is
+      C : constant Cls := (A + N mod 4) mod 4;
+      D : constant U64 := Shift_Left (X, N) and not Mask (C);
+   begin
+      for I in 0 .. 63 loop
+         pragma Loop_Invariant (for all J in 0 .. I - 1 => Bit (D, J) = 0);
+         if I >= N then
+            Lemma_Bit_Shl (X, N, I);
+            if (I - N) mod 4 = A then
+               pragma Assert (I mod 4 = C);
+               pragma Assert (Bit (Mask (C), I) = 1);
+            else
+               pragma Assert (Bit (Mask (A), I - N) = 0);
+               pragma Assert (Bit (X and not Mask (A), I - N) = 0);
+               pragma Assert (Bit (X, I - N) = 0);
+            end if;
+         else
+            pragma Assert (Bit (Shift_Left (X, N), I) = 0);
+         end if;
+         pragma Assert (Bit (D, I) = 0);
+      end loop;
+      Lemma_Zero (D);
+   end Lemma_Class_Shift;
+
    --  The positions J below N in class B with J <= K: a bound on the
    --  terms that reach the digit at K.
    function Cnt (N : Natural; B : Cls; K : Natural) return Natural is
@@ -361,6 +404,7 @@ package body Clmul64 is
          begin
             pragma Assert (Prod (X, Y, N + 1) = P + T);
             pragma Assert (Lo_Ref (X, Y, N + 1) = (R xor T));
+            Lemma_Class_Shift (X, A, N);
             pragma Assert (In_Class (T, E));
             pragma Assert (Below (T, N) = 0);
             pragma Assert (Digits_Ok (P, N, B, E));
@@ -651,6 +695,18 @@ package body Clmul64 is
       Lemma_Zero (D);
    end Lemma_Rev_Rev;
 
+   --  Two shifts right, by N - 1 then by 1, are one shift by N: proved
+   --  alone, out of the context of Lemma_Hi_Rev (#268).
+   procedure Lemma_Shr_Shr (X : U64; N : Natural) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => N in 1 .. 64,
+     Post   => Shift_Right (Shift_Right (X, N - 1), 1) = Shift_Right (X, N)
+   is
+   begin
+      null;
+   end Lemma_Shr_Shr;
+
    --  The low word of the reversed operands, reversed and shifted
    --  right by one, is the high word.
    procedure Lemma_Hi_Rev (X, Y : U64; N : Natural) with
@@ -672,6 +728,7 @@ package body Clmul64 is
             pragma Assert (Bit (Rev (Y), N - 1) = Bit (Y, 64 - N));
             Lemma_Rev_Shift (RX, N - 1);
             Lemma_Rev_Rev (X);
+            Lemma_Shr_Shr (X, N);
             pragma Assert (Rev (S) = Shift_Right (X, N - 1));
             if (Shift_Right (Y, 64 - N) and 1) = 1 then
                pragma Assert (Lo_Ref (RX, Rev (Y), N) = (L xor S));

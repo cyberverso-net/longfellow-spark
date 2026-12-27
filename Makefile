@@ -3,7 +3,7 @@
 #  definition of done for every commit and every pull request (ADR
 #  0041, ADR 0044).
 
-.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition prove-alone partitions-check test cli vectors values bindings lint lean lean-source mdoc-cases sig-relation-cases
+.PHONY: proof-cache-adopt check check-reuse check-reuse-spark check-reuse-lean build prove prove-partition prove-alone partitions-check test cli vectors values bindings lint dropped-calls lean lean-source mdoc-cases sig-relation-cases
 
 check:
 	scripts/check.sh all
@@ -87,6 +87,10 @@ sig-relation-cases:
 
 lint:
 	scripts/check.sh lint
+
+#  The calls the compiler drops (#291), alone; the step lint runs it too.
+dropped-calls:
+	scripts/check.sh dropped-calls
 
 #  The Lean proofs of lean/ and the axiom check of the theorems the
 #  SPARK proof cites (ADR 0091; chapter 10 Section 2).

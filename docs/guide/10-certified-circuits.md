@@ -630,7 +630,7 @@ In words: for the circuit and certificate the walk accepts, a valid witness, and
 
 So the theorem has one premise that nothing in this project proves, `Evaluated_Ok`: that the circuit's evaluation on X and W is OK. On the prover's side, `Packed_Eval.Eval_Circuit` gives exactly `Evaluated_Ok` when it returns OK; on the verifier's side, that an accepted proof comes with such an evaluation is the soundness of the protocol, row S1, as for the walk's theorem (Section 3.4). The fact that `Check` returned `Accepted` on the registered pair is a fact of a run, row T9 (below).
 
-**The premises are satisfiable.** Two checks of `make check` show it on the registered circuit with honest inputs, so the theorem is not vacuous. The step `cli` requires `longfellow_check_circuit` to accept the registered pair: the program exits 0 only when the walk accepts and the catalogue returns `Accepted`. `relation_cases` (Section 5) evaluates the registered circuit with `Eval_Circuit` on the honest inputs of every test document and requires OK, which is `Evaluated_Ok`; it also requires the relation to hold on them.
+**The premises are satisfiable.** Two checks of `make check` show it on the registered circuit with honest inputs, so the theorem is not vacuous. The step `cli` requires `longfellow_check_circuit` to accept the registered pair: the program exits 0 only when the walk accepts and the catalogue returns `Accepted`. `relation_cases` (Section 5) evaluates the registered circuit with `Eval_Circuit` on the honest inputs of every test document and requires OK, which is `Evaluated_Ok`; it also requires the relation to hold on them. Both requirements fail a run only since 26 December 2026 (Section 5, #291).
 
 **The proof.** The theorem's body:
 1. `Circuit_Checker.Lemma_Accepts` (block 3) gives values V of the declared variables at which every fact holds, V tied to the inputs; `Catalogue_Forms.Lemma_Forms_Hold` gives the forms at V.
@@ -843,7 +843,9 @@ The cases:
 
 A case fails if the circuit accepts and the relation is false, or if the verdict is not the one expected. On the honest positive cases, the harness also runs the netlist and G4 on every block (Section 5.1), evaluates `H_Matching_By_Content` and `H_Types_In_Item`, runs the lemmas, `Fact_Padding` at every index from 0 to 4,095 and `Lemma_Byte_At` on the identifier's 32 bytes, with their preconditions and assertions checked, and checks that `Decode_Public` of the public inputs is the request they encode.
 
-The result, run on the proving machine on 25 November 2026: **91 cases, none failed; none where the circuit accepts and the relation is false; none where the circuit refuses and the relation holds.**
+**Until 26 December 2026 no case could fail** (#291). The six calls that record why a case fails were compiled to nothing. The unit sees `Bytes.Append`, a ghost function of a level this build does not enable, and GNAT 16.1 dropped with it the calls to the procedure `Append` of `Ada.Strings.Unbounded`. Every earlier run printed the real values of the circuit and of the relation, and they were those of the table below. But no case could be counted as failed, so each of those runs passed whatever the cases gave. The program's other checks (the netlist and G4, the hypotheses, the lemmas, `Decode_Public`, the plucker) count their failures by another path, which worked. The calls are now written in full.
+
+The result of the first run in which the verdict was active, on the proving machine on 26 December 2026: **91 cases, none failed; none where the circuit accepts and the relation is false; none where the circuit refuses and the relation holds.**
 
 | Cases | Number | Verdict |
 |---|---|---|
@@ -876,7 +878,7 @@ tests/relation/bin/relation_cases tests/vectors/upstream/mdoc/8d079211715200ff06
 
 `relation_cases` (Section 5) runs the netlist and G4 on every block of every positive test document, and in the option `count` checks the fact of Section 2.3 on the registered circuit.
 
-The result, on the proving machine on 25 November 2026: `gadgets_kat` 1,330 checks, none failed; `relation_cases` 91 cases, none failed.
+The result, on the proving machine on 25 November 2026: `gadgets_kat` 1,330 checks, none failed; `relation_cases` 91 cases, none failed, on 26 December 2026, the first run in which a case could fail (Section 5).
 
 ### 5.2 The circuit checker
 
