@@ -298,11 +298,13 @@ No run depends on the connection: the laptop may sleep. The machine keeps the re
   time, twice the timeout plus one, so a check that keeps the rule is proved again on a processor
   up to four times slower ([the primer, B9.5](guide/00-primer-spark.md#b95-a-slower-machine)). A
   check above it in new code is split by the change that adds it.
-- **The rule does not hold on `main` yet.** Four checks of older code are above it in the gate
-  of 318267b (27 December 2026): `Lemma_Mac_Close` of the P-256 field (72.8 s) and of the Q-256
-  field (66.3 s), `Fixed_Rows` (70.0 s) and `Quad_Rows` (66.1 s) of the Ligero prover on
-  GF(2^128). They are four of the ten that #268 listed; it brought the other six under 60.
-  #298 brings the four, and `Place_Pads`, to 40 seconds or less.
+- **The rule does not hold on `main` yet.** Eight checks of older code are above it on one
+  machine or both, in the last proof from scratch on each, with the same proof inputs (318267b
+  on the Google machine, 561a44e on the server, 27 and 28 December 2026). Four on both:
+  `Lemma_Mac_Close` of the P-256 and of the Q-256 field, `Fixed_Rows` and `Quad_Rows` of the
+  Ligero prover on GF(2^128). Four on the server only: `Lemma_Low128_All` (92.2 s),
+  `Lemma_Kara_Bit`, `Lemma_Rev_Shift` and `Place_Pads`. #298 brings them to 40 seconds or
+  less; ADR 0101 gives each time.
 - **A check proved on one machine and not on the other** fails the gate on the machine that ran
   it. It is reported, and treated as a slow check to harden.
 - An unproved check in existing code is reported with a diagnosis before it is touched. Unproved

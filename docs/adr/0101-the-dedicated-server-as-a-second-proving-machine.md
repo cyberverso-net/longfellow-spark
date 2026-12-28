@@ -17,6 +17,7 @@ Accepted (2026-12-26, decided by the maintainer; with #285, whose gate is the fi
   - **With one thread per core** (16 provers at once, the processor's second threads switched off by the author): 551 minutes for the whole gate, every check proved, 49,889 checks matched one to one. Per check, the server took 0.90 times the Google machine's processor time (median; tenth and ninetieth percentiles 0.81 and 1.04). The longest checks of CVC5 stay slower on the server: `Bind_H` 193.5 s against 147.4 s, the slowest assertion of `Lemma_Product_Step` 122.7 s against 105.6 s.
 - The tool versions were identical on both machines, as `scripts/tool-versions.sh` prints them at the start of each run. The system's own differs. GNAT, gnatprove, Why3, CVC5, Z3, Alt-Ergo, Lean, Rust and Python do not.
 - The number of parallel jobs is not an input of the proof. GNATprove runs with `-j0`, one job per processor the system shows. The digest of the proof inputs ([ADR 0088](0088-proof-inputs-and-the-reuse-of-a-proof.md)) holds the text `-j0`, not the number. So the same commit has the same digests on both machines.
+- A second comparison came from the gate of this record's pull request, a proof from scratch on the server (561a44e, 28 December 2026, 543 minutes), against the Google machine's gate of 318267b, which has the same proof inputs. All 49,968 checks matched and were proved on both. Per check, the server took 0.88 times the Google machine's processor time (median; tenth and ninetieth percentiles 0.80 and 1.02). The largest ratio on one check was 1.63: an assertion of `Lemma_Low128_All` (`gf2_128.adb:459`), 56.6 s on the Google machine and 92.2 s on the server.
 - The server's processor has two halves of eight cores: one with a larger cache, one with a higher frequency. One subprogram, `Clmul64` at `clmul64.adb:344`, was proved three times on each half, pinned to it. Its slowest check, proved by CVC5 in 77,946 steps every time, took 82.4 to 82.5 s on the first half and 81.2 to 81.7 s on the second. The processor time of all its attempts was equal within 1 per cent. Alt-Ergo alone was about 8 per cent faster on the second half.
 - Two jobs were run at once on the server, the partition `prover` and the subprogram `Round_Step` (`catalogue_hash.adb:821`), and compared with each alone:
   - together they finished in 148 minutes, one after the other in 144;
@@ -30,21 +31,25 @@ Accepted (2026-12-26, decided by the maintainer; with #285, whose gate is the fi
 3. **One job per machine at a time.** Two jobs on one machine finish no sooner than one after the other, and each is slowed by waiting for cores (Context). The processor time of each check is nearly unchanged, so the reason is the gate's length, not the 60-second rule.
 4. **How a reader tells where a gate ran.** The status `prove` says "on prove-runner" for the Google machine and "on prove-server" for the dedicated server. The log of every run starts with the tools' versions and the system it ran on. A proof reused from an earlier commit names that commit; its own status names its machine.
 5. **The 60-second rule is unchanged.** No check above 60 seconds of processor time, in the per-check results of the machine that ran the gate. Why it holds unchanged:
-   - per check, the two machines are within 10 per cent of each other (median 0.90, ninety per cent of the checks at or below 1.04);
-   - a check at 60 seconds on either machine keeps a margin of more than three times before the provers' limit of 241 seconds, on the other machine as well (the worst ratio measured on a check near the limit is 1.31, `Bind_H`);
+   - per check, the two machines are within 10 per cent of each other in the median (0.90 and 0.88 in the two comparisons; ninety per cent of the checks at or below 1.04);
+   - a check at 60 seconds on one machine stays well below the provers' limit of 241 seconds on the other. The largest ratio measured on one check is 1.63 (`Lemma_Low128_All`, Context): a check at 60 seconds would read about 98, less than half the limit;
    - the two halves of the server's processor give the same times within 1 per cent on the slowest check measured (Context).
 
    The reference processor of [the primer's B9.5](../guide/00-primer-spark.md#b95-a-slower-machine) stays the Google machine's.
-6. **Where the rule stands at this record's date.** The rule does not hold on `main` today. Four checks are above 60 seconds in the last proof from scratch, the gate of 318267b on the Google machine (#268, 27 December 2026). They are four of the ten that #268 listed; it brought the other six under 60. They are tracked by #298, which brings them to 40 seconds or less:
+6. **Where the rule stands at this record's date.** The rule does not hold on `main` today. The last proof from scratch on each machine has the same proof inputs: the gate of 318267b on the Google machine (#268, 27 December 2026) and the gate of 561a44e on the server (this record's pull request, 28 December 2026). Eight checks are above 60 seconds on one of them or both. They are tracked by #298, which brings them to 40 seconds or less:
 
-   | Check | Processor time |
-   | --- | --- |
-   | `Lemma_Mac_Close`, P-256 field (`p256_field.adb:916`) | 72.8 s |
-   | `Fixed_Rows`, GF(2^128) instance of the Ligero prover (`ligero_prover.adb:386`) | 70.0 s |
-   | `Lemma_Mac_Close`, Q-256 field (`q256_field.adb:956`) | 66.3 s |
-   | `Quad_Rows`, GF(2^128) instance of the Ligero prover (`ligero_prover.adb:483`) | 66.1 s |
+   | Check | Google machine | Server |
+   | --- | --- | --- |
+   | `Lemma_Low128_All`, assertion (`gf2_128.adb:459`) | 56.6 s | 92.2 s |
+   | `Lemma_Mac_Close`, P-256 field, assertion (`p256_field.adb:916`) | 72.8 s | 82.2 s |
+   | `Lemma_Kara_Bit`, postcondition (`gf2_128.adb:406`) | 50.3 s | 72.8 s |
+   | `Fixed_Rows`, GF(2^128) instance of the Ligero prover, postcondition (`ligero_prover.adb:386`) | 70.0 s | 65.1 s |
+   | `Lemma_Mac_Close`, Q-256 field, assertion (`q256_field.adb:956`) | 66.3 s | 65.5 s |
+   | `Quad_Rows`, GF(2^128) instance of the Ligero prover, assertion (`ligero_prover.adb:483`) | 66.1 s | 65.8 s |
+   | `Lemma_Rev_Shift`, assertion (`clmul64.adb:642`) | 48.2 s | 66.3 s |
+   | `Place_Pads`, loop invariant (`mdoc_inputs.adb:660`) | 56.0 s | 62.8 s |
 
-   On the dedicated server, the loop invariant of `Place_Pads` (`mdoc_inputs.adb:660`) read 77.0 s in the proof from scratch of 25 December 2026, on older sources; 56.0 s in the gate of 318267b. #298 includes it. The target is 40 seconds, not 60, because a check that nothing touched moves between gates: the postcondition of `Merge_Runs` went from 43.2 s to 52.5 s between the gates of 02c7412 and 318267b.
+   The two `Lemma_Mac_Close`, `Fixed_Rows` and `Quad_Rows` were four of the ten that #268 listed; it brought the other six under 60. The target is 40 seconds, not 60, because a check that nothing touched moves between gates: the postcondition of `Merge_Runs` went from 43.2 s to 52.5 s between the gates of 02c7412 and 318267b.
 
 7. **The space guard's figures.** The threshold stays 50,000 MB free at the start of a run, on both machines. On the server the proof from scratch used at most 31,326 MB above its start, with up to 19,675 MB in `/tmp` at once; with two threads per core, 39,372 MB and 27,066 MB. The server's disk has about 1.6 TB free.
 8. **What the Google machine keeps.**
