@@ -10,7 +10,8 @@
 #
 #  Subcommands: build, prove, prove-partition <name>,
 #  prove-alone <unit> <file>:<line>, partitions-check,
-#  test, cli, vectors, values, bindings, lint, clean-build, audit, all.
+#  test, cli, vectors, values, bindings, lint, dropped-calls,
+#  clean-build, audit, all.
 #  The proof partitions of the hosted runner are listed in
 #  scripts/prove-partitions.txt (ADR 0033).
 
@@ -18,7 +19,7 @@ set -euo pipefail
 
 usage() {
    echo "usage: scripts/check.sh {build|prove|prove-partition <name>|prove-alone <unit> <file>:<line>|" \
-        "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|lean|lean-source|clean-build|audit|all|reuse|" \
+        "proof-cache-adopt|partitions-check|test|cli|vectors|values|bindings|lint|dropped-calls|lean|lean-source|clean-build|audit|all|reuse|" \
         "reuse-spark|reuse-lean}" >&2
    exit 2
 }
@@ -828,6 +829,19 @@ sys.exit(0 if census[-2:] == b"\0\0" and pinned.startswith(census[:-2]) else 1)'
    echo "vectors: tests/vectors matches the generators"
 }
 
+#  GNAT 16.1.0 drops a call statement to an ordinary procedure, without
+#  a message, when the homonym it meets first is ghost code at a level
+#  the build disables (#291). Every project is compiled with its
+#  expanded code written out, in a temporary tree; a statement removed
+#  while its name resolves to code that is not ghost fails the step.
+#  Generic bodies are compared with each of their instances (#297).
+#  Needs the toolchain; about five minutes on a laptop.
+do_dropped_calls() {
+   header "lint: calls the compiler drops (check-dropped-calls.py)"
+   python3 -I scripts/check-dropped-calls-test.py
+   python3 -I scripts/check-dropped-calls.py
+}
+
 do_lint() {
    header "lint: the clean checkout of the gate (clean-checkout-test.sh)"
    scripts/clean-checkout-test.sh
@@ -878,6 +892,7 @@ do_lint() {
    header "lint: the code outside SPARK and its register rows (check-spark-off.py)"
    python3 -I scripts/check-spark-off-test.py
    python3 -I scripts/check-spark-off.py
+   do_dropped_calls
    header "lint: forbidden content over tracked files"
    #  git grep searches tracked files only, in one process, and exits 0
    #  exactly when something matched. This script is excluded from the
@@ -929,6 +944,7 @@ case "${1:-}" in
    values)           do_values ;;
    bindings)         do_bindings ;;
    lint)             do_lint ;;
+   dropped-calls)    do_dropped_calls ;;
    clean-build)      do_clean_build ;;
    audit)            do_audit ;;
    lean)             do_lean ;;
