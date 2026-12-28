@@ -1300,7 +1300,7 @@ begin
    --  to 26 December 2026 (#291), and the run stops. The counts are
    --  then set back. Input 0 is one because the circuit's wire 0 is the
    --  constant one: with it zero, every assertion of the circuit reads
-   --  zero and holds, and the theorem of the catalogue assumes it is
+   --  zero and holds, and the theorem of the checker assumes it is
    --  one.
    declare
       X : X_Access := new X_Array'([others => GF2_128.Zero]);
