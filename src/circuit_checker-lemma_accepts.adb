@@ -151,8 +151,17 @@ is
       S0 : constant Element := Pairs_Sum (R, CR, X, Tm, (I - 1) * N0);
    begin
       if Q0 = 0 then
+         --  No pair yet: the meaning to 0 is zero, and s0 + a 0 = s0.
+         pragma Assert
+           (Same (Eval_Meaning (Shape_At (R, Tm.H0), Coefs_At (CR, Tm.H0),
+                                X, 0),
+                  Zero));
          SA.RL.Lemma_Mul_Zero (A);
          SA.Lemma_Add_Zero (S0);
+         pragma Assert
+           (Same (Pairs_Sum (R, CR, X, Tm, (I - 1) * N0),
+                  S0 + A * Eval_Meaning (Shape_At (R, Tm.H0),
+                                         Coefs_At (CR, Tm.H0), X, 0)));
       else
          Lemma_Row (R, CR, X, Tm, I, Q0 - 1);
          declare
@@ -207,6 +216,11 @@ is
                Cv      => C0 * V0,
                Mean_Q0 => Eval_Meaning (Shape_At (R, Tm.H0),
                                         Coefs_At (CR, Tm.H0), X, Q0));
+            --  The postcondition, in the names of this branch.
+            pragma Assert
+              (Same (Pairs_Sum (R, CR, X, Tm, Q),
+                     S0 + A * Eval_Meaning (Shape_At (R, Tm.H0),
+                                            Coefs_At (CR, Tm.H0), X, Q0)));
          end;
       end if;
    end Lemma_Row;
