@@ -434,6 +434,22 @@ package body GF2_128 is
         Global => null,
         Subprogram_Variant => (Decreases => K);
 
+   --  The bits of X below J + 1: those below J, and bit J when it is
+   --  set. Shift_Left (1, 64) is 0, so at J = 63 the mask is every bit.
+   procedure Lemma_Mask_Step (X : U64; J : Natural) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => J < 64,
+     Post   =>
+       (X and (Shift_Left (1, J + 1) - 1))
+       = ((X and (Shift_Left (1, J) - 1))
+          xor (if (Shift_Right (X, J) and 1) = 1 then Shift_Left (1, J)
+               else 0))
+   is
+   begin
+      null;
+   end Lemma_Mask_Step;
+
    procedure Lemma_Low128_All (B : Element) with
      Ghost  => Proof_Only,
      Global => null,
@@ -455,6 +471,12 @@ package body GF2_128 is
            (Bit (B, K)
             = ((Shift_Right (B.Limbs (Limb_Index (K / 64)), K mod 64)
                 and 1) = 1));
+         --  The mask of the limb that holds bit K, one bit wider.
+         if K < 64 then
+            Lemma_Mask_Step (B.Limbs (0), K);
+         else
+            Lemma_Mask_Step (B.Limbs (1), K - 64);
+         end if;
          pragma Assert
            (Low128 (B, K + 1)
             = (if K + 1 < 64
