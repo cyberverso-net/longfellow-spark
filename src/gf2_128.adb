@@ -408,20 +408,54 @@ package body GF2_128 is
       AL : constant U64 := A.Limbs (0);
       AH : constant U64 := A.Limbs (1);
    begin
+      --  The three products of Kara, each stated before the words are
+      --  read: the bit's limb, the other limb's product by zero, and
+      --  the middle product as the sum of the two.
       if J < 64 then
-         Lemma_C_Lin_X (AL, AH, Shift_Left (1, J));
-         Clmul64.Lemma_Lo_Bit (AL, J, 64);
-         Clmul64.Lemma_Hi_Bit (AL, J, 64);
-         Clmul64.Lemma_Lo_Bit (AH, J, 64);
-         Clmul64.Lemma_Hi_Bit (AH, J, 64);
-         Clmul64.Lemma_By_Zero (AH, 64);
+         declare
+            M : constant U64 := Shift_Left (1, J);
+         begin
+            Lemma_C_Lin_X (AL, AH, M);
+            Clmul64.Lemma_Lo_Bit (AL, J, 64);
+            Clmul64.Lemma_Hi_Bit (AL, J, 64);
+            Clmul64.Lemma_Lo_Bit (AH, J, 64);
+            Clmul64.Lemma_Hi_Bit (AH, J, 64);
+            Clmul64.Lemma_By_Zero (AH, 64);
+            pragma Assert (E_Bit (J) = Elem (M, 0));
+            pragma Assert
+              (C (AL, M) = Elem (Shift_Left (AL, J), Shift_Right (AL, 64 - J)));
+            pragma Assert
+              (C (AH, M) = Elem (Shift_Left (AH, J), Shift_Right (AH, 64 - J)));
+            pragma Assert (C (AH, 0) = Elem (0, 0));
+            pragma Assert
+              (C (AL xor AH, M)
+               = Elem (Shift_Left (AL, J) xor Shift_Left (AH, J),
+                       Shift_Right (AL, 64 - J) xor Shift_Right (AH, 64 - J)));
+         end;
       else
-         Lemma_C_Lin_X (AL, AH, Shift_Left (1, J - 64));
-         Clmul64.Lemma_Lo_Bit (AL, J - 64, 64);
-         Clmul64.Lemma_Hi_Bit (AL, J - 64, 64);
-         Clmul64.Lemma_Lo_Bit (AH, J - 64, 64);
-         Clmul64.Lemma_Hi_Bit (AH, J - 64, 64);
-         Clmul64.Lemma_By_Zero (AL, 64);
+         declare
+            M : constant U64 := Shift_Left (1, J - 64);
+         begin
+            Lemma_C_Lin_X (AL, AH, M);
+            Clmul64.Lemma_Lo_Bit (AL, J - 64, 64);
+            Clmul64.Lemma_Hi_Bit (AL, J - 64, 64);
+            Clmul64.Lemma_Lo_Bit (AH, J - 64, 64);
+            Clmul64.Lemma_Hi_Bit (AH, J - 64, 64);
+            Clmul64.Lemma_By_Zero (AL, 64);
+            pragma Assert (E_Bit (J) = Elem (0, M));
+            pragma Assert
+              (C (AL, M)
+               = Elem (Shift_Left (AL, J - 64), Shift_Right (AL, 128 - J)));
+            pragma Assert
+              (C (AH, M)
+               = Elem (Shift_Left (AH, J - 64), Shift_Right (AH, 128 - J)));
+            pragma Assert (C (AL, 0) = Elem (0, 0));
+            pragma Assert
+              (C (AL xor AH, M)
+               = Elem (Shift_Left (AL, J - 64) xor Shift_Left (AH, J - 64),
+                       Shift_Right (AL, 128 - J)
+                       xor Shift_Right (AH, 128 - J)));
+         end;
       end if;
    end Lemma_Kara_Bit;
 
