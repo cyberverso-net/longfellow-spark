@@ -195,8 +195,24 @@ package body Clmul64 is
      Post   => Bit (Shift_Left (X, N), I) = Bit (X, I - N)
    is
    begin
-      null;
+      --  Shifted left by N then right by I: X shifted right by I - N,
+      --  its top I bits cleared.
+      pragma Assert
+        (Shift_Right (Shift_Left (X, N), I)
+         = (Shift_Right (X, I - N) and Shift_Right (not 0, I)));
    end Lemma_Bit_Shl;
+
+   --  Bit I of X shifted right by N is bit I + N of X.
+   procedure Lemma_Bit_Shr (X : U64; N, I : Natural) with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => N < 64 and then I < 64 and then I + N < 64,
+     Post   => Bit (Shift_Right (X, N), I) = Bit (X, I + N)
+   is
+   begin
+      pragma Assert
+        (Shift_Right (Shift_Right (X, N), I) = Shift_Right (X, I + N));
+   end Lemma_Bit_Shr;
 
    --  A word of class A shifted left by N is of class A + N, modulo 4:
    --  each bit of the result is zero or comes from a bit of class A,
@@ -638,10 +654,8 @@ package body Clmul64 is
            (Bit (Rev (Shift_Left (V, K)), I)
             = Bit (Shift_Left (V, K), 63 - I));
          if I + K <= 63 then
-            pragma Assert
-              (Bit (Shift_Left (V, K), 63 - I) = Bit (V, 63 - I - K));
-            pragma Assert
-              (Bit (Shift_Right (Rev (V), K), I) = Bit (Rev (V), I + K));
+            Lemma_Bit_Shl (V, K, 63 - I);
+            Lemma_Bit_Shr (Rev (V), K, I);
             pragma Assert (Bit (Rev (V), I + K) = Bit (V, 63 - I - K));
          else
             pragma Assert (Bit (Shift_Left (V, K), 63 - I) = 0);
