@@ -63,9 +63,9 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0057](0057-additive-fft.md) | The additive FFT for the Reed-Solomon code | Accepted | 2026-10-19 |
 | [0058](0058-mdoc-layer.md) | The mDoc layer: MACs, public inputs, transcript, proof format and witness | Accepted for block 5, amended by 0098 | 2026-10-19 |
 | [0059](0059-mdoc-vectors-and-measurement.md) | mDoc vectors, witness inputs and measurement | Accepted | 2026-10-19 |
-| [0060](0060-proving-machine-on-google-cloud.md) | A proving machine on Google Cloud: prove as one job, make check remote | Accepted, amended by 0062 | 2026-10-19 |
+| [0060](0060-proving-machine-on-google-cloud.md) | A proving machine on Google Cloud: prove as one job, make check remote | Accepted, amended by 0062, 0101 | 2026-10-19 |
 | [0061](0061-readme-as-front-page.md) | The README as a front page, the trust model in the guide | Accepted | 2026-10-19 |
-| [0062](0062-proof-on-demand.md) | The proof on demand, posted as a commit status | Accepted, amended by 0088 | 2026-10-19 |
+| [0062](0062-proof-on-demand.md) | The proof on demand, posted as a commit status | Accepted, amended by 0088, 0101 | 2026-10-19 |
 | [0063](0063-milestone-m1-algorithmic-parity.md) | Milestone M1: algorithmic parity with the production verifier and prover | Accepted, amended by 0066, M1 closed | 2026-10-21 |
 | [0064](0064-lean-circuit-premises.md) | The circuit premises of upstream's Lean proofs, checked and proved | Accepted, amended by 0079 | 2026-10-21 |
 | [0065](0065-carry-less-multiplication-in-gf2-128.md) | The carry-less multiplication of upstream in GF(2^128), proved Gold | Accepted | 2026-10-21 |
@@ -104,3 +104,4 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0098](0098-e2-taken-modulo-p.md) | The device authentication digest is taken modulo p | Accepted | 2026-12-15 |
 | [0099](0099-the-rest-of-the-hash-circuit.md) | The rest of the hash circuit: the item's blocks in `Catalogue_Hash`, a second unit, and the amendments to the catalogue | Proposed | (on acceptance) |
 | [0100](0100-the-signature-circuit.md) | The signature circuit: the P-256 catalogue, G9 to G12, and the bridge to upstream's ECDSA model | Proposed | (on acceptance) |
+| [0101](0101-the-dedicated-server-as-a-second-proving-machine.md) | The dedicated server as a second proving machine | Accepted | 2026-12-26 |

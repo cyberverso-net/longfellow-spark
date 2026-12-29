@@ -38,6 +38,11 @@
 --  legacy plucked form. That the recomputation is the builder's is
 --  checked on every honest witness, which it must leave unchanged.
 --
+--  Before the list, the program checks one case known to be wrong, the
+--  constant one and every other input zero, as if it should hold. It must be counted as a failure;
+--  if it is not, the program stops with exit status 1 before the list
+--  (#295).
+--
 --  Usage: relation_cases <hash circuit .lfc2> <cases file> <testcases dir>
 --  Exit status 0 when every case agrees, 1 otherwise.
 
@@ -1286,6 +1291,45 @@ begin
       Set_Exit_Status (1);
       return;
    end if;
+
+   --  The harness shows first that it can fail (#295). The wrong case:
+   --  the constant one in input 0, every other input zero. No document
+   --  gives it, and the relation is false on it. Check is called on it
+   --  as if it should hold, so it must count one failure. If it does
+   --  not, no case of the list could fail either, as from November 2026
+   --  to 26 December 2026 (#291), and the run stops. The counts are
+   --  then set back. Input 0 is one because the circuit's wire 0 is the
+   --  constant one: with it zero, every assertion of the circuit reads
+   --  zero and holds, and the theorem of the checker assumes it is
+   --  one.
+   declare
+      X : X_Access := new X_Array'([others => GF2_128.Zero]);
+      W : W_Access := new W_Array'([others => GF2_128.Zero]);
+      Failures_Before : constant Natural := Failures;
+      Cases_Before    : constant Natural := Cases;
+      Weaker_Before   : constant Natural := Weaker;
+      Counted         : Boolean;
+   begin
+      Put_Line ("The known wrong case, which must be counted as a failure:");
+      X (0) := GF2_128.One;
+      Check ("known wrong: the constant one and every other input zero,"
+             & " checked as if it should hold", X.all, W.all, Holds);
+      Counted := Failures = Failures_Before + 1;
+      Failures := Failures_Before;
+      Cases := Cases_Before;
+      Weaker := Weaker_Before;
+      Free (X);
+      Free (W);
+      if not Counted then
+         Put_Line ("FAIL the known wrong case was not counted as a failure:"
+                   & " the harness cannot fail, and its cases are not run");
+         Set_Exit_Status (1);
+         return;
+      end if;
+      Put_Line ("ok   the known wrong case was counted as a failure;"
+                & " the cases follow");
+   end;
+
    Open (F, In_File, Argument (2));
    while not End_Of_File (F) loop
       declare
