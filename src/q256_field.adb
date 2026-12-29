@@ -952,6 +952,10 @@ package body Q256_Field is
       pragma Assert (To_Int (B) = Partial (B, 4));
       pragma Assert (To_Int (Tl) = Partial (Tl, 4));
       pragma Assert (To_Int (Lw) = Partial (Lw, 4));
+      --  The two words above, each side of the precondition's equation.
+      pragma Assert (To_Int (Hi_Out) = Conv (S (4)) + Conv (S (5)) * W);
+      pragma Assert (To_Int (Hi_In) = Conv (T (4)) + Conv (T (5)) * W);
+      pragma Assert (Weight (2) = W * W);
       pragma Assert
         (Conv (S (4)) + Conv (S (5)) * W
          = Conv (T (4)) + Conv (T (5)) * W + Conv (C) - Conv (Cy) * (W * W));
