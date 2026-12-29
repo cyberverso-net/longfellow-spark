@@ -696,7 +696,18 @@ package body Mdoc_Inputs is
                Sig_Priv (Sig_Pad_Index (Sig_Priv, I, H, K)) :=
                  Plucked (Pair (Ap (I) (H), K));
             end loop;
+            --  Every bit of half H placed.
+            pragma Assert
+              (for all K2 in 0 .. 63 =>
+                 Sig_Priv (Sig_Pad_Index (Sig_Priv, I, H, K2))
+                 = Plucked (Pair (Ap (I) (H), K2)));
          end loop;
+         --  Both halves of message I placed.
+         pragma Assert
+           (for all H2 in Mdoc_Mac.Half_Index =>
+              (for all K2 in 0 .. 63 =>
+                 Sig_Priv (Sig_Pad_Index (Sig_Priv, I, H2, K2))
+                 = Plucked (Pair (Ap (I) (H2), K2))));
       end loop;
    end Place_Pads;
 
