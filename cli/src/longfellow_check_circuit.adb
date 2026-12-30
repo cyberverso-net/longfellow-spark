@@ -8,11 +8,12 @@
 --    longfellow_check_circuit --field gf2_128 --circuit FILE
 --                             --certificate FILE
 --
---  Reads both files, runs Catalogue_Hash.Check_Files (the circuit
+--  Reads both files, runs Catalogue_Mso.Check_Files (the circuit
 --  through the verifier's reader in its packed form, the certificate
 --  through Circuit_Certificates.Read, the identifiers compared, the
---  walk, and when the walk accepts the catalogue's check of the four
---  clauses Bits, Chain, Zero_Tail and Length), and prints:
+--  walk, and when the walk accepts and the circuit's subfield boundary
+--  is the registered one, the catalogue's two runs: Catalogue_Hash.Run,
+--  then Catalogue_Mso.Run), and prints:
 --    - the circuit's identifier, as its header gives it;
 --    - the SHA-256 of the circuit file and of the certificate file;
 --    - where the check stopped, with the status of that step;
@@ -41,6 +42,7 @@ with Bytes;      use Bytes;
 with Sha256;
 with Circuit_Check_GF2_128;
 with Catalogue_Hash;
+with Catalogue_Mso;
 with Mdoc_Cli;
 
 procedure Longfellow_Check_Circuit is
@@ -129,11 +131,11 @@ begin
       C : constant Mdoc_Cli.Byte_Array_Access := Read_File (Circuit.all);
       K : constant Mdoc_Cli.Byte_Array_Access :=
         Read_File (Certificate.all);
-      F : Catalogue_Hash.File_Result;
+      F : Catalogue_Mso.File_Result;
       R : Chk.Result;
       use type Catalogue_Hash.Status;
    begin
-      Catalogue_Hash.Check_Files (C.all, K.all, F);
+      Catalogue_Mso.Check_Files (C.all, K.all, F);
       R := F.Walk;
       TIO.Put_Line ("circuit identifier:  " & Hex (R.Id));
       TIO.Put_Line ("circuit file SHA-256: " & Hex (Digest (C.all)));
@@ -154,6 +156,9 @@ begin
       if F.Catalogue_Run then
          TIO.Put_Line
            ("catalogue: " & Lower (F.Catalogue'Image));
+      elsif R.Outcome = Chk.Accepted and then not F.Boundary_Ok then
+         TIO.Put_Line ("catalogue: not run, the circuit's subfield boundary"
+                       & " is not the registered one");
       elsif R.Outcome = Chk.Accepted then
          TIO.Put_Line ("catalogue: not run, the certificate's layers or"
                        & " the circuit's inputs are not the hash"

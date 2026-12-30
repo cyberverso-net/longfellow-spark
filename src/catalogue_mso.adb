@@ -1,0 +1,621 @@
+pragma SPARK_Mode (On);
+
+with Ada.Unchecked_Deallocation;
+with Interfaces;     use Interfaces;
+with GF2_128;
+with Gadgets.Bits;
+with Catalogue_Forms_GF2_128;
+with Catalogue_Unfolding_GF2_128;
+with Circuit_Reader_GF2_128;
+with Circuit_Status;
+with Catalogue_Mso.Templates;
+
+package body Catalogue_Mso is
+
+   package CF renames Catalogue_Forms_GF2_128;
+   package CV renames CH.CVG;
+
+   use type CF.Pool_Access;
+   use type CF.Start_Access;
+   use type CF.Assert_Access;
+   use type CF.Forms_Status;
+
+   ---------
+   -- Run --
+   ---------
+
+   procedure Run
+     (Cx : CE.Context;
+      K  : CC.Certificate;
+      E  : in out CE.Engine;
+      Lb : CH.Len_Values)
+   is
+      package T is new Catalogue_Mso.Templates (E);
+      package Gd renames T.Gd;
+
+      subtype Value is CV.Value;
+      subtype Len_Bits is T.Len_Bits;
+      subtype Byte_Bits is T.Byte_Bits;
+      use type T.Table_Ptr;
+      use type T.Vector_Ptr;
+
+      type Len_Table is array (Natural range <>) of Len_Bits;
+      type Len_Ptr is access Len_Table;
+
+      procedure Free is new Ada.Unchecked_Deallocation
+        (T.Byte_Table, T.Table_Ptr);
+      procedure Free is new Ada.Unchecked_Deallocation
+        (CH.Bit_Vector, T.Vector_Ptr);
+      procedure Free is new Ada.Unchecked_Deallocation
+        (Len_Table, Len_Ptr);
+
+      function Bit (B : Boolean) return Value is
+        (CV.Const (if B then GF2_128.One else GF2_128.Zero))
+      with Post => CV.Valid (Bit'Result);
+
+      function Var (I : Natural) return Value is (CV.Var (I))
+      with Post => CV.Valid (Var'Result);
+
+      --  The first byte of the MSO, in_ + 5 + 2 (mdoc_hash.h 196 to
+      --  200), and its count of bytes, kMaxMsoLen (mdoc_constants.h 39).
+      Mso_First : constant := CH.Public_Count + CH.W_Message + 8 * 7;
+      Mso_Count : constant :=
+        64 * CH.Max_Blocks - 9 - CH.Prefix_Length;
+
+      --  The item's bytes, its 128 first ones.
+      Item_First : constant := CH.Public_Count + CH.W_Item;
+
+      --  The prefixes of format_element, 330 to 342: the CBOR head of a
+      --  text of 17 bytes, then elementIdentifier; of 12, then
+      --  elementValue.
+      Prefix_Id    : constant T.Byte_List :=
+        [16#71#, 16#65#, 16#6C#, 16#65#, 16#6D#, 16#65#, 16#6E#, 16#74#,
+         16#49#, 16#64#, 16#65#, 16#6E#, 16#74#, 16#69#, 16#66#, 16#69#,
+         16#65#, 16#72#];
+      Prefix_Value : constant T.Byte_List :=
+        [16#6C#, 16#65#, 16#6C#, 16#65#, 16#6D#, 16#65#, 16#6E#, 16#74#,
+         16#56#, 16#61#, 16#6C#, 16#75#, 16#65#];
+
+      --  Bit I of byte J of the prefix of slot Slot.
+      function Prefix_Bit (Slot, J, I : Natural) return Boolean is
+        ((Shift_Right
+            (Unsigned_8'(if Slot = 2 then Prefix_Id (J)
+                         else Prefix_Value (J)), I) and 1) = 1)
+      with Pre => Slot in 2 .. 3 and then I <= 7
+                  and then (if Slot = 2 then J <= Prefix_Id'Last
+                            else J <= Prefix_Value'Last);
+
+      --  Twelve bits of private input variables from Pos.
+      function Ind (Pos : Natural) return Len_Bits is
+        ([for J in Len_Bits'Range => Var (CH.Public_Count + Pos + J)])
+      with Pre => Pos <= CH.W_Pads;
+
+      --  Eight bits of input variables from Pos.
+      function Byte_At (Pos : Natural) return Byte_Bits is
+        ([for J in Byte_Bits'Range => Var (Pos + J)])
+      with Pre => Pos <= Natural'Last - 8;
+
+      --  check_index, 316 to 320, with extract_vind, 299 to 312, of Lb.
+      --  Its assertions of the length's bits 0 to 2 and 15 to 63 are
+      --  those of the first run's clause Length, not made again.
+      procedure Check_Index (Index : Len_Bits) is
+         Mid : Len_Bits;
+         R   : Value;
+         X   : Value;
+      begin
+         for J in Len_Bits'Range loop
+            Gd.Assert_Is_Bit (Cx, K, Index (J));
+         end loop;
+         --  A place: each of the twelve length bits, where it is read.
+         for J in Len_Bits'Range loop
+            X := Lb (J + 3);
+            T.Place (Cx, K, X);
+            Mid (J) := X;
+         end loop;
+         --  A place: the comparison's leaf.
+         T.Vlt (Cx, K, Index, Mid, True, R);
+         Gd.Assert1 (Cx, K, R);
+      end Check_Index;
+
+      --  Memcmp::leq, memcmp.h 48 to 54, of twenty bytes each, A from
+      --  row Fa of Ta, B from row Fb of Tb: arrange, 57 to 64, puts the
+      --  last byte first. Then assert1.
+      procedure Assert_Leq
+        (Ta : T.Byte_Table; Fa : Natural; Tb : T.Byte_Table; Fb : Natural)
+      is
+         Ra : T.Vector_Ptr := new CH.Bit_Vector'(0 .. 159 => CV.Zero_Value);
+         Rb : T.Vector_Ptr := new CH.Bit_Vector'(0 .. 159 => CV.Zero_Value);
+         R, N : Value;
+      begin
+         for I in 0 .. 19 loop
+            for J in Byte_Bits'Range loop
+               Ra (8 * (19 - I) + J) := Ta (Fa + I) (J);
+               Rb (8 * (19 - I) + J) := Tb (Fb + I) (J);
+            end loop;
+         end loop;
+         T.Vlt (Cx, K, Rb.all, Ra.all, False, R);
+         Gd.Lnot (Cx, K, R, N);
+         Gd.Assert1 (Cx, K, N);
+         Free (Ra);
+         Free (Rb);
+      end Assert_Leq;
+
+      --  assert_key, 492 to 498: bit I of the key is bit I mod 8 of byte
+      --  31 - I / 8 of B from row From.
+      procedure Assert_Key
+        (Key_First : Natural; B : T.Byte_Table; From : Natural) is
+      begin
+         for I in 0 .. 255 loop
+            Gd.Assert_Eq
+              (Cx, K, B (From + 31 - I / 8) (I mod 8), Var (Key_First + I));
+         end loop;
+      end Assert_Key;
+
+      --  mux_offset, 478 to 489: the offset and the length of the field
+      --  in slot Slot, from the slots' ends I (1 .. 3) and lengths
+      --  L (0 .. 3) in Sv, chosen by two bits of perm.
+      procedure Mux_Offset
+        (Sv : Len_Table; Perm : Byte_Bits; Slot : Natural;
+         Sh, Ln : out Len_Bits)
+      is
+         Hi : constant Value := Perm (2 * Slot + 1);
+         Lo : constant Value := Perm (2 * Slot);
+         T0, T1 : Len_Bits;
+      begin
+         T.Vmux (Cx, K, Hi, Sv (1), Sv (8), T0);
+         T.Vmux (Cx, K, Hi, Sv (2), Sv (0), T1);
+         T.Vmux (Cx, K, Lo, T1, T0, Sh);
+         T.Vmux (Cx, K, Hi, Sv (5), Sv (3), T0);
+         T.Vmux (Cx, K, Hi, Sv (6), Sv (4), T1);
+         T.Vmux (Cx, K, Lo, T1, T0, Ln);
+      end Mux_Offset;
+
+      --  assert_message_hash (2, two, attrb, mm, attr_sha), 273 to 275:
+      --  its assert_hash, flatsha256_circuit.h 236 to 262, with nb the
+      --  constant two. The blocks' transforms are the first run's; the
+      --  zero padding (267 to 278) has every selector the constant zero
+      --  and asserts nothing; the plucked bits of the selected state are
+      --  left out, as in the chain (ADR 0099).
+      procedure Item_Digest (Mm : CH.Bit_Vector) is
+         Nb   : Byte_Bits;
+         Bt   : Value;
+         M, S : Value;
+         Sel  : T.Table_Ptr :=
+           new T.Byte_Table'(0 .. 7 => [others => CV.Zero_Value]);
+         Hj   : T.Vector_Ptr :=
+           new CH.Bit_Vector'(0 .. 31 => CV.Zero_Value);
+         Four : Gd.Four_Bits;
+         Base : Natural;
+      begin
+         Gd.Vbit (2, Nb);
+         for Bk in 0 .. 1 loop
+            Gd.Veq (Cx, K, Nb, Unsigned_64 (Bk + 1), Bt);
+            Base := CH.Public_Count + CH.W_Item_Blocks
+              + CH.Trace_Size * Bk + 1408;
+            for I in 0 .. 7 loop
+               for J in 0 .. 7 loop
+                  Gd.Times (Cx, K, Bt, Var (Base + 8 * I + J), M);
+                  if Bk = 0 then
+                     Sel (I) (J) := M;
+                  else
+                     Gd.Add (Cx, K, Sel (I) (J), M, S);
+                     Sel (I) (J) := S;
+                  end if;
+               end loop;
+            end loop;
+         end loop;
+         for J in 0 .. 7 loop
+            for Q in 0 .. 7 loop
+               Gd.Plucker_Bits (Cx, K, Sel (J) (Q), Four);
+               for B in 0 .. 3 loop
+                  Hj (4 * Q + B) := Four (B);
+               end loop;
+            end loop;
+            for Q in 0 .. 31 loop
+               Gd.Assert_Eq (Cx, K, Hj (Q), Mm ((7 - J) * 32 + Q));
+            end loop;
+         end loop;
+         Free (Sel);
+         Free (Hj);
+      end Item_Digest;
+
+      --  find_len (2, attrb, two), 278; flatsha256_circuit.h 282 to 296:
+      --  with nb the constant two, the length is block 1's last eight
+      --  bytes.
+      procedure Item_Len (Ln : in out CH.Bit_Vector) is
+         Nb        : Byte_Bits;
+         Isblk     : Value;
+         Tm, S     : Value;
+      begin
+         Gd.Vbit (2, Nb);
+         for J in 0 .. 63 loop
+            Ln (J) := Bit (False);
+         end loop;
+         for I in 0 .. 1 loop
+            Gd.Veq (Cx, K, Nb, Unsigned_64 (I + 1), Isblk);
+            for J in 0 .. 63 loop
+               Gd.Land
+                 (Cx, K, Isblk,
+                  Var (Item_First + 8 * (64 * I + 63 - J / 8) + J mod 8),
+                  Tm);
+               Gd.Lor_Exclusive (Cx, K, Ln (J), Tm, S);
+               Ln (J) := S;
+            end loop;
+         end loop;
+         for J in 0 .. 63 loop
+            Gd.Assert_Is_Bit (Cx, K, Ln (J));
+         end loop;
+      end Item_Len;
+
+      --  assert_attribute (128, attrb, salted_hashes, oa, salted_len),
+      --  392 to 476.
+      procedure Assert_Attribute (Salted_Len : CH.Bit_Vector) is
+         Buf  : T.Table_Ptr :=
+           new T.Byte_Table'(0 .. 127 => [others => CV.Zero_Value]);
+         --  0 .. 2: i1 to i3; 3 .. 6: l (0 .. 3); 7: the length's bits
+         --  3 to 14; 8: the constant five.
+         Sv   : Len_Ptr :=
+           new Len_Table'(0 .. 8 => [others => CV.Zero_Value]);
+         Perm : constant Byte_Bits :=
+           Byte_At (CH.Public_Count + W_Perm);
+         Sh, Ln : Len_Bits;
+         Got    : T.Table_Ptr;
+         Plen   : Byte_Bits;
+         Jb     : Byte_Bits;
+         Lj     : Value;
+         Want   : Value;
+         Same   : Value;
+         A1, B1 : CH.Bit_Vector (0 .. 0);
+         Mx, Np : Natural;
+      begin
+         for P in 0 .. 127 loop
+            Buf (P) := Byte_At (Item_First + 8 * P);
+         end loop;
+         T.Assert_Bytes_At (Cx, K, Buf.all, 0, [16#D8#, 16#18#, 16#58#]);
+         T.Assert_Bytes_At (Cx, K, Buf.all, 4, [0 => 16#A4#]);
+         Gd.Vbit (5, Sv (8));
+         --  extract_vind (salted_len), 299 to 312.
+         for J in 0 .. 63 loop
+            if J < 3 or else J >= 15 then
+               Gd.Assert0 (Cx, K, Salted_Len (J));
+            end if;
+         end loop;
+         for J in Len_Bits'Range loop
+            Sv (7) (J) := Salted_Len (J + 3);
+         end loop;
+         for S in 0 .. 2 loop
+            Sv (S) := Ind (W_Slots + 12 * S);
+         end loop;
+         for S in 0 .. 3 loop
+            Sv (3 + S) := Ind (W_Slot_Lengths + 12 * S);
+         end loop;
+         --  The slots contiguous, 418 to 424.
+         T.Assert_Sum (Cx, K, Sv (0), Sv (8), Sv (3));
+         T.Assert_Sum (Cx, K, Sv (1), Sv (0), Sv (4));
+         T.Assert_Sum (Cx, K, Sv (2), Sv (1), Sv (5));
+         T.Assert_Sum (Cx, K, Sv (7), Sv (2), Sv (6));
+
+         --  digestID, 427 to 431.
+         Mux_Offset (Sv.all, Perm, 0, Sh, Ln);
+         T.Shift (Cx, K, Sh, 119, Item_First, 128, Got);
+         T.Assert_Bytes_At
+           (Cx, K, Got.all, 0,
+            [16#68#, 16#64#, 16#69#, 16#67#, 16#65#, 16#73#, 16#74#,
+             16#49#, 16#44#]);
+         T.Check_Cbor_Length (Cx, K, Got.all, Ln, 9, True);
+         Free (Got);
+
+         --  random, 433 to 437.
+         Mux_Offset (Sv.all, Perm, 1, Sh, Ln);
+         T.Shift (Cx, K, Sh, 119, Item_First, 128, Got);
+         T.Assert_Bytes_At
+           (Cx, K, Got.all, 0,
+            [16#66#, 16#72#, 16#61#, 16#6E#, 16#64#, 16#6F#, 16#6D#]);
+         T.Check_Cbor_Length (Cx, K, Got.all, Ln, 7, False);
+         Free (Got);
+
+         --  elementIdentifier and elementValue, 439 to 476, each
+         --  against format_element, 330 to 342: its prefix, then the
+         --  public bytes, up to Mx bytes.
+         for Slot in 2 .. 3 loop
+            Mux_Offset (Sv.all, Perm, Slot, Sh, Ln);
+            T.Shift (Cx, K, Sh, 119, Item_First, 128, Got);
+            if Slot = 2 then
+               Plen := Byte_At (X_Id_Len);
+               Mx := 1 + 17 + 32;
+               Np := 1 + 17;
+            else
+               Plen := Byte_At (X_Value_Len);
+               Mx := 1 + 12 + 64;
+               Np := 1 + 12;
+            end if;
+            for J in 0 .. Mx - 1 loop
+               Gd.Vbit (Unsigned_64 (J), Jb);
+               Gd.Vlt (Cx, K, Jb, Plen, Lj);
+               --  A place: the comparison j < len, whatever its length.
+               CE.Point (E, Cx, K, Lj);
+               for I in Byte_Bits'Range loop
+                  if J >= Np then
+                     Want :=
+                       (if Slot = 2
+                        then Var (CH.X_Id + 8 * (J - Np) + I)
+                        else Var (X_Value + 8 * (J - Np) + I));
+                  else
+                     Want := Bit (Prefix_Bit (Slot, J, I));
+                  end if;
+                  A1 (0) := Got (J) (I);
+                  B1 (0) := Want;
+                  Gd.Eq_Reduce (Cx, K, 0, 1, A1, B1, Same);
+                  Gd.Assert_Implies (Cx, K, Lj, Same);
+               end loop;
+            end loop;
+            for J in Byte_Bits'Range loop
+               Gd.Assert_Eq (Cx, K, Ln (J), Plen (J));
+            end loop;
+            Free (Got);
+         end loop;
+         Free (Buf);
+         Free (Sv);
+      end Assert_Attribute;
+
+      Cb         : T.Table_Ptr;
+      Now        : T.Table_Ptr :=
+        new T.Byte_Table'(0 .. 19 => [others => CV.Zero_Value]);
+      Mm         : T.Vector_Ptr :=
+        new CH.Bit_Vector'(0 .. 255 => CV.Zero_Value);
+      Salted_Len : T.Vector_Ptr :=
+        new CH.Bit_Vector'(0 .. 63 => CV.Zero_Value);
+      Index      : Len_Bits;
+      Tags       : constant array (0 .. 2) of Natural :=
+        [CH.W_E, W_Dpk_X, W_Dpk_Y];
+   begin
+      for I in 0 .. 19 loop
+         Now (I) := Byte_At (X_Now + 8 * I);
+      end loop;
+
+      --  validFrom, 202 to 208.
+      Index := Ind (CH.W_Valid_From);
+      Check_Index (Index);
+      T.Shift (Cx, K, Index, 12 + 20, Mso_First, Mso_Count, Cb);
+      T.Assert_Bytes_At
+        (Cx, K, Cb.all, 0,
+         [16#69#, 16#76#, 16#61#, 16#6C#, 16#69#, 16#64#, 16#46#, 16#72#,
+          16#6F#, 16#6D#, 16#C0#, 16#74#]);
+      Assert_Leq (Cb.all, 12, Now.all, 0);
+      Free (Cb);
+
+      --  validUntil, 210 to 216.
+      Index := Ind (W_Valid_Until);
+      Check_Index (Index);
+      T.Shift (Cx, K, Index, 13 + 20, Mso_First, Mso_Count, Cb);
+      T.Assert_Bytes_At
+        (Cx, K, Cb.all, 0,
+         [16#6A#, 16#76#, 16#61#, 16#6C#, 16#69#, 16#64#, 16#55#, 16#6E#,
+          16#74#, 16#69#, 16#6C#, 16#C0#, 16#74#]);
+      Assert_Leq (Now.all, 0, Cb.all, 13);
+      Free (Cb);
+
+      --  deviceKeyInfo, 218 to 227.
+      Index := Ind (W_Device_Key);
+      Check_Index (Index);
+      T.Shift (Cx, K, Index, 33 + 3 + 32 + 32, Mso_First, Mso_Count, Cb);
+      T.Assert_Bytes_At
+        (Cx, K, Cb.all, 0,
+         [16#6D#, 16#64#, 16#65#, 16#76#, 16#69#, 16#63#, 16#65#, 16#4B#,
+          16#65#, 16#79#, 16#49#, 16#6E#, 16#66#, 16#6F#, 16#A1#, 16#69#,
+          16#64#, 16#65#, 16#76#, 16#69#, 16#63#, 16#65#, 16#4B#, 16#65#,
+          16#79#, 16#A4#, 16#01#, 16#02#, 16#20#, 16#01#, 16#21#, 16#58#,
+          16#20#]);
+      T.Assert_Bytes_At (Cx, K, Cb.all, 65, [16#22#, 16#58#, 16#20#]);
+      Assert_Key (CH.Public_Count + W_Dpk_X, Cb.all, 33);
+      Assert_Key (CH.Public_Count + W_Dpk_Y, Cb.all, 68);
+      Free (Cb);
+
+      --  valueDigests, 229 to 234.
+      Index := Ind (W_Value_Digests);
+      Check_Index (Index);
+      T.Shift (Cx, K, Index, 13, Mso_First, Mso_Count, Cb);
+      T.Assert_Bytes_At
+        (Cx, K, Cb.all, 0,
+         [16#6C#, 16#76#, 16#61#, 16#6C#, 16#75#, 16#65#, 16#44#, 16#69#,
+          16#67#, 16#65#, 16#73#, 16#74#, 16#73#]);
+      Free (Cb);
+
+      --  The item's digest in the MSO, 258 to 276.
+      Index := Ind (CH.W_Digest_Index);
+      Check_Index (Index);
+      T.Shift (Cx, K, Index, 2 + 32, Mso_First, Mso_Count, Cb);
+      T.Assert_Bytes_At (Cx, K, Cb.all, 0, [16#58#, 16#20#]);
+      for J in 0 .. 255 loop
+         Mm (J) := Cb (2 + (255 - J) / 8) (J mod 8);
+      end loop;
+      Free (Cb);
+      for J in 0 .. 255 loop
+         Gd.Assert_Is_Bit (Cx, K, Mm (J));
+      end loop;
+      Item_Digest (Mm.all);
+      Item_Len (Salted_Len.all);
+
+      --  The item's fields.
+      Assert_Attribute (Salted_Len.all);
+
+      --  The MAC, mdoc_generate_circuit.cc 166 to 169: the tags of e,
+      --  dpkx and dpky, each with its two pads.
+      for I in 0 .. 2 loop
+         T.Verify_Mac
+           (Cx, K,
+            Var (CH.X_Tags + 2 * I), Var (CH.X_Tags + 2 * I + 1),
+            Var (X_Av),
+            Var (CH.Public_Count + CH.W_Pads + 2 * I),
+            Var (CH.Public_Count + CH.W_Pads + 2 * I + 1),
+            CH.Public_Count + Tags (I));
+      end loop;
+
+      Free (Now);
+      Free (Mm);
+      Free (Salted_Len);
+   end Run;
+
+   -----------
+   -- Check --
+   -----------
+
+   function Of_Engine (S : CE.Status) return CH.Status is
+     (case S is
+         when CE.Running                => CH.Accepted,
+         when CE.Claim_Too_Large        => CH.Claim_Too_Large,
+         when CE.Claim_Too_Deep         => CH.Claim_Too_Deep,
+         when CE.Too_Many_Substitutions => CH.Too_Many_Substitutions,
+         when CE.Claim_Mismatch         => CH.Claim_Mismatch,
+         when CE.Bad_Binding            => CH.Bad_Binding,
+         when CE.Not_An_Assertion       => CH.Not_An_Assertion,
+         when CE.Bindings_Short         => CH.Bindings_Short);
+
+   procedure Check
+     (P  : PC.Packed_Circuit;
+      K  : CC.Certificate;
+      Cx : CE.Context;
+      St : out CH.Status)
+   is
+      Coef : constant Gadgets.Bits.Coefficients := Gadgets.Bits.Interpolate;
+      E    : CE.Engine;
+      Lb   : CH.Len_Values;
+   begin
+      if not CH.Plucker_Ok (Coef) then
+         St := CH.Bad_Plucker;
+         return;
+      end if;
+      CE.Start_Run (E);
+      CH.Run (Cx, K, E, Lb);
+      Run (Cx, K, E, Lb);
+      if E.St /= CE.Running then
+         St := Of_Engine (E.St);
+      elsif not CE.Section_Read (E, K) then
+         St := CH.Bindings_Left;
+      else
+         St := CH.Accepted;
+      end if;
+      CE.End_Run (E);
+   end Check;
+
+   --  The forms and the assertion table, then the check.
+   procedure Check_Built
+     (P  : PC.Packed_Circuit;
+      K  : CC.Certificate;
+      St : out CH.Status)
+   with
+     Global =>
+       (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, CH.Shape)),
+     Pre    =>
+       (Runtime    =>
+          PC.Indices_Ok (P) and then PC.Layers_Ok (P)
+          and then CC.Spans_Ok (K) and then K.NL = P.Last_Layer + 1
+          and then P.Ninput in 1 .. 2 ** 22,
+        Proof_Only =>
+          PC.Valid (P) and then SA.Well_Formed (PC.Expand (P))
+          and then CK.Accepts (P, K)
+          and then K.NB <= CC.Max_Bindings
+          and then K.NA <= CC.Max_Required)
+   is
+      procedure Free is new Ada.Unchecked_Deallocation
+        (Catalogue_Unfolding_GF2_128.Slot_Pool, CF.Pool_Access);
+      procedure Free is new Ada.Unchecked_Deallocation
+        (Catalogue_Unfolding_GF2_128.Start_Array, CF.Start_Access);
+      procedure Free is new Ada.Unchecked_Deallocation
+        (CF.Assert_Table, CF.Assert_Access);
+
+      Pool    : CF.Pool_Access;
+      Start   : CF.Start_Access;
+      Asserts : CF.Assert_Access;
+      FSt     : CF.Forms_Status;
+   begin
+      CF.Build (P, K, Pool, Start, Asserts, FSt);
+      if FSt /= CF.Built then
+         St := CH.Forms_Too_Large;
+         return;
+      end if;
+      declare
+         Cx : CE.Context :=
+           (Pool => Pool, Start => Start, Asserts => Asserts,
+            First => P.Ninput);
+      begin
+         Check (P, K, Cx, St);
+         Free (Cx.Pool);
+         Free (Cx.Start);
+         Free (Cx.Asserts);
+      end;
+   end Check_Built;
+
+   -----------------
+   -- Check_Files --
+   -----------------
+
+   procedure Check_Files
+     (Circuit_File     : Bytes.Byte_Array;
+      Certificate_File : Bytes.Byte_Array;
+      R                : out File_Result)
+   is
+      package CR renames Circuit_Reader_GF2_128;
+      package Chk renames Circuit_Check_GF2_128;
+      use type Circuit_Status.Status;
+      use type CC.Status;
+      use type CK.Status;
+      use type Bytes.Bytes_32;
+
+      No_Pin : constant Bytes.Bytes_32 := [others => 0];
+      P      : CR.Packed_Access;
+      H      : CR.Header;
+      CSt    : Circuit_Status.Status;
+      K      : CC.Cert_Access;
+      KSt    : CC.Status;
+      WSt    : CK.Status;
+   begin
+      R := (Walk          => (Outcome     => Chk.Circuit_Refused,
+                              Circuit     => Circuit_Status.Bad_Magic,
+                              Certificate => CC.Bad_Magic,
+                              Walk        => CK.Cert_Mismatch,
+                              Id          => [others => 0]),
+            Boundary_Ok   => False,
+            Catalogue_Run => False,
+            Catalogue     => CH.Bindings_Short);
+      CR.Read_Packed (Circuit_File, False, No_Pin, P, H, CSt);
+      R.Walk.Circuit := CSt;
+      if CSt /= Circuit_Status.Ok then
+         return;
+      end if;
+      R.Walk.Id := H.Id;
+      R.Boundary_Ok := H.Subfield_Boundary = Subfield_Boundary;
+      CC.Read (Certificate_File, K, KSt);
+      R.Walk.Certificate := KSt;
+      if KSt /= CC.Ok then
+         R.Walk.Outcome := Chk.Certificate_Refused;
+         CR.Free_Packed (P);
+         return;
+      end if;
+      if K.Circuit_Id /= H.Id then
+         R.Walk.Outcome := Chk.Wrong_Circuit;
+         CC.Free (K);
+         CR.Free_Packed (P);
+         return;
+      end if;
+      PC.Lemma_Valid (P.all);
+      CK.Walk (P.all, K.all, WSt);
+      R.Walk.Walk := WSt;
+      if WSt /= CK.Accepted then
+         R.Walk.Outcome := Chk.Walk_Refused;
+      else
+         R.Walk.Outcome := Chk.Accepted;
+         --  The catalogue only for the hash relation's layout of the
+         --  inputs and its subfield boundary (ADR 0099, point 10).
+         if K.NL = P.Last_Layer + 1 and then P.Ninput = CH.Input_Count
+           and then P.Npublic = CH.Public_Count and then R.Boundary_Ok
+         then
+            Check_Built (P.all, K.all, R.Catalogue);
+            R.Catalogue_Run := True;
+         end if;
+      end if;
+      CC.Free (K);
+      CR.Free_Packed (P);
+   end Check_Files;
+
+end Catalogue_Mso;
