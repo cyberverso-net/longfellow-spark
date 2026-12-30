@@ -9,9 +9,14 @@
 --  Proof_Only, which is never compiled. NOT the constant-time build:
 --  never measure or deploy what this project produces.
 --
+--  The second main, sig_relation_cases, is the same test for the
+--  signature circuit (Mdoc_Relation.Sig, block 6).
+--
 --  Build:  alr exec -- gprbuild -P tests/relation/relation_cases.gpr -p
 --  Run:    tests/relation/bin/relation_cases <hash circuit> <cases file>
 --          <testcases directory>   (scripts/check.sh cli runs it)
+--          tests/relation/bin/sig_relation_cases <signature circuit>
+--          <cases file> <testcases directory>   (make sig-relation-cases)
 
 with "sparklib";
 
@@ -21,7 +26,7 @@ project Relation_Cases is
    for Object_Dir use "obj";
    for Exec_Dir use "bin";
    for Create_Missing_Dirs use "True";
-   for Main use ("relation_cases.adb");
+   for Main use ("relation_cases.adb", "sig_relation_cases.adb");
 
    package Compiler is
       for Default_Switches ("Ada") use

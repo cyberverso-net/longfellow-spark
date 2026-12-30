@@ -11,6 +11,7 @@ What the chapter holds today, blocks 1 (#168) to 3 (#170):
 - what the proofs guarantee (Section 4);
 - the test of the relation against the registered circuit, case by case, and the checker's harness (Section 5);
 - what stays trusted (Section 6).
+- block 6 (#173): the relation of the version 7 signature circuit, its hypotheses and its limits (Section 7).
 
 The relation is in `src/mdoc_relation.ads`, `src/mdoc_relation-hash.ads` and `src/mdoc_relation-hash-conditions.ads`, with the ghost compression function of `src/sha256-trace.ads`. All of it is ghost: it is never compiled into the library.
 
@@ -844,6 +845,8 @@ A case fails if the circuit accepts and the relation is false, or if the verdict
 
 **Until 26 December 2026 no case could fail** (#291). The six calls that record why a case fails were compiled to nothing. The unit sees `Bytes.Append`, a ghost function of a level this build does not enable, and GNAT 16.1 dropped with it the calls to the procedure `Append` of `Ada.Strings.Unbounded`. Every earlier run printed the real values of the circuit and of the relation, and they were those of the table below. But no case could be counted as failed, so each of those runs passed whatever the cases gave. The program's other checks (the netlist and G4, the hypotheses, the lemmas, `Decode_Public`, the plucker) count their failures by another path, which worked. The calls are now written in full.
 
+**The harness shows at each run that it can fail** (#295). Before the list it checks one case known to be wrong, as if it should hold: the constant one in input 0 and every other input zero. The relation is false on it and the circuit refuses it, so the case must be counted as a failure. If it is not, the harness says so and stops with exit status 1 before the list, and `make check` fails. The counts are then set back, so the summary line counts the cases of the list only. Input 0 is the constant one because the circuit's wire 0 is: with every input zero, every assertion of the circuit reads zero and holds, and the circuit accepts. The theorem of the checker assumes input wire 0 is one (Section 3.4), so that is not a defect, but it would not be a clear wrong case. Tried on the proving machine on 28 December 2026 with the form of #291 put back for the run only: the known wrong case was not counted, the harness stopped, and `make cli` failed.
+
 The result of the first run in which the verdict was active, on the proving machine on 26 December 2026: **91 cases, none failed; none where the circuit accepts and the relation is false; none where the circuit refuses and the relation holds.**
 
 | Cases | Number | Verdict |
@@ -1001,3 +1004,110 @@ The results: `catalogue_kat` 18 cases, none failed; the step `cli` on the provin
   - **the coefficients are not checked by the walk:** it proves that the facts hold with the coefficients the circuit's own constants produce. The catalogue checks them against the gadgets' templates for the four clauses (Section 3.6); for the other clauses row R2 stays;
   - **the certificate's circuit identifier** is a guard against passing the wrong file, not part of the theorem. The statement about the registered circuit rests on the structure the walk checks and on the run of row T9, with the digests of both files.
 - **For the catalogue** (Sections 3.6 to 3.10): the run of row T9, that `Check` returned `Accepted` on the registered pair; the evaluation that is OK (row S1); and the rows the walk and block 2 already have (R4, T8, T6, L1 to L4). The templates, the required set, `Run_Shape` and the bindings are not trusted (Section 3.10).
+
+## 7. The relation of the version 7 signature circuit
+
+Block 6 (#173). The signature circuit is the second circuit of the pair. The hash circuit shows that the disclosed attribute is in a document whose SHA-256 digest is e. The signature circuit shows three things about e, and about the device key the document holds:
+
+- the issuer signed e, under the issuer's public key, which the verifier knows;
+- the device signed the session's digest e2, under the device key, which stays private;
+- e and the device key are the same as in the hash circuit. The circuits share no wire, so the tie is made by MACs: each circuit proves the same tags on its copy of the three values (chapter 9 Section 3.5).
+
+The relation is in `src/mdoc_relation-sig.ads`, its conditions in `src/mdoc_relation-sig-conditions.ads`. Like the hash relation, it is a transcription of the generator, not of a description of it: upstream's `lib/circuits/mdoc/mdoc_signature.h`, `assert_signatures`, at 0d92f80c, with `ecdsa/verify_circuit.h` and `mac/mac_circuit.h`. Every clause cites its lines. The relation is stated today; the checker's proof that the registered circuit implies it is block 6's later work ([ADR 0100](../adr/0100-the-signature-circuit.md)).
+
+```mermaid
+flowchart TB
+  D11_1["D11.1 the public inputs X, 900 elements, and the witness W, 2,839 elements<br/>Mdoc_Inputs.Sig_Inputs, Mdoc_Witness.Sig_Witness"]
+  D11_2["D11.2 the decoding: the tags and av from bits, the MACs' pads and messages from plucked elements<br/>Mdoc_Relation.Sig.Decode_Public, Mdoc_Relation.Sig.Message_Limbs"]
+  D11_3["D11.3 one ECDSA check as the circuit makes it: the table, 256 steps, the scalars<br/>Mdoc_Relation.Sig.Ecdsa_Circuit, Mdoc_Relation.Sig.Add_E, Mdoc_Relation.Sig.Double_E"]
+  D11_4["D11.4 the relation: the bits, the two signatures, the messages, the tags<br/>Mdoc_Relation.Sig.Sig_Relation"]
+  D11_5["D11.5 the hypotheses and the limits, outside the relation<br/>Mdoc_Relation.Sig.Conditions.Limit_Below_N"]
+  D11_1 --> D11_2
+  D11_1 --> D11_3
+  D11_2 --> D11_4
+  D11_3 --> D11_4
+  D11_4 --> D11_5
+```
+
+*D11. The relation of the version 7 signature circuit. The relation reads the inputs as the circuit reads them. It states each ECDSA check as the circuit's own scalar multiplication, step by step, not as "the key signed e". The step to the standard meaning of ECDSA is upstream's Lean theorem, reached through a bridge (block 6). What it simplifies: the hypotheses on ECDSA, SHA-256, the MAC and the curve are stated as text, not as predicates.*
+
+Where it is in the code:
+
+| Box | Units | Key subprograms | Assurance | Harnesses and vectors | Draft and records | Upstream |
+|---|---|---|---|---|---|---|
+| D11.1 | [`Mdoc_Inputs`](../../src/mdoc_inputs.ads), [`Mdoc_Witness`](../../src/mdoc_witness.ads) | `Sig_Inputs`, `Sig_Witness` | chapter 9 Section 4; partitions `mdoc` and `mdoc-parse` | `mdoc_kat`, `mdoc_witness_kat` | ADR 0058, ADR 0086 | `push_legacy_input_sig`, `push_witness_sig` (the runtime of `rust/applications/mdoc_zk`) |
+| D11.2, D11.3, D11.4 | [`Mdoc_Relation.Sig`](../../src/mdoc_relation-sig.ads) | `Decode_Public`, `Message_Limbs`, `Ecdsa_Circuit`, `Add_E`, `Double_E`, `Sig_Relation`, `Lemma_Gf_At`, `Lemma_Packed_Limb` | Silver; the lemmas Gold; partition `relation-sig` (block 6) | to come, with a machine | ADR 0091, ADR 0100 | `assert_signatures` (`mdoc_signature.h` at 0d92f80c), `verify_signature3` (`ecdsa/verify_circuit.h`), `verify_mac` (`mac/mac_circuit.h`) |
+| D11.5 | [`Mdoc_Relation.Sig.Conditions`](../../src/mdoc_relation-sig-conditions.ads) | `Limit_Below_N`, `Limit_Rx_Below_N` | Silver; partition `relation-sig` (block 6) | to come | ADR 0100 | none: the conditions table of chapter 9 Section 6 |
+
+### 7.1 The inputs and their decoding
+
+The public inputs are 900 elements of the base field of P-256, in the order of `Mdoc_Inputs.Sig_Inputs`:
+
+- the constant one;
+- the issuer's public key, x and y;
+- e2, the session's digest, taken modulo p (ADR 0098);
+- seven times 128 bits: the six tags, then av.
+
+The witness is 2,839 elements:
+
+- e, and the device key's x and y;
+- the issuer's ECDSA witness, 1,034 elements, then the device's, 1,034;
+- three MAC witnesses of 256 elements each, one for e, x and y.
+
+The tags and av are read from bits, least significant first. `Lemma_Gf_At` proves this reading faithful: 128 elements laid out as the bits of a GF(2^128) element read as that element.
+
+The MACs' pads and messages are packed two bits to an element. A packed element E stands for the index v whose point is 2v - 3, one of -3, -1, 1 and 3. Bit K of v is the value at E of the polynomial that interpolates bit K at the four points:
+
+- P0(E) = (E + 3)(E - 1)(E - 2) / 12;
+- P1(E) = -(E + 3)(E + 1)(E - 4) / 24.
+
+The circuit asserts that each P_K(E) is a bit, not that E is one of the four points. The relation states the same, without division: 12 P0(E) is 0 or 12, and 24 P1(E) is 0 or 24 (`Pluck_Ok`). `Lemma_Packed_Limb` proves that packed elements whose bits are those of a limb read as that limb.
+
+### 7.2 One ECDSA check, as the circuit makes it
+
+ECDSA verification computes the point e/s · G + r/s · Q, where G is the curve's base point and Q the signer's key. It accepts when that point's x is r. The circuit avoids the division. It multiplies through by s, and checks that the combination e · G + r · Q - s · R is the point at infinity, where R is the point whose x is r. The prover supplies R. Its y is in the witness, together with the intermediate points of the computation.
+
+The circuit computes the combination with one loop over the 256 bits of the three scalars at once, most significant first. At each step it doubles the accumulator, then adds one of eight points chosen by three bits: one of e, one of r, and one of n - s, which stands for -s. The eight points are the sums of G, Q and R in every combination. The prover supplies four of them, and the circuit checks each against the curve's addition formula (`Ecdsa_Circuit`, the table). After each step, the accumulator must equal the next point the prover supplies. At the end it must be the point at infinity.
+
+The relation states every condition the circuit asserts, in the circuit's own formulas:
+
+- `Add_E` and `Double_E` are upstream's addition and doubling in projective coordinates, transcribed operation by operation: algorithms 1 and 3 of Renes, Costello and Batina;
+- each index of the loop is one of the eight points (`Digit`);
+- the table, each step and the end;
+- the scalars e and r, read from the indices' bits, equal the field elements e and x(R) modulo p;
+- the key and R are on the curve;
+- x(R), n - s and the key's x are nonzero: their products with inverses the prover supplies are one;
+- r and n - s are below n, as integers.
+
+The relation says nothing more than these conditions. That they mean "the holder of the key signed e" is a theorem about the curve. It is upstream's Lean theorem on its ECDSA model, which block 6 copies and links to the relation through a bridge ([ADR 0100](../adr/0100-the-signature-circuit.md)). That theorem needs every point of P-256 to have order n. It is proved in Lean from n's primality, from n · G = O, and from Hasse's bound on the number of points. Hasse's bound is a hypothesis: it is trusted, not proved.
+
+### 7.3 The clauses
+
+| Clause | What it states | Generator |
+|---|---|---|
+| `Public_Bits` | the 896 elements of the tags and av are bits | `vinput<128>`, `mdoc_generate_circuit.cc` 97 to 99 |
+| `Packed_Bits` | every packed element of the three MACs gives two bits | `bit_plucker.h` 112 to 152 |
+| `Issuer_Ecdsa` | the ECDSA check of Section 7.2 on e, under the public key | `mdoc_signature.h` 95; `verify_circuit.h` 102 to 238 |
+| `Device_Ecdsa` | the same on e2, under the device key | `mdoc_signature.h` 96 |
+| `Messages_Ok` | each of the three MAC'd values is below n, and equals its field input modulo p | `mac_circuit.h` 108 to 132 |
+| `Tags` | for e, x and y, each split in two 128-bit halves, tag = (av + pad) · half in GF(2^128) | `mac_circuit.h` 96 to 106 |
+
+`Sig_Relation (X, W)` is the conjunction. As for the hash relation, the constant one is a precondition, not a clause.
+
+### 7.4 The hypotheses and the limits
+
+`Mdoc_Relation.Sig.Conditions` states what an evaluator adds to read the relation as a statement about a credential:
+
+- **`H_Ecdsa`** (register row S7): ECDSA over P-256 with SHA-256 is unforgeable.
+- **`H_Digest_Mod_P`** (row S8): the scalars are tied to e and e2 modulo p only, so a digest that differs from them by p, or by p - n, would also pass. No one can find a document or session whose digest is such a target.
+- **`H_Hasse`:** Hasse's bound, as in Section 7.2.
+- **`H_Mac_Binding`** (row R2): equal tags bind equal messages. This is the MAC's argument, a probability, which SPARK does not state.
+- **`H_E2_Not_Zero`:** e2 is none of 0, n and p.
+
+Two limits of completeness are predicates: a value whose integer is n or above cannot be proved, and nor can a signature whose x(R) is between n and p. Both are rare: about one in 2^32 and one in 2^130.
+
+### 7.5 What is proved, tested and trusted, today
+
+- **Proved:** nothing yet. The relation and its conditions are to be proved Silver, and the lemmas of the decoding Gold, in the partition `relation-sig` (block 6).
+- **Tested:** to come. A harness evaluates the relation on the honest witness of every test document, and mutations make each clause fail. It runs on the proving machine. Before its cases, it shows that it can fail: it checks the mutation of `Tags` on the first document as if it were honest, a case known to be wrong. That case must be counted as a failure, with `Tags` among the clauses found false, and is then taken out of the counts. Otherwise the harness stops with an error, since it could not be trusted to report a failure.
+- **Trusted:** that the clauses are the generator's checks, by reading (register row R2), until block 6's catalogue proves them.
