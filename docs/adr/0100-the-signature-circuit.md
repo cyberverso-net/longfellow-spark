@@ -28,7 +28,7 @@ Each figure below says what gives it. "Measured before the implementation" marks
 
 ## Decision
 
-**1. The checker and the catalogue over P-256.** They are instantiated over the base field of P-256, with the limits of the table below as generic parameters of each instance. No generic unit changes. Two instances of the values share one instance of the polynomials:
+**1. The checker and the catalogue over P-256.** They are instantiated over the base field of P-256, with the limits of the table below as generic parameters of each instance. The instances showed that three generic bodies must change: `circuit_checker-lemma_accepts.adb`, `catalogue_forms.adb` and `catalogue_values.adb`. Over P-256 the provers did not prove three of their lemmas within the step limit, because the field's contracts make each goal heavier. Their proofs are split into smaller steps. No contract, generic parameter or prover setting changes, and the GF(2^128) instances are proved again with the new bodies (chapter 10 Section 4.4). Two instances of the values share one instance of the polynomials:
 - a wide one, of 1,027 terms, for the nine large values;
 - a narrow one, of 27 terms, for the templates' vectors.
 
