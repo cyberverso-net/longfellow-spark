@@ -388,15 +388,32 @@ package body Ligero_Prover is
    is
       NREQ : constant Natural := G.Num_Queries;
       WR   : constant Natural := G.Witnesses_Per_Row;
+
+      --  Rows 0 and 1, in a procedure of their own with a contract:
+      --  the proof of Fixed_Rows' postcondition then reads only the
+      --  shapes they keep, not each row they commit.
+      procedure Ldt_And_Linear_Rows with
+        Always_Terminates => not Sampling_Rejects,
+        Pre  => Prover_Fits (G) and then Tab_Shape (Tab, G)
+                and then Block_Table (T_B, G) and then Dblock_Table (T_D, G)
+                and then Row_Shape (Row_B, G.Block_Len)
+                and then Row_Shape (Row_D, G.Dblock_Len),
+        Post => Tab_Shape (Tab, G)
+                and then Row_Shape (Row_D, G.Dblock_Len)
+      is
+      begin
+         --  Row 0, the LDT row: BLOCK random elements.
+         Sample_Prefix (Row_B, G.Block_Len, False);
+         Commit_Row (Tab, Ldt_Row (G), Row_B, T_B);
+         --  Row 1, the linear row: DBLOCK random elements, the sum of
+         --  the witness slots subtracted from the first of them.
+         Sample_Prefix (Row_D, G.Dblock_Len, False);
+         Row_D (NREQ) :=
+           Row_D (NREQ) - LV.Dot1 (Row_D (NREQ .. NREQ + WR - 1));
+         Commit_Row (Tab, Linear_Row (G), Row_D, T_D);
+      end Ldt_And_Linear_Rows;
    begin
-      --  Row 0, the LDT row: BLOCK random elements.
-      Sample_Prefix (Row_B, G.Block_Len, False);
-      Commit_Row (Tab, Ldt_Row (G), Row_B, T_B);
-      --  Row 1, the linear row: DBLOCK random elements, the sum of the
-      --  witness slots subtracted from the first of them.
-      Sample_Prefix (Row_D, G.Dblock_Len, False);
-      Row_D (NREQ) := Row_D (NREQ) - LV.Dot1 (Row_D (NREQ .. NREQ + WR - 1));
-      Commit_Row (Tab, Linear_Row (G), Row_D, T_D);
+      Ldt_And_Linear_Rows;
       --  Row 2, the quadratic row.
       Quad_Fixed_Row (G, Tab, T_D, Row_D);
    end Fixed_Rows;
@@ -439,6 +456,38 @@ package body Ligero_Prover is
       end loop;
    end Witness_Rows;
 
+   --  The slots of a committed row, read in the tableau, are the
+   --  triples' values: through the row, slot by slot. A lemma of its
+   --  own, so that the step is proved in a small context.
+   procedure Lemma_Quad_Slots
+     (Tab : Tableau; R : Natural; Row : Element_Array;
+      NREQ, WR, Start : Natural; W : Element_Array; Lqc : Lqc_Array;
+      H : Natural)
+   with
+     Ghost  => Proof_Only,
+     Global => null,
+     Pre    => Tab'First (1) = 0 and then Tab'First (2) = 0
+               and then R <= Tab'Last (1)
+               and then Row'First = 0 and then WR <= Row'Length
+               and then NREQ <= Row'Length - WR
+               and then Tab'Last (2) < Natural'Last
+               and then NREQ + WR <= Tab'Last (2) + 1
+               and then W'First = 0 and then Lqc'First = 0 and then H <= 2
+               and then LV.Lqc_In_Range (Lqc, W'Length)
+               and then Start <= Natural'Last - WR
+               and then (for all J in 0 .. WR - 1 =>
+                           Same (Tab (R, NREQ + J), Row (NREQ + J)))
+               and then (for all J in 0 .. WR - 1 =>
+                           Same (Row (NREQ + J),
+                                 Quad_Value (W, Lqc, H, Start + J))),
+     Post   => (for all J in 0 .. WR - 1 =>
+                  Same (Tab (R, NREQ + J),
+                        Quad_Value (W, Lqc, H, Start + J)))
+   is
+   begin
+      null;
+   end Lemma_Quad_Slots;
+
    --  The quadratic constraint rows: for each row index, the x, y and z
    --  rows in that order (the prefixes are drawn in that order), placed
    --  as three groups. Each row's witness slots are proved against the
@@ -471,21 +520,35 @@ package body Ligero_Prover is
       for I in 0 .. G.Num_Quad_Rows - 1 loop
          Lemma_Quad_Row_Fits (G, I);
          for H in 0 .. 2 loop
-            Row_B := [others => Zero];
-            Sample_Prefix (Row_B, NREQ, False);
-            Fill_Quad_Slots (Row_B, NREQ, WR, I * WR, W, Lqc, H);
-            Commit_Row
-              (Tab,
-               (case H is when 0 => QX, when 1 => QY, when others => QZ) + I,
-               Row_B, T_B);
-            pragma Assert
-              (Proof_Only =>
-                 (for all J in 0 .. WR - 1 =>
-                    Same (Tab ((case H is
-                                  when 0 => QX, when 1 => QY,
-                                  when others => QZ) + I,
-                               NREQ + J),
-                          Quad_Value (W, Lqc, H, I * WR + J))));
+            declare
+               --  The row of the tableau: x, y or z, then the index.
+               R : constant Natural :=
+                 (case H is when 0 => QX, when 1 => QY, when others => QZ)
+                 + I;
+            begin
+               Row_B := [others => Zero];
+               Sample_Prefix (Row_B, NREQ, False);
+               Fill_Quad_Slots (Row_B, NREQ, WR, I * WR, W, Lqc, H);
+               --  The slots of the row, then the same slots in the
+               --  tableau once the row is committed.
+               pragma Assert
+                 (Proof_Only =>
+                    (for all J in 0 .. WR - 1 =>
+                       Same (Row_B (NREQ + J),
+                             Quad_Value (W, Lqc, H, I * WR + J))));
+               Commit_Row (Tab, R, Row_B, T_B);
+               pragma Assert
+                 (Proof_Only =>
+                    (for all J in 0 .. WR - 1 =>
+                       Same (Tab (R, NREQ + J), Row_B (NREQ + J))));
+               Lemma_Quad_Slots
+                 (Tab, R, Row_B, NREQ, WR, I * WR, W, Lqc, H);
+               pragma Assert
+                 (Proof_Only =>
+                    (for all J in 0 .. WR - 1 =>
+                       Same (Tab (R, NREQ + J),
+                             Quad_Value (W, Lqc, H, I * WR + J))));
+            end;
          end loop;
       end loop;
    end Quad_Rows;
