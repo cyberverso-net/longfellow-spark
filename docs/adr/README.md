@@ -103,4 +103,5 @@ Format and lifecycle: see [0001](0001-record-architecture-decisions.md) and, for
 | [0097](0097-the-interop-pin-at-fde2947a.md) | The interoperability pin moves to upstream's fde2947a; the code citations stay at d5e6be7 | Accepted | 2026-12-14 |
 | [0098](0098-e2-taken-modulo-p.md) | The device authentication digest is taken modulo p | Accepted | 2026-12-15 |
 | [0099](0099-the-rest-of-the-hash-circuit.md) | The rest of the hash circuit: the item's blocks in `Catalogue_Hash`, a second unit, and the amendments to the catalogue | Proposed | (on acceptance) |
+| [0100](0100-the-signature-circuit.md) | The signature circuit: the P-256 catalogue, G9 to G12, and the bridge to upstream's ECDSA model | Proposed | (on acceptance) |
 | [0101](0101-the-dedicated-server-as-a-second-proving-machine.md) | The dedicated server as a second proving machine | Accepted | 2026-12-26 |
