@@ -323,6 +323,11 @@ No run depends on the connection: the laptop may sleep. The machine keeps the re
   Ligero prover on GF(2^128). Four on the server only: `Lemma_Low128_All` (92.2 s),
   `Lemma_Kara_Bit`, `Lemma_Rev_Shift` and `Place_Pads`. #298 brings them to 40 seconds or
   less; ADR 0101 gives each time.
+- **A check's time is read in its partition or in the gate, not alone.** A subprogram proved
+  alone (`prove-alone`) is proved with a smaller context, and its time does not predict the
+  gate's: `Place_Pads` of `Mdoc_Inputs` took 0.5 seconds alone and 66.9 in its unit. A check
+  is judged hardened, at 40 seconds or less, on its time in its partition
+  (`prove-partition`), and kept within the rule on its time in the gate.
 - **A check proved on one machine and not on the other** fails the gate on the machine that ran
   it. It is reported, and treated as a slow check to harden.
 - An unproved check in existing code is reported with a diagnosis before it is touched. Unproved
