@@ -41,6 +41,10 @@
 --                   (To_Canonical).
 --    From_Canonical, To_Canonical, Of_Natural : Gold, the conversions
 --                   into and out of the Montgomery form.
+--    Lemma_P2, Lemma_Half : proved ghost lemmas, two is One + One and
+--                   twice the element of Half_Limbs, (p + 1) / 2, is
+--                   One; the constants of the xor of two bits (chapter
+--                   10).
 --    Inv          : Silver only (AoRTE), plus known-answer tests
 --                   (tests/vectors/p256_inv.txt). Fermat correctness
 --                   is out of SMT reach by design decision (ADR 0016):
@@ -461,5 +465,24 @@ package P256_Field is
      Global => null,
      Post   => (Proof_Only => To_Int (Limbs (Of_Natural'Result))
                = (To_Big_Integer (X) * Two_256) mod P);
+
+   --  Two and one half, the constants of the xor of two bits over this
+   --  field (logic.h, lxor_aux): two is one plus one, and one half,
+   --  (p + 1) / 2, doubled is one. Half_Limbs is the canonical integer
+   --  of one half, Field_P256.Half's.
+   Half_Limbs : constant Limb_Array :=
+     [16#0000000000000000#, 16#0000000080000000#,
+      16#8000000000000000#, 16#7FFFFFFF80000000#];
+
+   procedure Lemma_P2 with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   => Of_Natural (2) = Add (One, One);
+
+   procedure Lemma_Half with
+     Ghost  => Proof_Only,
+     Global => null,
+     Post   => Add (From_Canonical (Half_Limbs), From_Canonical (Half_Limbs))
+               = One;
 
 end P256_Field;

@@ -334,7 +334,7 @@ alr exec -- gprbuild -P tests/longfellow_spark_tests.gpr -p
 tests/bin/p256_kat
 ```
 
-The harness reads the four files by default, or the files given on its command line. Its last lines give the checks by section, each file and, in a file with more than one kind of line, each kind, then the total:
+The harness reads the four files by default, or the files given on its command line, then checks two facts of the constant one half of `Field_P256`, defined from `Half_Limbs` (chapter 10): that it equals (p + 1) / 2 written out, and that Half + Half = One at run time. Its last lines give the checks by section, each file and, in a file with more than one kind of line, each kind, then the total:
 
 ```text
 checks by section:
@@ -347,7 +347,8 @@ checks by section:
     square: passed 44, failed 0
   tests/vectors/p256_inv.txt: passed 46, failed 0
   tests/vectors/p256_bytes.txt: passed 61, failed 0
-passed 467, failed 0
+  Field_P256 constants: passed 2, failed 0
+passed 469, failed 0
 ```
 
 The ghost model, the lemmas and the contracts that mention them are at the level `Proof_Only` and do not run in the test build; the type predicate of `Element` does, and what the harness checks of the arithmetic is its results against the vectors.

@@ -1654,4 +1654,35 @@ package body P256_Field is
       Lemma_Inj (Sub (A, B), Add (A, Neg (B)));
    end Lemma_Sub_Def;
 
+   --  2 2^256 mod p and 2 (2^256 - p) are both 2^257 - 2 p, below p.
+   procedure Lemma_P2 is
+      T : constant Big_Integer := Two_256;
+   begin
+      Lemma_Zero_One;
+      Lemma_P1;
+      pragma Assert (T - P >= 0 and then 2 * (T - P) < P);
+      Lemma_Mod_Multiple (To_Big_Integer (2) * T, 2 * (T - P), -2);
+      Lemma_Mod_Multiple ((T - P) + (T - P), 2 * (T - P), 0);
+      Lemma_Inj (Of_Natural (2), Add (One, One));
+   end Lemma_P2;
+
+   --  With X = (p + 1) / 2: 2 (X 2^256 mod p) mod p = (p + 1) 2^256
+   --  mod p = 2^256 - p, One's integer.
+   procedure Lemma_Half is
+      T : constant Big_Integer := Two_256;
+      H : constant Element := From_Canonical (Half_Limbs);
+      X : constant Big_Integer := To_Int (Half_Limbs);
+   begin
+      Lemma_Zero_One;
+      Lemma_P1;
+      Lemma_Horner (Half_Limbs);
+      pragma Assert (2 * X = P + 1);
+      pragma Assert (X * T >= 0);
+      Lemma_Mod_Add (X * T, X * T);
+      pragma Assert (X * T + X * T = (P + 1) * T);
+      pragma Assert (T - P >= 0 and then T - P < P);
+      Lemma_Mod_Multiple ((P + 1) * T, T - P, -(T + 1));
+      Lemma_Inj (Add (H, H), One);
+   end Lemma_Half;
+
 end P256_Field;
