@@ -3536,9 +3536,10 @@ package Catalogue_Hash is
                 (if Fn_Upto (Sh.Fn, Sh.Tw, Sh.Hw, Cx, All_Blocks, 0)
                  then Shape_Final (Sh, Cx));
 
-   --  The required set, run on the engine. When the run is not refused,
-   --  the records of its instances are those of Run_Shape, and Lb holds
-   --  bits 3 to 14 of the length, for a second run on the same engine.
+   --  The required set, run on the engine. The values handed out in Lb
+   --  are valid. When the run is not refused, the records of its
+   --  instances are those of Run_Shape, and Lb holds bits 3 to 14 of the
+   --  length, for a second run on the same engine.
    procedure Run
      (Cx : CE.Context;
       K  : CC.Certificate;
@@ -3553,6 +3554,7 @@ package Catalogue_Hash is
      Post   =>
        (Proof_Only =>
           CE.Engine_Ok (E, K) and then CE.Run_Ok (CE.Run, E, Cx, K)
+          and then (for all J in Lb'Range => CVG.Valid (Lb (J)))
           and then
           (if E.St = CE.Running then
              Run_Shape (Shape, Cx) and then Lengths_Are (Lb, Shape)));

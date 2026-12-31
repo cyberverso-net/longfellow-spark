@@ -1842,6 +1842,7 @@ package body Catalogue_Hash is
            Post =>
               (Proof_Only =>
                  Ok and then Wit and then Chain_Kept and then Kept (E.St'Old)
+                 and then (for all J in Lb'Range => CV.Valid (Lb (J)))
                  and then
                  (if E.St = CE.Running then
                     ST.Lb_Upto (Ends_Lg, Nb, Cx, Max_Blocks)
