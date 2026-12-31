@@ -19,9 +19,18 @@ package body Catalogue_Mso.Templates is
    procedure Place
      (Cx : CE.Context; K : CC.Certificate; X : in out Value)
    is
+      X0 : constant Value := X with Ghost => Proof_Only;
    begin
       if E.St = CE.Running and then not CV.Is_Short (X) then
          CE.Point (E, Cx, K, X);
+         if E.St = CE.Running then
+            Last_Place :=
+              (Made   => True, Pt => CE.Run.Points (CE.Run.NB),
+               Before => X0, After => X);
+         end if;
+      else
+         Last_Place :=
+           (Made => False, Pt => CE.No_Point, Before => X, After => X);
       end if;
    end Place;
 
@@ -34,27 +43,89 @@ package body Catalogue_Mso.Templates is
       I0, I1 : Natural; A, B : Bit_Vector; Leaf : Boolean;
       Eq, Lt : out Value)
    is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Ok);
       Eq0, Lt0, Eq1, Lt1, T, AXB, NA : Value;
       Im : Natural;
+      Lo : Wlt_Table := Last_Wlt with Ghost => Proof_Only;
+      C  : Wlt_Cell := No_Wlt_Cell with Ghost => Proof_Only;
    begin
       if I1 - I0 > 1 then
          Im := I0 + (I1 - I0) / 2;
          Lt_Reduce (Cx, K, I0, Im, A, B, Leaf, Eq0, Lt0);
+         Lo := Last_Wlt;
          Lt_Reduce (Cx, K, Im, I1, A, B, Leaf, Eq1, Lt1);
          Gd.Land (Cx, K, Eq1, Eq0, Eq);
+         C.TE := CE.Last_Times;
          Gd.Land (Cx, K, Eq1, Lt0, T);
+         C.TL := CE.Last_Times;
          Gd.Lor_Exclusive (Cx, K, Lt1, T, Lt);
+         C.E0 := Eq0;
+         C.L0 := Lt0;
+         C.E1 := Eq1;
+         C.L1 := Lt1;
+         C.VT := T;
+         C.Eq := Eq;
+         C.Lt := Lt;
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 Wlt_Ok (Lo, I0, Im, A, B, Cx)
+                 and then Wlt_Ok (Last_Wlt, Im, I1, A, B, Cx)));
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 Wlt_Node_Ok (C, Lo (Im) (I0), Last_Wlt (I1) (Im), Cx)));
+         Lemma_Wlt_Node (Lo, Last_Wlt, I0, Im, I1, C, A, B, Cx);
+         Last_Wlt := Wlt_Merge (Lo, Last_Wlt, I0, Im, I1, C);
+         pragma Assert
+           (Proof_Only =>
+              CV.Same_Value (Last_Wlt (I1) (I0).Eq, Eq)
+              and then CV.Same_Value (Last_Wlt (I1) (I0).Lt, Lt));
       else
          Gd.Lxor (Cx, K, A (I0), B (I0), AXB);
+         C.VX := AXB;
+         C.PL :=
+           (Made => False, Pt => CE.No_Point, Before => AXB, After => AXB);
          --  A place: the leaf, where b (i) reads a declared variable.
          if Leaf and then E.St = CE.Running
            and then Declared (B (I0), Cx.First)
          then
             CE.Point (E, Cx, K, AXB);
+            if E.St = CE.Running then
+               C.PL :=
+                 (Made   => True, Pt => CE.Run.Points (CE.Run.NB),
+                  Before => C.VX, After => AXB);
+            end if;
          end if;
+         Lemma_Place_None (C.PL, Cx);
          Gd.Lnot (Cx, K, A (I0), NA);
+         C.NA := Gd.Last_Not;
+         C.VNA := NA;
          Gd.Lnot (Cx, K, AXB, Eq);
+         C.NE := Gd.Last_Not;
          Gd.Land (Cx, K, NA, B (I0), Lt);
+         C.TL := CE.Last_Times;
+         C.Eq := Eq;
+         C.Lt := Lt;
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 Wlt_Leaf_Ok (C, A (I0), B (I0), Cx)));
+         Lemma_Wlt_Leaf (Last_Wlt, I0, C, A, B, Cx);
+         Last_Wlt := Wlt_Put (Last_Wlt, I0, I1, C);
+         pragma Assert
+           (Proof_Only =>
+              CV.Same_Value (Last_Wlt (I1) (I0).Eq, Eq)
+              and then CV.Same_Value (Last_Wlt (I1) (I0).Lt, Lt));
       end if;
    end Lt_Reduce;
 

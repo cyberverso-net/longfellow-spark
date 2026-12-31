@@ -83,6 +83,16 @@ package Catalogue_Mso.Templates is
      (for some I in 1 .. X.N =>
         (for some J in 1 .. X.T (I).M.D => X.T (I).M.V (J) >= First));
 
+   --  The records of the last place and the last comparison, which
+   --  the callers copy to their instances' records.
+   Last_Place : CE.Place_Rec :=
+     (Made => False, Pt => CE.No_Point,
+      Before | After => CV.Zero_Value)
+   with Ghost => Proof_Only;
+
+   Last_Wlt : Wlt_Table := [others => [others => No_Wlt_Cell]]
+   with Ghost => Proof_Only;
+
    --  A place a template names (ADR 0099, point 6): a binding point
    --  when the value is not a short linear form.
    procedure Place
@@ -93,7 +103,12 @@ package Catalogue_Mso.Templates is
         Post =>
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
-              and then CV.Valid (X));
+              and then CV.Valid (X)
+              and then
+              (if E.St = CE.Running then
+                 CE.Place_Ok (Last_Place, Cx)
+                 and then CV.Same_Value (Last_Place.Before, X'Old)
+                 and then CV.Same_Value (Last_Place.After, X)));
 
    --  lt_reduce, logic.h 1182 to 1197, over any width. With Leaf, the
    --  leaf a (i) + b (i) is a binding point where b (i) reads a
@@ -109,11 +124,17 @@ package Catalogue_Mso.Templates is
               and then I0 < I1
               and then I0 >= A'First and then I0 >= B'First
               and then A'Last < Natural'Last and then B'Last < Natural'Last
-              and then I1 <= A'Last + 1 and then I1 <= B'Last + 1),
+              and then I1 <= A'Last + 1 and then I1 <= B'Last + 1
+              and then I1 <= Wide_Pos'Last),
         Post =>
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
-              and then CV.Valid (Eq) and then CV.Valid (Lt)),
+              and then CV.Valid (Eq) and then CV.Valid (Lt)
+              and then
+              (if E.St = CE.Running then
+                 Wlt_Ok (Last_Wlt, I0, I1, A, B, Cx)
+                 and then CV.Same_Value (Last_Wlt (I1) (I0).Eq, Eq)
+                 and then CV.Same_Value (Last_Wlt (I1) (I0).Lt, Lt))),
         Subprogram_Variant => (Decreases => I1 - I0);
 
    --  vlt, logic.h 934 to 937: A below B, both from 0, of one width.
@@ -125,11 +146,15 @@ package Catalogue_Mso.Templates is
               Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (A)
               and then All_Valid (B)
               and then A'First = 0 and then B'First = 0
-              and then A'Last = B'Last and then A'Last < Natural'Last),
+              and then A'Last = B'Last and then A'Last < Wide_Pos'Last),
         Post =>
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
-              and then CV.Valid (R));
+              and then CV.Valid (R)
+              and then
+              (if E.St = CE.Running and then A'Length > 0 then
+                 Wlt_Ok (Last_Wlt, 0, A'Last + 1, A, B, Cx)
+                 and then CV.Same_Value (Last_Wlt (A'Last + 1) (0).Lt, R)));
 
    --  eq_reduce against the constant V, of A's width up to 8
    --  (veq, logic.h 925 to 932).

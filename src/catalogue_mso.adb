@@ -9,6 +9,7 @@ with Catalogue_Unfolding_GF2_128;
 with Circuit_Reader_GF2_128;
 with Circuit_Status;
 with Catalogue_Mso.Templates;
+with Field_GF2_128.Laws;
 
 package body Catalogue_Mso is
 
@@ -20,6 +21,398 @@ package body Catalogue_Mso is
    use type CF.Assert_Access;
    use type CF.Forms_Status;
 
+   package CU renames Catalogue_Unfolding_GF2_128;
+   use type CPG.Monomial;
+
+   -------------------------
+   -- Lemma_Same_Value_Eq --
+   -------------------------
+
+   procedure Lemma_Same_Value_Eq (A, B : CVG.Value) is
+   begin
+      for I in 1 .. A.N loop
+         Field_GF2_128.Laws.Lemma_Same (A.T (I).C, B.T (I).C);
+         pragma Loop_Invariant
+           (for all J in 1 .. I =>
+              A.T (J).M = B.T (J).M
+              and then SA.Same (A.T (J).C, B.T (J).C));
+      end loop;
+   end Lemma_Same_Value_Eq;
+
+   ---------------------------
+   -- Lemma_Same_Value_Refl --
+   ---------------------------
+
+   procedure Lemma_Same_Value_Refl (A : CVG.Value) is
+   begin
+      for I in 1 .. A.N loop
+         Field_GF2_128.Laws.Lemma_Same (A.T (I).C, A.T (I).C);
+         pragma Loop_Invariant
+           (for all J in 1 .. I => SA.Same (A.T (J).C, A.T (J).C));
+      end loop;
+   end Lemma_Same_Value_Refl;
+
+   ----------------------
+   -- Lemma_Place_None --
+   ----------------------
+
+   procedure Lemma_Place_None (Pl : CE.Place_Rec; Cx : CE.Context) is
+   begin
+      if not Pl.Made then
+         Lemma_Same_Value_Eq (Pl.After, Pl.Before);
+      end if;
+   end Lemma_Place_None;
+
+   ---------------------
+   -- Lemma_Same_Vars --
+   ---------------------
+
+   procedure Lemma_Same_Vars (Ix : CH.Bit_Vector; Pos : Natural) is
+   begin
+      for J in 0 .. 11 loop
+         Lemma_Same_Value_Eq (Ix (J), CV.Var (CH.Public_Count + Pos + J));
+         pragma Loop_Invariant
+           (for all I in 0 .. J =>
+              CV.Same_Value (Ix (I), CV.Var (CH.Public_Count + Pos + I)));
+      end loop;
+   end Lemma_Same_Vars;
+
+   --------------------
+   -- Lemma_Place_At --
+   --------------------
+
+   procedure Lemma_Place_At
+     (Pl : CE.Place_Rec; Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      if Pl.Made and then Pl.Pt.Var /= 0 then
+         CU.Lemma_Closed
+           (CV.To_P (Pl.Pt.D), Cx.Pool.all, Cx.Start.all, Cx.First, V);
+         CV.Lemma_Point_Claim
+           (Pl.Pt.Expr, Pl.Pt.Var, Pl.Pt.Ng, Pl.Pt.D, V);
+         CV.Lemma_Var (Pl.Pt.Var, V);
+         pragma Assert (CV.Same_Value (Pl.After, CV.Var (Pl.Pt.Var)));
+         CV.Lemma_EvalV_Cong (Pl.After, CV.Var (Pl.Pt.Var), V);
+         CV.Lemma_EvalV_Cong (Pl.Pt.Expr, Pl.Before, V);
+         pragma Assert
+           (SA.Same (CV.EvalV (Pl.After, V), CPG.V_At (V, Pl.Pt.Var)));
+      else
+         pragma Assert (CV.Same_Value (Pl.After, Pl.Before));
+         CV.Lemma_EvalV_Cong (Pl.After, Pl.Before, V);
+      end if;
+   end Lemma_Place_At;
+
+   ---------------------------------
+   -- The comparisons, by halves --
+   ---------------------------------
+
+   procedure Lemma_Wlt_Step
+     (Tb : Wlt_Table; I0, I1 : Wide_Pos; A, B : CH.Bit_Vector;
+      Cx : CE.Context)
+   is null;
+
+   procedure Lemma_Wlt_Hi_Cells
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+   begin
+      --  A cell at a time: row I1 of the merge is Hi's with C at column
+      --  I0, read in two steps; the columns here are above I0.
+      if J1 /= J0 + 1 then
+         declare
+            M  : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
+            Jm : constant Wide_Pos := Wmid (J0, J1);
+            S  : constant Wlt_Row := Wlt_Set (Hi (I1), I0, C);
+         begin
+            pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
+            pragma Assert (J0 /= I0 and then Jm /= I0);
+            if J1 = I1 then
+               pragma Assert
+                 (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Wlt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+               pragma Assert
+                 (Wlt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                 Cx));
+               pragma Assert
+                 (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
+               pragma Assert
+                 (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
+                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                 Cx));
+            else
+               pragma Assert
+                 (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                                 Cx));
+               pragma Assert
+                 (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                                 Cx));
+            end if;
+            pragma Assert
+              (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
+               = Wlt_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
+                              Cx));
+         end;
+      end if;
+   end Lemma_Wlt_Hi_Cells;
+
+   procedure Lemma_Wlt_Node_Cells
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+      M : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
+      S : constant Wlt_Row := Wlt_Set (Hi (I1), I0, C);
+   begin
+      --  A cell at a time, as in Lemma_Wlt_Hi_Cells: row I1 of the
+      --  merge is Hi's with C at column I0, and Im is not I0.
+      pragma Assert (Im /= I0);
+      pragma Assert
+        (Wlt_Node_Ok (M (I1) (I0), M (Im) (I0), M (I1) (Im), Cx)
+         = Wlt_Node_Ok (C, M (Im) (I0), M (I1) (Im), Cx));
+      pragma Assert
+        (Wlt_Node_Ok (C, M (Im) (I0), M (I1) (Im), Cx)
+         = Wlt_Node_Ok (C, Lo (Im) (I0), S (Im), Cx));
+      pragma Assert
+        (Wlt_Node_Ok (C, Lo (Im) (I0), S (Im), Cx)
+         = Wlt_Node_Ok (C, Lo (Im) (I0), Hi (I1) (Im), Cx));
+      Lemma_Same_Value_Refl (C.Eq);
+      Lemma_Same_Value_Refl (C.Lt);
+   end Lemma_Wlt_Node_Cells;
+
+   procedure Lemma_Wlt_Leaf
+     (Tb : Wlt_Table; I0 : Wide_Pos; C : Wlt_Cell; A, B : CH.Bit_Vector;
+      Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+   begin
+      Lemma_Wlt_Step (Wlt_Put (Tb, I0, I0 + 1, C), I0, I0 + 1, A, B, Cx);
+   end Lemma_Wlt_Leaf;
+
+   procedure Lemma_Wlt_Node
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+   begin
+      Lemma_Wlt_Lo (Lo, Hi, I0, Im, I1, C, I0, Im, A, B, Cx);
+      Lemma_Wlt_Hi (Lo, Hi, I0, Im, I1, C, Im, I1, A, B, Cx);
+      Lemma_Wlt_Node_Cells (Lo, Hi, I0, Im, I1, C, Cx);
+      Lemma_Wlt_Step (Wlt_Merge (Lo, Hi, I0, Im, I1, C), I0, I1, A, B, Cx);
+   end Lemma_Wlt_Node;
+
+   procedure Lemma_Wlt_Lo
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Wlt_Lo (Lo, Hi, I0, Im, I1, C, J0, Wmid (J0, J1), A, B, Cx);
+         Lemma_Wlt_Lo (Lo, Hi, I0, Im, I1, C, Wmid (J0, J1), J1, A, B, Cx);
+      end if;
+      Lemma_Wlt_Step (Lo, J0, J1, A, B, Cx);
+      Lemma_Wlt_Step (Wlt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
+   end Lemma_Wlt_Lo;
+
+   procedure Lemma_Wlt_Hi
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+   begin
+      if J1 /= J0 + 1 then
+         Lemma_Wlt_Hi (Lo, Hi, I0, Im, I1, C, J0, Wmid (J0, J1), A, B, Cx);
+         Lemma_Wlt_Hi (Lo, Hi, I0, Im, I1, C, Wmid (J0, J1), J1, A, B, Cx);
+      end if;
+      Lemma_Wlt_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      Lemma_Wlt_Step (Hi, J0, J1, A, B, Cx);
+      Lemma_Wlt_Step (Wlt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
+   end Lemma_Wlt_Hi;
+
+   procedure Lemma_Wlt_Split
+     (A, B : CH.Bit_Vector; I0, Im, I1 : Wide_Pos; V : SA.Element_Array)
+   is
+   begin
+      pragma Assert
+        (Weq_Of (A, B, I0, I1, V)
+         = (Weq_Of (A, B, I0, Im, V) and then Weq_Of (A, B, Im, I1, V)));
+
+      --  Below in the high half: the two halves do not agree there.
+      for K in Im .. I1 - 1 loop
+         pragma Loop_Invariant
+           (for all J in Im .. K - 1 =>
+              (if Wlt_At (A, B, J, I1, V) then
+                 not Weq_Of (A, B, Im, I1, V)
+                 and then Wlt_Of (A, B, I0, I1, V)));
+         if Wlt_At (A, B, K, I1, V) then
+            pragma Assert
+              (CH.B_Of (CV.EvalV (A (K), V))
+               /= CH.B_Of (CV.EvalV (B (K), V)));
+            pragma Assert (not Weq_Of (A, B, Im, I1, V));
+            pragma Assert (Wlt_Of (A, B, I0, I1, V));
+         end if;
+      end loop;
+
+      --  Below in the low half, the high half agreeing.
+      for K in I0 .. Im - 1 loop
+         pragma Loop_Invariant
+           (for all J in I0 .. K - 1 =>
+              (if Wlt_At (A, B, J, Im, V) and then Weq_Of (A, B, Im, I1, V)
+               then Wlt_Of (A, B, I0, I1, V)));
+         if Wlt_At (A, B, K, Im, V) and then Weq_Of (A, B, Im, I1, V) then
+            pragma Assert
+              (Weq_Of (A, B, K + 1, I1, V)
+               = (Weq_Of (A, B, K + 1, Im, V)
+                  and then Weq_Of (A, B, Im, I1, V)));
+            pragma Assert (Wlt_At (A, B, K, I1, V));
+            pragma Assert (Wlt_Of (A, B, I0, I1, V));
+         end if;
+      end loop;
+
+      --  Conversely, the witness of the whole range is in one half.
+      for K in I0 .. I1 - 1 loop
+         pragma Loop_Invariant
+           (for all J in I0 .. K - 1 =>
+              (if Wlt_At (A, B, J, I1, V) then
+                 Wlt_Of (A, B, Im, I1, V)
+                 or else (Weq_Of (A, B, Im, I1, V)
+                          and then Wlt_Of (A, B, I0, Im, V))));
+         if Wlt_At (A, B, K, I1, V) then
+            if K >= Im then
+               pragma Assert (Wlt_Of (A, B, Im, I1, V));
+            else
+               pragma Assert
+                 (Weq_Of (A, B, K + 1, I1, V)
+                  = (Weq_Of (A, B, K + 1, Im, V)
+                     and then Weq_Of (A, B, Im, I1, V)));
+               pragma Assert (Wlt_At (A, B, K, Im, V));
+               pragma Assert (Wlt_Of (A, B, I0, Im, V));
+            end if;
+         end if;
+      end loop;
+   end Lemma_Wlt_Split;
+
+   procedure Lemma_Wlt_At
+     (Tb : Wlt_Table; I0, I1 : Wide_Pos; A, B : CH.Bit_Vector;
+      Cx : CE.Context; V : SA.Element_Array)
+   is
+      C : constant Wlt_Cell := Tb (I1) (I0);
+   begin
+      if I1 = I0 + 1 then
+         CH.Lemma_Xor_At (A (I0), B (I0), C.VX, V);
+         Lemma_Place_At (C.PL, Cx, V);
+         CV.Lemma_EvalV_Cong (C.PL.Before, C.VX, V);
+         CH.Lemma_Not_At (C.NE, C.PL.After, C.Eq, V);
+         CH.Lemma_Not_At (C.NA, A (I0), C.VNA, V);
+         CH.Lemma_And_At (C.TL, C.VNA, B (I0), C.Lt, Cx, V);
+         pragma Assert
+           (Weq_Of (A, B, I0, I1, V)
+            = (CH.B_Of (CV.EvalV (A (I0), V))
+               = CH.B_Of (CV.EvalV (B (I0), V))));
+         pragma Assert (Weq_Of (A, B, I1, I1, V));
+         pragma Assert
+           (Wlt_At (A, B, I0, I1, V)
+            = (not CH.B_Of (CV.EvalV (A (I0), V))
+               and then CH.B_Of (CV.EvalV (B (I0), V))));
+         pragma Assert
+           (Wlt_Of (A, B, I0, I1, V) = Wlt_At (A, B, I0, I1, V));
+      else
+         declare
+            Im : constant Wide_Pos := Wmid (I0, I1);
+         begin
+            Lemma_Wlt_At (Tb, I0, Im, A, B, Cx, V);
+            Lemma_Wlt_At (Tb, Im, I1, A, B, Cx, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).Eq, C.E0, V);
+            CV.Lemma_EvalV_Cong (Tb (Im) (I0).Lt, C.L0, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).Eq, C.E1, V);
+            CV.Lemma_EvalV_Cong (Tb (I1) (Im).Lt, C.L1, V);
+            CH.Lemma_And_At (C.TE, C.E1, C.E0, C.Eq, Cx, V);
+            CH.Lemma_And_At (C.TL, C.E1, C.L0, C.VT, Cx, V);
+            CH.Lemma_Xor_At (C.L1, C.VT, C.Lt, V);
+            Lemma_Wlt_Split (A, B, I0, Im, I1, V);
+         end;
+      end if;
+   end Lemma_Wlt_At;
+
    ---------
    -- Run --
    ---------
@@ -30,12 +423,15 @@ package body Catalogue_Mso is
       E  : in out CE.Engine;
       Lb : CH.Len_Values)
    is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Index_Ok);
       package T is new Catalogue_Mso.Templates (E);
       package Gd renames T.Gd;
 
       subtype Value is CV.Value;
       subtype Len_Bits is T.Len_Bits;
       subtype Byte_Bits is T.Byte_Bits;
+      use type CH.Bit_Vector;
       use type T.Table_Ptr;
       use type T.Vector_Ptr;
 
@@ -97,43 +493,113 @@ package body Catalogue_Mso is
 
       --  check_index, 316 to 320, with extract_vind, 299 to 312, of Lb.
       --  Its assertions of the length's bits 0 to 2 and 15 to 63 are
-      --  those of the first run's clause Length, not made again.
-      procedure Check_Index (Index : Len_Bits)
+      --  those of the first run's clause Length, not made again. The
+      --  record of site S is stored in Shape; the others are kept.
+      procedure Check_Index (S : Index_Site; Index : Len_Bits)
       with Pre  =>
              (Proof_Only =>
                 T.Ok (Cx, K) and then T.Wit (Cx, K)
                 and then T.All_Valid (Index)
-                and then (for all J in Lb'Range => CV.Valid (Lb (J)))),
+                and then Index = Ind (Index_Pos (S))
+                and then (for all J in Lb'Range => CV.Valid (Lb (J)))
+                and then
+                (if E.St = CE.Running then CH.Lengths_Are (Lb, CH.Shape))),
            Post =>
              (Proof_Only =>
                 T.Ok (Cx, K) and then T.Wit (Cx, K)
-                and then T.Kept (E.St'Old))
+                and then T.Kept (E.St'Old)
+                and then
+                (for all S2 in Index_Site =>
+                   (if S2 /= S
+                      and then Index_Ok
+                                 (Shape.Ix'Old (S2), Index_Pos (S2),
+                                  CH.Shape, Cx)
+                    then
+                      Index_Ok
+                        (Shape.Ix (S2), Index_Pos (S2), CH.Shape, Cx)))
+                and then
+                (if E.St = CE.Running then
+                   Index_Ok (Shape.Ix (S), Index_Pos (S), CH.Shape, Cx)))
       is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CH.Is_Bit_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CH.A1_Ok);
          Mid : Len_Bits := [others => CV.Zero_Value];
          R   : Value;
          X   : Value;
+         Rc  : Index_Rec := No_Index_Rec with Ghost => Proof_Only;
       begin
+         Rc.Ix := Index;
          for J in Len_Bits'Range loop
             Gd.Assert_Is_Bit (Cx, K, Index (J));
+            Rc.Bt (J) := Gd.Bit_Done;
             pragma Loop_Invariant
               (Proof_Only =>
                  T.Ok (Cx, K) and then T.Wit (Cx, K)
-                 and then T.Kept (E.St'Loop_Entry));
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then Rc.Ix = Index
+                 and then
+                 (if E.St = CE.Running then
+                    CH.Lengths_Are (Lb, CH.Shape)
+                    and then
+                    (for all I in 0 .. J =>
+                       CV.Same_Value (Rc.Bt (I).V, Index (I))
+                       and then CH.Is_Bit_Ok (Rc.Bt (I), Cx))));
          end loop;
          --  A place: each of the twelve length bits, where it is read.
          for J in Len_Bits'Range loop
             X := Lb (J + 3);
             T.Place (Cx, K, X);
+            Rc.Pl (J) := T.Last_Place;
             Mid (J) := X;
+            if E.St = CE.Running then
+               CV.Lemma_Same_Value_Trans
+                 (Rc.Pl (J).Before, Lb (J + 3),
+                  CH.Shape.Lg.Ln (CH.Max_Blocks - 1, J + 3).S);
+            end if;
             pragma Loop_Invariant
               (Proof_Only =>
                  T.Ok (Cx, K) and then T.Wit (Cx, K)
                  and then T.Kept (E.St'Loop_Entry)
-                 and then T.All_Valid (Mid));
+                 and then T.All_Valid (Mid)
+                 and then Rc.Ix = Index
+                 and then
+                 (if E.St = CE.Running then
+                    CH.Lengths_Are (Lb, CH.Shape)
+                    and then
+                    (for all I in Ix_Bit =>
+                       CV.Same_Value (Rc.Bt (I).V, Index (I))
+                       and then CH.Is_Bit_Ok (Rc.Bt (I), Cx))
+                    and then
+                    (for all I in 0 .. J =>
+                       CV.Same_Value
+                         (Rc.Pl (I).Before,
+                          CH.Shape.Lg.Ln (CH.Max_Blocks - 1, I + 3).S)
+                       and then CE.Place_Ok (Rc.Pl (I), Cx)
+                       and then CV.Same_Value (Rc.Pl (I).After, Mid (I)))));
          end loop;
          --  A place: the comparison's leaf.
          T.Vlt (Cx, K, Index, Mid, True, R);
+         Rc.Mid := Mid;
+         Rc.Tb := T.Last_Wlt;
+         Rc.R := R;
          Gd.Assert1 (Cx, K, R);
+         Rc.A1 := Gd.Last_A1;
+         Shape.Ix (S) := Rc;
+         Lemma_Same_Vars (Rc.Ix, Index_Pos (S));
+         pragma Assert
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 (for all J in Ix_Bit =>
+                    CV.Same_Value
+                      (Rc.Ix (J),
+                       CV.Var (CH.Public_Count + Index_Pos (S) + J)))
+                 and then Wlt_Ok (Rc.Tb, 0, 12, Rc.Ix, Rc.Mid, Cx)));
       end Check_Index;
 
       --  Memcmp::leq, memcmp.h 48 to 54, of twenty bytes each, A from
@@ -612,6 +1078,8 @@ package body Catalogue_Mso is
       Index      : Len_Bits;
       Tags       : constant array (0 .. 2) of Natural :=
         [CH.W_E, W_Dpk_X, W_Dpk_Y];
+      --  The status after the five check_index.
+      Ix_St      : CE.Status := E.St with Ghost => Proof_Only;
    begin
       for I in 0 .. 19 loop
          Now (I) := Byte_At (X_Now + 8 * I);
@@ -619,7 +1087,7 @@ package body Catalogue_Mso is
 
       --  validFrom, 202 to 208.
       Index := Ind (CH.W_Valid_From);
-      Check_Index (Index);
+      Check_Index (0, Index);
       T.Shift (Cx, K, Index, 12 + 20, Mso_First, Mso_Count, Cb);
       T.Assert_Bytes_At
         (Cx, K, Cb.all, 0,
@@ -630,7 +1098,12 @@ package body Catalogue_Mso is
 
       --  validUntil, 210 to 216.
       Index := Ind (W_Valid_Until);
-      Check_Index (Index);
+      Check_Index (1, Index);
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = CE.Running then
+              Index_Ok (Shape.Ix (0), Index_Pos (0), CH.Shape, Cx)
+              and then Index_Ok (Shape.Ix (1), Index_Pos (1), CH.Shape, Cx)));
       T.Shift (Cx, K, Index, 13 + 20, Mso_First, Mso_Count, Cb);
       T.Assert_Bytes_At
         (Cx, K, Cb.all, 0,
@@ -641,7 +1114,13 @@ package body Catalogue_Mso is
 
       --  deviceKeyInfo, 218 to 227.
       Index := Ind (W_Device_Key);
-      Check_Index (Index);
+      Check_Index (2, Index);
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = CE.Running then
+              Index_Ok (Shape.Ix (0), Index_Pos (0), CH.Shape, Cx)
+              and then Index_Ok (Shape.Ix (1), Index_Pos (1), CH.Shape, Cx)
+              and then Index_Ok (Shape.Ix (2), Index_Pos (2), CH.Shape, Cx)));
       T.Shift (Cx, K, Index, 33 + 3 + 32 + 32, Mso_First, Mso_Count, Cb);
       T.Assert_Bytes_At
         (Cx, K, Cb.all, 0,
@@ -657,7 +1136,14 @@ package body Catalogue_Mso is
 
       --  valueDigests, 229 to 234.
       Index := Ind (W_Value_Digests);
-      Check_Index (Index);
+      Check_Index (3, Index);
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = CE.Running then
+              Index_Ok (Shape.Ix (0), Index_Pos (0), CH.Shape, Cx)
+              and then Index_Ok (Shape.Ix (1), Index_Pos (1), CH.Shape, Cx)
+              and then Index_Ok (Shape.Ix (2), Index_Pos (2), CH.Shape, Cx)
+              and then Index_Ok (Shape.Ix (3), Index_Pos (3), CH.Shape, Cx)));
       T.Shift (Cx, K, Index, 13, Mso_First, Mso_Count, Cb);
       T.Assert_Bytes_At
         (Cx, K, Cb.all, 0,
@@ -667,7 +1153,11 @@ package body Catalogue_Mso is
 
       --  The item's digest in the MSO, 258 to 276.
       Index := Ind (CH.W_Digest_Index);
-      Check_Index (Index);
+      Check_Index (4, Index);
+      Ix_St := E.St;
+      pragma Assert
+        (Proof_Only =>
+           (if Ix_St = CE.Running then Shape_Index (Shape, CH.Shape, Cx)));
       T.Shift (Cx, K, Index, 2 + 32, Mso_First, Mso_Count, Cb);
       T.Assert_Bytes_At (Cx, K, Cb.all, 0, [16#58#, 16#20#]);
       for J in 0 .. 255 loop
@@ -711,6 +1201,8 @@ package body Catalogue_Mso is
               and then T.Kept (E.St'Loop_Entry));
       end loop;
 
+      pragma Assert
+        (Proof_Only => (if E.St = CE.Running then Ix_St = CE.Running));
       Free (Now);
       Free (Mm);
       Free (Salted_Len);
@@ -765,7 +1257,8 @@ package body Catalogue_Mso is
       St : out CH.Status)
    with
      Global =>
-       (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, CH.Shape)),
+       (In_Out => (CE.Run, CE.Last_Times, CE.Last_Assert, CH.Shape,
+                   Shape)),
      Pre    =>
        (Runtime    =>
           PC.Indices_Ok (P) and then PC.Layers_Ok (P)
