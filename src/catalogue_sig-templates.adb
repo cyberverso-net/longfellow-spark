@@ -292,4 +292,88 @@ package body Catalogue_Sig.Templates is
       Lt_Reduce (Cx, K, 0, A'Length, A, B, Eq, R);
    end Vlt;
 
+   procedure Par_Leaf
+     (Cx : CE.Context; K : CC.Certificate; X : CN.Value; R : out CN.Value)
+   is
+      C : constant PC.Par_Cell := PC.Make_Leaf (Widen (X))
+      with Ghost => Proof_Only;
+   begin
+      R := X;
+      PC.Lemma_Make_Leaf (Widen (X), X);
+      Last_Par_Cell := C;
+   end Par_Leaf;
+
+   procedure Par_Node
+     (Cx : CE.Context; K : CC.Certificate;
+      R0, R1 : CN.Value; R : out CN.Value)
+   is
+      W0 : constant Value := Widen (R0);
+      W1 : constant Value := Widen (R1);
+      Q  : Value;
+      Xr : Xor_Rec := No_Xor with Ghost => Proof_Only;
+      C  : PC.Par_Cell := PC.No_Par_Cell with Ghost => Proof_Only;
+   begin
+      Lxor (Cx, K, W0, W1, Q);
+      Xr := Last_Xor;
+      C := PC.Make_Node (Xr, W0, W1, Q);
+      if E.St = CE.Running then
+         PC.Lemma_Make_Node (Xr, W0, W1, Q, Cx);
+      end if;
+      Narrow (Cx, K, Q, R);
+      if E.St = CE.Running then
+         CV.Lemma_Same_Value_Trans (PC.R (C), Q, Widen (R));
+      end if;
+      Last_Par_Cell := C;
+   end Par_Node;
+
+   procedure Par_Reduce
+     (Cx : CE.Context; K : CC.Certificate;
+      I0, I1 : Natural; A : Bit_Vector; R : out CN.Value)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Par_Ok);
+      R0, R1 : CN.Value;
+      Im : Natural;
+      Lo : Par_Table := Last_Par with Ghost => Proof_Only;
+      C  : PC.Par_Cell := PC.No_Par_Cell with Ghost => Proof_Only;
+   begin
+      if I1 - I0 > 1 then
+         Im := I0 + (I1 - I0) / 2;
+         Par_Reduce (Cx, K, I0, Im, A, R0);
+         Lo := Last_Par;
+         Par_Reduce (Cx, K, Im, I1, A, R1);
+         Par_Node (Cx, K, R0, R1, R);
+         C := Last_Par_Cell;
+         if E.St = CE.Running then
+            PC.Lemma_Node_Cong
+              (C, Widen (R0), Widen (R1),
+               PC.R (Lo (Im) (I0)), PC.R (Last_Par (I1) (Im)), Cx);
+            pragma Assert
+              (Par_Node_Ok (C, Lo (Im) (I0), Last_Par (I1) (Im), Cx));
+         end if;
+         Lemma_Par_Node (Lo, Last_Par, I0, Im, I1, C, A, Cx);
+         Last_Par := Par_Merge (Lo, Last_Par, I0, Im, I1, C);
+      else
+         Par_Leaf (Cx, K, A (I0), R);
+         C := Last_Par_Cell;
+         Lemma_Par_Leaf (Last_Par, I0, C, A, Cx);
+         Last_Par := Par_Put (Last_Par, I0, I1, C);
+      end if;
+      if E.St = CE.Running then
+         CV.Lemma_Same_Value_Trans
+           (PC.R (Last_Par (I1) (I0)), PC.R (C), Widen (R));
+      end if;
+   end Par_Reduce;
+
+   procedure Parity
+     (Cx : CE.Context; K : CC.Certificate; A : Bit_Vector; R : out CN.Value)
+   is
+   begin
+      if A'Length = 0 then
+         R := CN.Zero_Value;
+      else
+         Par_Reduce (Cx, K, 0, A'Length, A, R);
+      end if;
+   end Parity;
+
 end Catalogue_Sig.Templates;

@@ -19,6 +19,7 @@
 pragma SPARK_Mode (On);
 
 with Catalogue_Sig.Lt_Cells;
+with Catalogue_Sig.Par_Cells;
 with Catalogue_Sig.Compare;
 
 generic
@@ -28,6 +29,7 @@ package Catalogue_Sig.Templates is
 
    use Catalogue_Sig.Compare;
    package LC renames Catalogue_Sig.Lt_Cells;
+   package PC renames Catalogue_Sig.Par_Cells;
 
    subtype Value is CV.Value;
 
@@ -62,6 +64,12 @@ package Catalogue_Sig.Templates is
    Last_Lt   : Lt_Table := [others => [others => LC.No_Lt_Cell]]
    with Ghost => Proof_Only;
    Last_Cell : LC.Lt_Cell := LC.No_Lt_Cell with Ghost => Proof_Only;
+
+   --  The record of the last parity, and the cell of its last leaf or
+   --  node.
+   Last_Par      : Par_Table := [others => [others => PC.No_Par_Cell]]
+   with Ghost => Proof_Only;
+   Last_Par_Cell : PC.Par_Cell := PC.No_Par_Cell with Ghost => Proof_Only;
 
    function Const (C : Element) return Value is (CV.Const (C))
    with Post => CV.Valid (Const'Result);
@@ -366,6 +374,83 @@ package Catalogue_Sig.Templates is
               (if E.St = CE.Running then
                  Lt_Ok (Last_Lt, 0, A'Length, A, B, Cx)
                  and then CV.Same_Value (LC.Lt (Last_Lt (A'Length) (0)),
+                                         Widen (R))));
+
+   --  A leaf of parity, 1203 to 1204: the bit itself, no gate; its cell
+   --  in Last_Par_Cell.
+   procedure Par_Leaf
+     (Cx : CE.Context; K : CC.Certificate; X : CN.Value; R : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CN.Valid (X)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (R)
+              and then
+              (if E.St = CE.Running then
+                 Par_Leaf_Ok (Last_Par_Cell, X)
+                 and then CV.Same_Value (PC.R (Last_Par_Cell), Widen (R))));
+
+   --  A node of parity, 1205 to 1209: the xor of the results of its low
+   --  half (R0) and its high half (R1); its cell in Last_Par_Cell.
+   procedure Par_Node
+     (Cx : CE.Context; K : CC.Certificate;
+      R0, R1 : CN.Value; R : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CN.Valid (R0)
+              and then CN.Valid (R1)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (R)
+              and then
+              (if E.St = CE.Running then
+                 PC.Node_Ok (Last_Par_Cell, Widen (R0), Widen (R1), Cx)
+                 and then CV.Same_Value (PC.R (Last_Par_Cell), Widen (R))));
+
+   --  parity, 1200 to 1211, on a range that is not empty: the parity of
+   --  A from I0 to I1 - 1.
+   procedure Par_Reduce
+     (Cx : CE.Context; K : CC.Certificate;
+      I0, I1 : Natural; A : Bit_Vector; R : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (A)
+              and then I0 < I1
+              and then A'Last < Natural'Last
+              and then I0 >= A'First
+              and then I1 <= A'Last + 1
+              and then I1 <= Red_Pos'Last),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (R)
+              and then
+              (if E.St = CE.Running then
+                 Par_Ok (Last_Par, I0, I1, A, Cx)
+                 and then CV.Same_Value (PC.R (Last_Par (I1) (I0)),
+                                         Widen (R)))),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  parity of A, on 0 to 256 bits: bit (0), the constant 0, when there
+   --  are none, 1201 to 1202.
+   procedure Parity
+     (Cx : CE.Context; K : CC.Certificate; A : Bit_Vector; R : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (A)
+              and then A'First = 0 and then A'Last < Red_Pos'Last),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (R)
+              and then
+              (if A'Length = 0 then CN.Same_Value (R, CN.Zero_Value)
+               elsif E.St = CE.Running then
+                 Par_Ok (Last_Par, 0, A'Length, A, Cx)
+                 and then CV.Same_Value (PC.R (Last_Par (A'Length) (0)),
                                          Widen (R))));
 
 end Catalogue_Sig.Templates;
