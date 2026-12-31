@@ -376,4 +376,65 @@ package body Catalogue_Sig.Templates is
       end if;
    end Parity;
 
+   procedure Pluck_Powers
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value; Y2, Y3 : out Value)
+   is
+      T2, T3 : CE.Times_Rec := CE.No_Times with Ghost => Proof_Only;
+   begin
+      Times (Cx, K, X, X, Y2, [True, True, True]);
+      T2 := CE.Last_Times;
+      Times (Cx, K, Y2, X, Y3, [True, True, False]);
+      T3 := CE.Last_Times;
+      Last_Pow := PK.Make_Pow (T2, T3, Y2, Y3);
+      if E.St = CE.Running then
+         PK.Lemma_Make_Pow (T2, T3, Y2, Y3, X, Cx);
+      end if;
+   end Pluck_Powers;
+
+   procedure Pluck_Row
+     (Cx : CE.Context; K : CC.Certificate;
+      Co : Pluck_Coefs; X, Y2, Y3 : Value; B : out CN.Value)
+   is
+      Sc, Acc : PK.Terms := [others => CV.Zero_Value]
+      with Ghost => Proof_Only;
+      S0, S1, S2, S3, A0, A1, A2, A3 : Value;
+   begin
+      Scale (Cx, K, Co (0), Const (SA.One), S0);
+      Add (Cx, K, Const (SA.Zero), S0, A0);
+      Scale (Cx, K, Co (1), X, S1);
+      Add (Cx, K, A0, S1, A1);
+      Scale (Cx, K, Co (2), Y2, S2);
+      Add (Cx, K, A1, S2, A2);
+      Scale (Cx, K, Co (3), Y3, S3);
+      Add (Cx, K, A2, S3, A3);
+      Assert_Is_Bit (Cx, K, A3);
+      Sc := [S0, S1, S2, S3];
+      Acc := [A0, A1, A2, A3];
+      Last_Row := PK.Make_Row (Sc, Acc, Last_Bit);
+      if E.St = CE.Running then
+         PK.Lemma_Make_Row (Sc, Acc, Last_Bit, Co, X, Y2, Y3, Cx);
+      end if;
+      Narrow (Cx, K, A3, B);
+      if E.St = CE.Running then
+         CV.Lemma_Same_Value_Trans (PK.R (Last_Row), A3, Widen (B));
+      end if;
+   end Pluck_Row;
+
+   procedure Pluck
+     (Cx : CE.Context; K : CC.Certificate;
+      Co : Pluck_Table; X : Value; B0, B1 : out CN.Value)
+   is
+      Y2, Y3 : Value;
+      R0     : PK.Row_Cell := PK.No_Row_Cell with Ghost => Proof_Only;
+   begin
+      Pluck_Powers (Cx, K, X, Y2, Y3);
+      Last_Y2 := Y2;
+      Last_Y3 := Y3;
+      Pluck_Row (Cx, K, Co (0), X, Y2, Y3, B0);
+      R0 := Last_Row;
+      Pluck_Row (Cx, K, Co (1), X, Y2, Y3, B1);
+      Last_Rows := [R0, Last_Row];
+   end Pluck;
+
 end Catalogue_Sig.Templates;

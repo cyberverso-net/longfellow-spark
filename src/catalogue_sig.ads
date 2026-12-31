@@ -367,6 +367,13 @@ package Catalogue_Sig is
                 and then SA.Same (SA."*" (CV.EvalV (X, V), CV.EvalV (X, V)),
                                   CV.EvalV (X, V));
 
+   --  The coefficients of the plucker's polynomial of one bit, of x^0
+   --  to x^3 (bit_plucker.h 131 to 137, a Poly of 4 coefficients), and
+   --  those of the plucker of two bits.
+   subtype Pow_Index is Natural range 0 .. 3;
+   type Pluck_Coefs is array (Pow_Index) of Element;
+   type Pluck_Table is array (0 .. 1) of Pluck_Coefs;
+
    --  The pilot's instance of the templates: one xor of two bits, then
    --  the assertion that they are equal (assert_eq_bit's form,
    --  lxor then assert0), on the run's engine.

@@ -20,6 +20,7 @@ pragma SPARK_Mode (On);
 
 with Catalogue_Sig.Lt_Cells;
 with Catalogue_Sig.Par_Cells;
+with Catalogue_Sig.Pluck_Cells;
 with Catalogue_Sig.Compare;
 
 generic
@@ -30,6 +31,7 @@ package Catalogue_Sig.Templates is
    use Catalogue_Sig.Compare;
    package LC renames Catalogue_Sig.Lt_Cells;
    package PC renames Catalogue_Sig.Par_Cells;
+   package PK renames Catalogue_Sig.Pluck_Cells;
 
    subtype Value is CV.Value;
 
@@ -70,6 +72,15 @@ package Catalogue_Sig.Templates is
    Last_Par      : Par_Table := [others => [others => PC.No_Par_Cell]]
    with Ghost => Proof_Only;
    Last_Par_Cell : PC.Par_Cell := PC.No_Par_Cell with Ghost => Proof_Only;
+
+   --  The records of the last plucker: its powers, the values the rows
+   --  read as x^2 and x^3, the rows of its two bits, and the last row.
+   Last_Pow  : PK.Pow_Cell := PK.No_Pow_Cell with Ghost => Proof_Only;
+   Last_Y2   : CV.Value := CV.Zero_Value with Ghost => Proof_Only;
+   Last_Y3   : CV.Value := CV.Zero_Value with Ghost => Proof_Only;
+   Last_Rows : PK.Row_Pair := [others => PK.No_Row_Cell]
+   with Ghost => Proof_Only;
+   Last_Row  : PK.Row_Cell := PK.No_Row_Cell with Ghost => Proof_Only;
 
    function Const (C : Element) return Value is (CV.Const (C))
    with Post => CV.Valid (Const'Result);
@@ -452,5 +463,68 @@ package Catalogue_Sig.Templates is
                  Par_Ok (Last_Par, 0, A'Length, A, Cx)
                  and then CV.Same_Value (PC.R (Last_Par (A'Length) (0)),
                                          Widen (R))));
+
+   --  powers_of_x for 4 powers, polynomial.h 36 to 50: x^2 = x x and
+   --  x^3 = x^2 x. Only x and x^2 are binding points (block 5's
+   --  BOUND_POWERS rule): x^3 is not a wire.
+   procedure Pluck_Powers
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value; Y2, Y3 : out Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (X)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CV.Valid (Y2) and then CV.Valid (Y3)
+              and then
+              (if E.St = CE.Running then
+                 PK.Pow_Ok (Last_Pow, X, Cx)
+                 and then CV.Same_Value (PK.X2 (Last_Pow), Y2)
+                 and then CV.Same_Value (PK.X3 (Last_Pow), Y3)));
+
+   --  One bit, bit_plucker.h 146 to 148: v = P.eval (Co, x), from zero
+   --  adding Co (I) x^I (polynomial.h 54 to 67), then assert_is_bit (v);
+   --  B is v, narrow.
+   procedure Pluck_Row
+     (Cx : CE.Context; K : CC.Certificate;
+      Co : Pluck_Coefs; X, Y2, Y3 : Value; B : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (X)
+              and then CV.Valid (Y2) and then CV.Valid (Y3)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (B)
+              and then
+              (if E.St = CE.Running then
+                 PK.Row_Ok (Last_Row, Co, X, Y2, Y3, Cx)
+                 and then CV.Same_Value (PK.R (Last_Row), Widen (B))));
+
+   --  pluck, bit_plucker.h 140 to 152, of two bits: the bits B0 and B1
+   --  of the packed element X, with the polynomials Co (0) and Co (1).
+   procedure Pluck
+     (Cx : CE.Context; K : CC.Certificate;
+      Co : Pluck_Table; X : Value; B0, B1 : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (X)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (B0) and then CN.Valid (B1)
+              and then
+              (if E.St = CE.Running then
+                 PK.Pow_Ok (Last_Pow, X, Cx)
+                 and then CV.Same_Value (PK.X2 (Last_Pow), Last_Y2)
+                 and then CV.Same_Value (PK.X3 (Last_Pow), Last_Y3)
+                 and then PK.Row_Ok (Last_Rows (0), Co (0), X, Last_Y2,
+                                     Last_Y3, Cx)
+                 and then CV.Same_Value (PK.R (Last_Rows (0)), Widen (B0))
+                 and then PK.Row_Ok (Last_Rows (1), Co (1), X, Last_Y2,
+                                     Last_Y3, Cx)
+                 and then CV.Same_Value (PK.R (Last_Rows (1)),
+                                         Widen (B1))));
 
 end Catalogue_Sig.Templates;
