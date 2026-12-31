@@ -162,7 +162,21 @@ package body Catalogue_Mso is
             for J in Byte_Bits'Range loop
                Ra (8 * (19 - I) + J) := Ta (Fa + I) (J);
                Rb (8 * (19 - I) + J) := Tb (Fb + I) (J);
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    Ra /= null and then Ra'First = 0 and then Ra'Last = 159
+                    and then Rb /= null and then Rb'First = 0
+                    and then Rb'Last = 159
+                    and then T.All_Valid (Ra.all)
+                    and then T.All_Valid (Rb.all));
             end loop;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ra /= null and then Ra'First = 0 and then Ra'Last = 159
+                 and then Rb /= null and then Rb'First = 0
+                 and then Rb'Last = 159
+                 and then T.All_Valid (Ra.all)
+                 and then T.All_Valid (Rb.all));
          end loop;
          T.Vlt (Cx, K, Rb.all, Ra.all, False, R);
          Gd.Lnot (Cx, K, R, N);
