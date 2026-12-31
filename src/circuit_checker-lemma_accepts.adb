@@ -105,6 +105,26 @@ is
       end case;
    end Lemma_Div;
 
+   --  The last step of Lemma_Row, by the ring laws alone, in a context
+   --  that holds only its four facts: if the sum to pair Q is the sum
+   --  to Q - 1 plus pair Q, the sum to Q - 1 is s0 + a e, pair Q is
+   --  a (c0 v0), and the meaning to Q0 is e + c0 v0, then the sum to
+   --  pair Q is s0 + a times that meaning.
+   procedure Lemma_Row_Step
+     (Sum_Q, Sum_Q1, Pair_Q, S0, A, E, Cv, Mean_Q0 : Element)
+   with Ghost => Proof_Only,
+        Pre  => Same (Sum_Q, Sum_Q1 + Pair_Q)
+                and then Same (Sum_Q1, S0 + A * E)
+                and then Same (Pair_Q, A * Cv)
+                and then Same (Mean_Q0, E + Cv),
+        Post => Same (Sum_Q, S0 + A * Mean_Q0)
+   is
+   begin
+      --  a (e + c0 v0) = a e + a (c0 v0), and the sums reassociate.
+      SA.Lemma_Mul_Distrib (A, E, Cv);
+      SA.Lemma_Add_Assoc (S0, A * E, A * Cv);
+   end Lemma_Row_Step;
+
    --  The pairs of row I (entry I of meaning (h1)), up to column Q0 of
    --  meaning (h0), added to the rows before.
    procedure Lemma_Row
@@ -131,8 +151,17 @@ is
       S0 : constant Element := Pairs_Sum (R, CR, X, Tm, (I - 1) * N0);
    begin
       if Q0 = 0 then
+         --  No pair yet: the meaning to 0 is zero, and s0 + a 0 = s0.
+         pragma Assert
+           (Same (Eval_Meaning (Shape_At (R, Tm.H0), Coefs_At (CR, Tm.H0),
+                                X, 0),
+                  Zero));
          SA.RL.Lemma_Mul_Zero (A);
          SA.Lemma_Add_Zero (S0);
+         pragma Assert
+           (Same (Pairs_Sum (R, CR, X, Tm, (I - 1) * N0),
+                  S0 + A * Eval_Meaning (Shape_At (R, Tm.H0),
+                                         Coefs_At (CR, Tm.H0), X, 0)));
       else
          Lemma_Row (R, CR, X, Tm, I, Q0 - 1);
          declare
@@ -168,12 +197,30 @@ is
                V_At (X, Shape_At (R, Tm.H1).V (I)), V0,
                Pair_Mono (R, Tm, Q), X,
                Shape_At (R, Tm.H1).V (I), Shape_At (R, Tm.H0).V (Q0));
-            --  A (E + c0 v0) = A E + A (c0 v0).
-            SA.Lemma_Mul_Distrib (A, E, C0 * V0);
-            SA.Lemma_Add_Assoc (S0, A * E, A * (C0 * V0));
-            SA.Lemma_Mul_Assoc (Tm.K, Coefs_At (CR, Tm.H1) (I)
-                                      * V_At (X, Shape_At (R, Tm.H1).V (I)),
-                                C0 * V0);
+            --  Pair Q is A (c0 v0), and the sum to Q - 1 is the
+            --  induction's; the ring laws then close the step, in
+            --  Lemma_Row_Step's small context.
+            pragma Assert
+              (Same (Pair_Coef (R, CR, Tm, Q) * MV (X, Pair_Mono (R, Tm, Q)),
+                     A * (C0 * V0)));
+            pragma Assert
+              (Same (Pairs_Sum (R, CR, X, Tm, Q - 1), S0 + A * E));
+            Lemma_Row_Step
+              (Sum_Q   => Pairs_Sum (R, CR, X, Tm, Q),
+               Sum_Q1  => Pairs_Sum (R, CR, X, Tm, Q - 1),
+               Pair_Q  => Pair_Coef (R, CR, Tm, Q)
+                          * MV (X, Pair_Mono (R, Tm, Q)),
+               S0      => S0,
+               A       => A,
+               E       => E,
+               Cv      => C0 * V0,
+               Mean_Q0 => Eval_Meaning (Shape_At (R, Tm.H0),
+                                        Coefs_At (CR, Tm.H0), X, Q0));
+            --  The postcondition, in the names of this branch.
+            pragma Assert
+              (Same (Pairs_Sum (R, CR, X, Tm, Q),
+                     S0 + A * Eval_Meaning (Shape_At (R, Tm.H0),
+                                            Coefs_At (CR, Tm.H0), X, Q0)));
          end;
       end if;
    end Lemma_Row;

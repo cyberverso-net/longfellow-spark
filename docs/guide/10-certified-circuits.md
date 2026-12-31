@@ -386,7 +386,7 @@ cd lean && lake env leanchecker --fresh LongfellowSpark
 
 ## 3. The circuit checker
 
-Block 3 (#170) adds the core of the checker: the certificate and its reader, the walk over a circuit, and the theorem of the walk. The record is [ADR 0093](../adr/0093-the-checker-model.md). The checker is generic over the field, as the protocol code is (chapter 3), and instantiated for GF(2^128), the hash circuit's field; the instance for P-256 comes with the signature circuit.
+Block 3 (#170) adds the core of the checker: the certificate and its reader, the walk over a circuit, and the theorem of the walk. The record is [ADR 0093](../adr/0093-the-checker-model.md). The checker is generic over the field, as the protocol code is (chapter 3), and instantiated for GF(2^128), the hash circuit's field. Its instances over P-256, for the signature circuit, are in Section 4.4.
 
 The question the checker answers is the one this chapter's relations need: what does a circuit file compute? A proof the verifier accepts says that the prover holds wires on which the circuit's outputs are zero (chapter 3), but the file itself is a list of terms, millions of them, written by upstream's generator. The checker reads that list and states, for every wire, a polynomial identity that holds whenever the evaluation succeeds. These identities are the circuit's facts. The later blocks match them against the gadgets of Section 2 and the clauses of Section 1.
 
@@ -828,6 +828,73 @@ In all, 2,130 checks, 1,931 discharged by the provers. The flow analysis prints 
 **Which prover proves what.** In the end of `Catalogue_Hash.Run`, where the context of the proof is largest, only CVC5 proves anything: Z3 runs out of memory and Alt-Ergo out of time on every goal. Four checks took more than 100 seconds of CVC5's processor time in the block's runs, where a prover is stopped at 241 ([B9.5 of the primer](00-primer-spark.md#b95-a-slower-machine)): two in `Run` (the precondition of `Transform` and an invariant of the loop over the bits of the message) and two in `Lemma_Add_Node_Cells`. Their proofs were split into smaller steps (procedures of their own for the bytes of the message and for the records of the state before each block, and lemmas for the cells of a node), each proved in a smaller context; after the split, no check of `Run` takes more than 65 seconds. The checks above 70 seconds that remained in the partition were split at the move of the templates (#261); in that change's gate the slowest check of the two partitions took 56 seconds. Two loops of `Tail.Lemma_Find_Len`, whose invariants only Alt-Ergo proved, one of them among the slowest, were split the same way. They rest on CVC5, so they are the first to watch at a change of toolchain.
 
 **A cut after the loop of the blocks.** A prover proves one check at a time, from everything it knows at that point of the program: the precondition, the facts of every statement before, the invariants of the loops it has left. At the end of `Run` that is a great deal, and each check there paid for it, the simplest included: every check after the loop of the blocks took 40 to 44 seconds proved alone, already before block 5. Block 5 adds one line right after that loop, `pragma Assert_And_Cut`, the first in the repository. It is an assertion like the others, proved from everything before it. What it adds is that past it the provers forget everything else: they know only what it states and what the types say. What it states is what the end of the run needs, and nothing more: the engine and the context are still sound (`Ok`), the witness still holds (`Wit`), the two allocations are still there, and every word of every block is recorded (`Chain_Kept`). Forgetting cannot make a false check pass. If the cut left out a fact a later check needs, that check would fail and the proof would say so. So it is not an assumption, and it changes no contract. With it, no check after the loop takes more than 17 seconds proved alone.
+
+### 4.4 The checker and the catalogue over P-256
+
+The signature circuit computes in the base field of P-256, so block 6 (#173) checks it with the same generic units as the hash circuit, instantiated over that field. The first step adds the seven instances, in a partition of their own, `p256-instances`:
+- `Local_Check_P256`;
+- `Circuit_Checker_P256`;
+- `Catalogue_Polynomials_P256`;
+- `Catalogue_Unfolding_P256`;
+- `Catalogue_Forms_P256`;
+- `Catalogue_Values_P256`;
+- `Catalogue_Engine_P256`.
+
+Their limits are the table of [ADR 0100](../adr/0100-the-signature-circuit.md). The layers and the forms are smaller than over GF(2^128). The values can be much longer, up to 1,027 terms: that is for the nine large values of the signature circuit, the reconstructions of the scalars, the end of the curve's loop, and the sums of the MAC.
+
+**Why some generic proofs had to be shortened.** A generic is proved once per instance. In an instance, the provers see the actual field's operations, with their contracts. Over P-256 these contracts are much heavier than over GF(2^128):
+- an element is four 64-bit limbs, with a predicate that it is below p;
+- `Add`, `Sub`, `Neg` and `Mul` each state an equation between big integers modulo p.
+
+A goal that builds twenty field terms therefore carries twenty such facts. Over P-256, three lemmas of the generic bodies were not proved within the project's step limit, which does not depend on the machine:
+- `Lemma_Row`, in the checker's theorem (`circuit_checker-lemma_accepts.adb`): one row of a term's coefficients, by induction;
+- `Lemma_RowF`, in `Catalogue_Values` (`catalogue_values.adb`), of the same shape;
+- `Lemma_Asserts_Of`, in `Catalogue_Forms` (`catalogue_forms.adb`): the facts of one layer, taken from those of every layer.
+
+**What changed.** Only the bodies changed: no contract, no generic parameter, no prover setting. Each fix gives the provers smaller steps:
+- `Lemma_Row` states its postcondition at the end of each branch, from the facts of that branch.
+- `Lemma_RowF` closes its last step in a small lemma, `Lemma_RowF_Step`. Its precondition holds only the four equalities that step uses.
+- `Lemma_Asserts_Of` and its twin `Lemma_Outputs_Of` now first take the one layer's facts from the quantifier over every layer, with the layer's definition hidden. A small lemma then opens that definition, in a context without the quantifier. `Lemma_Accepted_Layer`, which had the same shape, gets the same treatment: over P-256 it was proved, but at 77 % of the step limit.
+
+**The GF(2^128) instances, proved again with the new bodies.** Each changed lemma was proved alone, on the dedicated server, before and after:
+
+| Lemma | Before | After |
+| --- | --- | --- |
+| `Lemma_Row` | 6.3 s, at most 13,915 steps | 4.8 s, at most 71,606 steps |
+| `Lemma_RowF` | 0.6 s, at most 361 steps | 0.8 s, at most 223 steps |
+| `Lemma_Accepted_Layer` | 1.9 s, at most 6,649 steps | 0.8 s, at most 282 steps |
+| `Lemma_Asserts_Of` | 18.8 s, at most 425,680 steps | 0.2 s, at most 38 steps |
+| `Lemma_Outputs_Of` | 5.1 s, at most 22,811 steps | 0.1 s, at most 2 steps |
+
+The times are those of the fastest prover on each check. `Lemma_Row`'s most steps are now Alt-Ergo's where they were CVC5's: the provers count steps differently. `Lemma_RowF` gains 0.2 seconds and loses steps.
+
+The verification conditions of the partition `p256-instances`, from a run on the dedicated server on 28 December 2026, with the same toolchain and prover configuration as above; command `make prove-partition PARTITION=p256-instances`:
+
+| Check | `Local_Check_P256` | `Circuit_Checker_P256` | `Catalogue_Polynomials_P256` | `Catalogue_Unfolding_P256` | `Catalogue_Forms_P256` | `Catalogue_Values_P256` | `Catalogue_Engine_P256` | Discharged by |
+|---|---|---|---|---|---|---|---|---|
+| Data dependencies (`Global`) | 30 | 73 | 61 | 30 | 37 | 59 | 32 | flow analysis |
+| Initialisation | 0 | 48 | 7 | 9 | 18 | 11 | 36 | flow analysis |
+| Non-aliasing | 0 | 0 | 0 | 0 | 0 | 0 | 9 | flow analysis |
+| Termination | 11 | 73 | 27 | 11 | 11 | 33 | 24 | flow analysis |
+| Range checks | 41 | 223 | 59 | 55 | 53 | 76 | 12 | provers |
+| Division checks (`/`, `mod`) | 0 | 10 | 0 | 0 | 0 | 0 | 1 | provers |
+| Overflow checks | 0 | 327 | 19 | 33 | 183 | 8 | 7 | provers |
+| Index checks | 82 | 414 | 117 | 35 | 159 | 96 | 75 | provers |
+| Length checks | 0 | 3 | 0 | 0 | 0 | 0 | 0 | provers |
+| Null dereferences | 0 | 170 | 0 | 0 | 75 | 0 | 87 | provers |
+| Type predicates | 182 | 297 | 173 | 0 | 14 | 251 | 36 | provers |
+| Preconditions of the calls | 71 | 1,559 | 367 | 277 | 391 | 284 | 170 | provers |
+| Assertions | 8 | 172 | 13 | 5 | 27 | 30 | 15 | provers |
+| Loop invariants (base case and preservation) | 2 | 154 | 56 | 28 | 58 | 32 | 14 | provers |
+| Loop variants | 0 | 0 | 0 | 0 | 0 | 0 | 1 | provers |
+| Postconditions | 20 | 82 | 41 | 21 | 25 | 31 | 21 | provers |
+| Variants of the recursive functions | 16 | 38 | 9 | 7 | 1 | 15 | 3 | provers |
+| Memory leaks (an allocation freed) | 0 | 21 | 0 | 0 | 31 | 0 | 1 | provers |
+| **Total** | **463** | **3,664** | **949** | **511** | **1,083** | **926** | **544** | all proved: none justified, none unproved, no `pragma Assume` |
+
+In all, 8,140 checks, 7,490 discharged by the provers. The flow analysis prints 12 warnings, none about a check. They are of the kinds Section 4.2 lists: initial values overwritten before they are read, and statements that have no effect after the return. The largest step counts are 270,832 in `Catalogue_Forms_P256` and 263,635 in `Circuit_Checker_P256`, 45 % and 44 % of the limit. The partition took 23.5 minutes on the server.
+
+What the proofs guarantee for each instance is what Sections 4.2 and 4.3 state for the generic, over P-256. The instances have no user yet: the templates of the signature circuit and the driver that runs the check on it come with the next steps of block 6.
 
 ## 5. What is only tested
 

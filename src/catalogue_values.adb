@@ -226,6 +226,26 @@ package body Catalogue_Values is
    is (CP."*" (A.T (I).C, CP.Value (A.T (I).M, V)))
    with Ghost => Proof_Only, Global => null, Pre => I <= Max_Value_Terms;
 
+   --  The last step of Lemma_RowF, by the ring laws alone, in a context
+   --  that holds only its four facts: if the row to J is the row to
+   --  J - 1 plus product P, the row to J - 1 is s + t e0, P is t u, and
+   --  the first J terms of B are e0 + u, then the row to J is s + t
+   --  times the first J terms of B.
+   procedure Lemma_RowF_Step (R_J, R_J1, P, S, T, E0, U, E_J : Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => SA.Same (R_J, CP."+" (R_J1, P))
+                and then SA.Same (R_J1, CP."+" (S, CP."*" (T, E0)))
+                and then SA.Same (P, CP."*" (T, U))
+                and then SA.Same (E_J, CP."+" (E0, U)),
+        Post => SA.Same (R_J, CP."+" (S, CP."*" (T, E_J)));
+
+   procedure Lemma_RowF_Step (R_J, R_J1, P, S, T, E0, U, E_J : Element) is
+   begin
+      --  (s + t e0) + t u = s + t (e0 + u).
+      RL.Lemma_Assoc_Add (S, CP."*" (T, E0), CP."*" (T, U));
+      SA.Lemma_Mul_Distrib (T, E0, U);
+   end Lemma_RowF_Step;
+
    --  The value of RowF, term by term.
    procedure Lemma_RowF
      (A, B : Value; I : Positive; S : Value; J : Natural;
@@ -270,11 +290,29 @@ package body Catalogue_Values is
             pragma Assert
               (SA.Same (CP."*" (CP."*" (Ca, Cb), CP."*" (Va, Vb)),
                         CP."*" (TA (A, I, V), CP."*" (Cb, Vb))));
-            --  (S + T E0) + T u = S + T (E0 + u).
-            RL.Lemma_Assoc_Add
-              (EvalV (S, V), CP."*" (TA (A, I, V), E0),
-               CP."*" (TA (A, I, V), CP."*" (Cb, Vb)));
-            SA.Lemma_Mul_Distrib (TA (A, I, V), E0, CP."*" (Cb, Vb));
+            --  The four facts of the last step, then the step itself in
+            --  Lemma_RowF_Step's small context.
+            pragma Assert
+              (SA.Same (EvalV (RowF (A, B, I, S, J), V),
+                        CP."+" (EvalV (RowF (A, B, I, S, J - 1), V),
+                                CP."*" (CP."*" (Ca, Cb),
+                                        CP.Value (ProdM (A, B, I, J), V)))));
+            pragma Assert
+              (SA.Same (CP."*" (CP."*" (Ca, Cb),
+                                CP.Value (ProdM (A, B, I, J), V)),
+                        CP."*" (TA (A, I, V), CP."*" (Cb, Vb))));
+            pragma Assert
+              (SA.Same (EvalV_To (B, V, J), CP."+" (E0, CP."*" (Cb, Vb))));
+            Lemma_RowF_Step
+              (R_J  => EvalV (RowF (A, B, I, S, J), V),
+               R_J1 => EvalV (RowF (A, B, I, S, J - 1), V),
+               P    => CP."*" (CP."*" (Ca, Cb),
+                               CP.Value (ProdM (A, B, I, J), V)),
+               S    => EvalV (S, V),
+               T    => TA (A, I, V),
+               E0   => E0,
+               U    => CP."*" (Cb, Vb),
+               E_J  => EvalV_To (B, V, J));
          end;
       end if;
    end Lemma_RowF;
