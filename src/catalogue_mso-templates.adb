@@ -308,7 +308,8 @@ package body Catalogue_Mso.Templates is
       Is_Amount : Bit_Vector (0 .. 7) := [others => CV.Zero_Value];
       Am, Cs    : Bit_Vector (0 .. 2);
       R, Pr, S  : Value;
-      Lo, Sh    : Natural;
+      Lo        : Natural range 0 .. 9;
+      Sh        : Natural range 1 .. 512;
 
       --  Byte I's bit W before this round: a row written, an input
       --  byte, or the zero byte past the end of A.
@@ -316,27 +317,54 @@ package body Catalogue_Mso.Templates is
         (if I < Rows then B (I) (W)
          elsif I < N then Var (First + 8 * I + W)
          else Bit (False))
-      with Pre => B /= null and then B'First = 0 and then B'Last = Rows - 1
-                  and then W <= 7 and then I <= 4096 + 8 * 512;
+      with Pre  =>
+             (Runtime    =>
+                B /= null and then B'First = 0
+                and then B'Last = Rows - 1
+                and then W <= 7 and then I <= 4096 + 8 * 512
+                and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096,
+              Proof_Only => All_Valid (B.all)),
+           Post => (Proof_Only => CV.Valid (Src'Result));
    begin
       B := new Byte_Table'(0 .. Rows - 1 => [others => CV.Zero_Value]);
       for I in 0 .. Rows - 1 loop
          if I < N then
             for W in Byte_Bits'Range loop
                B (I) (W) := Var (First + 8 * I + W);
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    B /= null and then B'First = 0
+                    and then B'Last = Rows - 1
+                    and then All_Valid (B.all));
             end loop;
          end if;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              B /= null and then B'First = 0 and then B'Last = Rows - 1
+              and then All_Valid (B.all));
       end loop;
       --  ceil (12 / 4) = 3 bits a round, from the top: the amount's
       --  bits Lo to Lo + 2, a shift of 2 ** Lo (238 to 246).
       for Round in 1 .. 4 loop
          Lo := 12 - 3 * Round;
-         Sh := 2 ** Lo;
+         Sh := (case Round is
+                   when 1 => 2 ** 9, when 2 => 2 ** 6,
+                   when 3 => 2 ** 3, when 4 => 2 ** 0);
          Am := [for J in 0 .. 2 => Amount (Lo + J)];
          --  shift_step, 310 to 315: whether those bits are J.
          for J in 0 .. 7 loop
             Gd.Vbit (Unsigned_64 (J), Cs);
             Gd.Eq_Reduce (Cx, K, 0, 3, Cs, Am, Is_Amount (J));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry)
+                 and then All_Valid (Is_Amount) and then All_Valid (Am));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 B /= null and then B'First = 0 and then B'Last = Rows - 1
+                 and then All_Valid (B.all));
          end loop;
          --  really_shift, 408 to 420.
          for I in 0 .. Natural'Min (N, Count + Sh) - 1 loop
@@ -346,10 +374,45 @@ package body Catalogue_Mso.Templates is
                   Gd.Times (Cx, K, Is_Amount (J), Src (I + J * Sh, W), Pr);
                   Gd.Lor_Exclusive (Cx, K, R, Pr, S);
                   R := S;
+                  pragma Loop_Invariant
+                    (Proof_Only =>
+                       Ok (Cx, K) and then Wit (Cx, K)
+                       and then Kept (E.St'Loop_Entry)
+                       and then CV.Valid (R));
+                  pragma Loop_Invariant
+                    (Proof_Only =>
+                       B /= null and then B'First = 0
+                       and then B'Last = Rows - 1
+                       and then All_Valid (B.all));
                end loop;
                B (I) (W) := R;
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    Ok (Cx, K) and then Wit (Cx, K)
+                    and then Kept (E.St'Loop_Entry));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    B /= null and then B'First = 0 and then B'Last = Rows - 1
+                    and then All_Valid (B.all));
             end loop;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 B /= null and then B'First = 0 and then B'Last = Rows - 1
+                 and then All_Valid (B.all));
          end loop;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K)
+              and then Kept (E.St'Loop_Entry)
+              and then All_Valid (Is_Amount));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              B /= null and then B'First = 0 and then B'Last = Rows - 1
+              and then All_Valid (B.all));
       end loop;
    end Shift;
 
@@ -367,7 +430,15 @@ package body Catalogue_Mso.Templates is
             Gd.Assert_Eq
               (Cx, K, B (From + I) (T),
                Bit (Bit_Of (Unsigned_64 (Want (I)), T)));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry));
          end loop;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K)
+              and then Kept (E.St'Loop_Entry));
       end loop;
    end Assert_Bytes_At;
 
@@ -437,12 +508,27 @@ package body Catalogue_Mso.Templates is
             T := B (Q) (J);
             Place (Cx, K, T);
             B (Q) (J) := T;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry)
+                 and then All_Valid (B));
          end loop;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K)
+              and then Kept (E.St'Loop_Entry)
+              and then All_Valid (B));
       end loop;
       for J in Len_Bits'Range loop
          T := Len (J);
          Place (Cx, K, T);
          Len (J) := T;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K)
+              and then Kept (E.St'Loop_Entry)
+              and then All_Valid (Len));
       end loop;
       Decode_One_V8 (Cx, K, B (H), F);
       Gd.Assert0 (Cx, K, F.Invalid);
@@ -450,6 +536,11 @@ package body Catalogue_Mso.Templates is
          for J in 0 .. 7 loop
             Mux (Cx, K, F.Length_Plus_Next, B (H + 1) (J),
                  (if J < 5 then B (H) (J) else Bit (False)), L1 (J));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry)
+                 and then All_Valid (L1));
          end loop;
          Gd.Vbit (2, V2);
          Gd.Vbit (1, V1);
@@ -487,10 +578,19 @@ package body Catalogue_Mso.Templates is
             Gd.Add (Cx, K, Mm, S, T);
             Mm := T;
             Pw := GF2_128.Xtime (Pw);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry)
+                 and then CV.Valid (Mm));
          end loop;
          Gd.Add (Cx, K, Av, (if I = 0 then Pad0 else Pad1), Key);
          Gd.Times (Cx, K, Key, Mm, Got);
          Gd.Assert_Eq (Cx, K, (if I = 0 then Mac0 else Mac1), Got);
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K)
+              and then Kept (E.St'Loop_Entry));
       end loop;
    end Verify_Mac;
 

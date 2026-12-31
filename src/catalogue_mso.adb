@@ -98,19 +98,38 @@ package body Catalogue_Mso is
       --  check_index, 316 to 320, with extract_vind, 299 to 312, of Lb.
       --  Its assertions of the length's bits 0 to 2 and 15 to 63 are
       --  those of the first run's clause Length, not made again.
-      procedure Check_Index (Index : Len_Bits) is
-         Mid : Len_Bits;
+      procedure Check_Index (Index : Len_Bits)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.All_Valid (Index)
+                and then (for all J in Lb'Range => CV.Valid (Lb (J)))),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old))
+      is
+         Mid : Len_Bits := [others => CV.Zero_Value];
          R   : Value;
          X   : Value;
       begin
          for J in Len_Bits'Range loop
             Gd.Assert_Is_Bit (Cx, K, Index (J));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry));
          end loop;
          --  A place: each of the twelve length bits, where it is read.
          for J in Len_Bits'Range loop
             X := Lb (J + 3);
             T.Place (Cx, K, X);
             Mid (J) := X;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then T.All_Valid (Mid));
          end loop;
          --  A place: the comparison's leaf.
          T.Vlt (Cx, K, Index, Mid, True, R);
@@ -122,6 +141,18 @@ package body Catalogue_Mso is
       --  last byte first. Then assert1.
       procedure Assert_Leq
         (Ta : T.Byte_Table; Fa : Natural; Tb : T.Byte_Table; Fb : Natural)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.All_Valid (Ta) and then T.All_Valid (Tb)
+                and then Fa >= Ta'First and then Fa <= 4096
+                and then Fa + 19 <= Ta'Last
+                and then Fb >= Tb'First and then Fb <= 4096
+                and then Fb + 19 <= Tb'Last),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old))
       is
          Ra : T.Vector_Ptr := new CH.Bit_Vector'(0 .. 159 => CV.Zero_Value);
          Rb : T.Vector_Ptr := new CH.Bit_Vector'(0 .. 159 => CV.Zero_Value);
@@ -143,11 +174,27 @@ package body Catalogue_Mso is
       --  assert_key, 492 to 498: bit I of the key is bit I mod 8 of byte
       --  31 - I / 8 of B from row From.
       procedure Assert_Key
-        (Key_First : Natural; B : T.Byte_Table; From : Natural) is
+        (Key_First : Natural; B : T.Byte_Table; From : Natural)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.All_Valid (B)
+                and then From >= B'First and then From <= 4096
+                and then From + 31 <= B'Last
+                and then Key_First <= Natural'Last - 256),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old))
+      is
       begin
          for I in 0 .. 255 loop
             Gd.Assert_Eq
               (Cx, K, B (From + 31 - I / 8) (I mod 8), Var (Key_First + I));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry));
          end loop;
       end Assert_Key;
 
@@ -157,6 +204,17 @@ package body Catalogue_Mso is
       procedure Mux_Offset
         (Sv : Len_Table; Perm : Byte_Bits; Slot : Natural;
          Sh, Ln : out Len_Bits)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then Sv'First = 0 and then Sv'Last >= 8
+                and then (for all I in Sv'Range => T.All_Valid (Sv (I)))
+                and then T.All_Valid (Perm) and then Slot <= 3),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old)
+                and then T.All_Valid (Sh) and then T.All_Valid (Ln))
       is
          Hi : constant Value := Perm (2 * Slot + 1);
          Lo : constant Value := Perm (2 * Slot);
@@ -176,7 +234,17 @@ package body Catalogue_Mso is
       --  zero padding (267 to 278) has every selector the constant zero
       --  and asserts nothing; the plucked bits of the selected state are
       --  left out, as in the chain (ADR 0099).
-      procedure Item_Digest (Mm : CH.Bit_Vector) is
+      procedure Item_Digest (Mm : CH.Bit_Vector)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then Mm'First = 0 and then Mm'Last = 255
+                and then T.All_Valid (Mm)),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old))
+      is
          Nb   : Byte_Bits;
          Bt   : Value;
          M, S : Value;
@@ -186,6 +254,16 @@ package body Catalogue_Mso is
            new CH.Bit_Vector'(0 .. 31 => CV.Zero_Value);
          Four : Gd.Four_Bits;
          Base : Natural;
+
+         function Sel_Ok return Boolean is
+           (Sel /= null and then Sel'First = 0 and then Sel'Last = 7
+            and then T.All_Valid (Sel.all))
+         with Ghost => Proof_Only;
+
+         function Hj_Ok return Boolean is
+           (Hj /= null and then Hj'First = 0 and then Hj'Last = 31
+            and then T.All_Valid (Hj.all))
+         with Ghost => Proof_Only;
       begin
          Gd.Vbit (2, Nb);
          for Bk in 0 .. 1 loop
@@ -201,19 +279,55 @@ package body Catalogue_Mso is
                      Gd.Add (Cx, K, Sel (I) (J), M, S);
                      Sel (I) (J) := S;
                   end if;
+                  pragma Loop_Invariant
+                    (Proof_Only =>
+                       T.Ok (Cx, K) and then T.Wit (Cx, K)
+                       and then T.Kept (E.St'Loop_Entry)
+                       and then CV.Valid (Bt)
+                       and then Sel_Ok);
                end loop;
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    T.Ok (Cx, K) and then T.Wit (Cx, K)
+                    and then T.Kept (E.St'Loop_Entry)
+                    and then CV.Valid (Bt)
+                    and then Sel_Ok);
             end loop;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then Sel_Ok);
          end loop;
          for J in 0 .. 7 loop
             for Q in 0 .. 7 loop
                Gd.Plucker_Bits (Cx, K, Sel (J) (Q), Four);
                for B in 0 .. 3 loop
                   Hj (4 * Q + B) := Four (B);
+                  pragma Loop_Invariant (Proof_Only => Hj_Ok);
                end loop;
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    T.Ok (Cx, K) and then T.Wit (Cx, K)
+                    and then T.Kept (E.St'Loop_Entry)
+                    and then Sel_Ok
+                    and then Hj_Ok);
             end loop;
             for Q in 0 .. 31 loop
                Gd.Assert_Eq (Cx, K, Hj (Q), Mm ((7 - J) * 32 + Q));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    T.Ok (Cx, K) and then T.Wit (Cx, K)
+                    and then T.Kept (E.St'Loop_Entry)
+                    and then Sel_Ok
+                    and then Hj_Ok);
             end loop;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then Sel_Ok
+                 and then Hj_Ok);
          end loop;
          Free (Sel);
          Free (Hj);
@@ -222,7 +336,17 @@ package body Catalogue_Mso is
       --  find_len (2, attrb, two), 278; flatsha256_circuit.h 282 to 296:
       --  with nb the constant two, the length is block 1's last eight
       --  bytes.
-      procedure Item_Len (Ln : in out CH.Bit_Vector) is
+      procedure Item_Len (Ln : in out CH.Bit_Vector)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then Ln'First = 0 and then Ln'Last = 63),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old)
+                and then T.All_Valid (Ln))
+      is
          Nb        : Byte_Bits;
          Isblk     : Value;
          Tm, S     : Value;
@@ -230,6 +354,8 @@ package body Catalogue_Mso is
          Gd.Vbit (2, Nb);
          for J in 0 .. 63 loop
             Ln (J) := Bit (False);
+            pragma Loop_Invariant
+              (Proof_Only => (for all I in 0 .. J => CV.Valid (Ln (I))));
          end loop;
          for I in 0 .. 1 loop
             Gd.Veq (Cx, K, Nb, Unsigned_64 (I + 1), Isblk);
@@ -240,16 +366,85 @@ package body Catalogue_Mso is
                   Tm);
                Gd.Lor_Exclusive (Cx, K, Ln (J), Tm, S);
                Ln (J) := S;
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    T.Ok (Cx, K) and then T.Wit (Cx, K)
+                    and then T.Kept (E.St'Loop_Entry)
+                    and then CV.Valid (Isblk)
+                    and then T.All_Valid (Ln));
             end loop;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then T.All_Valid (Ln));
          end loop;
          for J in 0 .. 63 loop
             Gd.Assert_Is_Bit (Cx, K, Ln (J));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then T.All_Valid (Ln));
          end loop;
       end Item_Len;
 
+      --  format_element's byte J of slot Slot, 330 to 342, against G,
+      --  the byte J of the shifted item: under the comparison Lj
+      --  (j < len), bit by bit, eq_reduce of one bit and
+      --  assert_implies.
+      procedure Assert_Byte
+        (Slot, J, Np : Natural; G : Byte_Bits; Lj : Value)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then CV.Valid (Lj) and then T.All_Valid (G)
+                and then Slot in 2 .. 3 and then Np in 13 .. 18
+                and then (if Slot = 2 then Np = 18 else Np = 13)
+                and then J <= Np + 63),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old))
+      is
+         A1, B1 : CH.Bit_Vector (0 .. 0) := [others => CV.Zero_Value];
+         Want   : Value;
+         Same   : Value;
+      begin
+         for I in Byte_Bits'Range loop
+            if J >= Np then
+               Want :=
+                 (if Slot = 2
+                  then Var (CH.X_Id + 8 * (J - Np) + I)
+                  else Var (X_Value + 8 * (J - Np) + I));
+            else
+               Want := Bit (Prefix_Bit (Slot, J, I));
+            end if;
+            A1 (0) := G (I);
+            B1 (0) := Want;
+            Gd.Eq_Reduce (Cx, K, 0, 1, A1, B1, Same);
+            Gd.Assert_Implies (Cx, K, Lj, Same);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry));
+         end loop;
+      end Assert_Byte;
+
       --  assert_attribute (128, attrb, salted_hashes, oa, salted_len),
       --  392 to 476.
-      procedure Assert_Attribute (Salted_Len : CH.Bit_Vector) is
+      procedure Assert_Attribute (Salted_Len : CH.Bit_Vector)
+      with Pre  =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then Salted_Len'First = 0
+                and then Salted_Len'Last = 63
+                and then T.All_Valid (Salted_Len)),
+           Post =>
+             (Proof_Only =>
+                T.Ok (Cx, K) and then T.Wit (Cx, K)
+                and then T.Kept (E.St'Old))
+      is
          Buf  : T.Table_Ptr :=
            new T.Byte_Table'(0 .. 127 => [others => CV.Zero_Value]);
          --  0 .. 2: i1 to i3; 3 .. 6: l (0 .. 3); 7: the length's bits
@@ -263,13 +458,29 @@ package body Catalogue_Mso is
          Plen   : Byte_Bits;
          Jb     : Byte_Bits;
          Lj     : Value;
-         Want   : Value;
-         Same   : Value;
-         A1, B1 : CH.Bit_Vector (0 .. 0);
          Mx, Np : Natural;
+
+         function Sv_Ok return Boolean is
+           (Sv /= null and then Sv'First = 0 and then Sv'Last = 8
+            and then (for all I in Sv'Range => T.All_Valid (Sv (I))))
+         with Ghost => Proof_Only;
+
+         function Got_Ok (G : T.Table_Ptr; Mx : Natural) return Boolean
+         is (G /= null and then G'First = 0 and then G'Last >= Mx - 1
+             and then T.All_Valid (G.all))
+         with Ghost => Proof_Only;
+
+         function Buf_Ok return Boolean is
+           (Buf /= null and then Buf'First = 0 and then Buf'Last = 127
+            and then T.All_Valid (Buf.all))
+         with Ghost => Proof_Only;
       begin
          for P in 0 .. 127 loop
             Buf (P) := Byte_At (Item_First + 8 * P);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Buf /= null and then Buf'First = 0 and then Buf'Last = 127
+                 and then T.All_Valid (Buf.all));
          end loop;
          T.Assert_Bytes_At (Cx, K, Buf.all, 0, [16#D8#, 16#18#, 16#58#]);
          T.Assert_Bytes_At (Cx, K, Buf.all, 4, [0 => 16#A4#]);
@@ -279,15 +490,22 @@ package body Catalogue_Mso is
             if J < 3 or else J >= 15 then
                Gd.Assert0 (Cx, K, Salted_Len (J));
             end if;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry));
          end loop;
          for J in Len_Bits'Range loop
             Sv (7) (J) := Salted_Len (J + 3);
+            pragma Loop_Invariant (Proof_Only => Sv_Ok);
          end loop;
          for S in 0 .. 2 loop
             Sv (S) := Ind (W_Slots + 12 * S);
+            pragma Loop_Invariant (Proof_Only => Sv_Ok);
          end loop;
          for S in 0 .. 3 loop
             Sv (3 + S) := Ind (W_Slot_Lengths + 12 * S);
+            pragma Loop_Invariant (Proof_Only => Sv_Ok);
          end loop;
          --  The slots contiguous, 418 to 424.
          T.Assert_Sum (Cx, K, Sv (0), Sv (8), Sv (3));
@@ -334,25 +552,37 @@ package body Catalogue_Mso is
                Gd.Vlt (Cx, K, Jb, Plen, Lj);
                --  A place: the comparison j < len, whatever its length.
                CE.Point (E, Cx, K, Lj);
-               for I in Byte_Bits'Range loop
-                  if J >= Np then
-                     Want :=
-                       (if Slot = 2
-                        then Var (CH.X_Id + 8 * (J - Np) + I)
-                        else Var (X_Value + 8 * (J - Np) + I));
-                  else
-                     Want := Bit (Prefix_Bit (Slot, J, I));
-                  end if;
-                  A1 (0) := Got (J) (I);
-                  B1 (0) := Want;
-                  Gd.Eq_Reduce (Cx, K, 0, 1, A1, B1, Same);
-                  Gd.Assert_Implies (Cx, K, Lj, Same);
-               end loop;
+               Assert_Byte (Slot, J, Np, Got (J), Lj);
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    T.Ok (Cx, K) and then T.Wit (Cx, K)
+                    and then T.Kept (E.St'Loop_Entry)
+                    and then Got_Ok (Got, Mx)
+                    and then Sv_Ok
+                    and then Buf_Ok
+                    and then T.All_Valid (Ln)
+                    and then T.All_Valid (Plen));
             end loop;
             for J in Byte_Bits'Range loop
                Gd.Assert_Eq (Cx, K, Ln (J), Plen (J));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    T.Ok (Cx, K) and then T.Wit (Cx, K)
+                    and then T.Kept (E.St'Loop_Entry)
+                    and then Got_Ok (Got, Mx)
+                    and then Sv_Ok
+                    and then Buf_Ok
+                    and then T.All_Valid (Ln)
+                    and then T.All_Valid (Plen));
             end loop;
             Free (Got);
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 T.Ok (Cx, K) and then T.Wit (Cx, K)
+                 and then T.Kept (E.St'Loop_Entry)
+                 and then Sv_Ok
+                 and then Buf_Ok
+                 and then Got = null);
          end loop;
          Free (Buf);
          Free (Sv);
@@ -428,10 +658,22 @@ package body Catalogue_Mso is
       T.Assert_Bytes_At (Cx, K, Cb.all, 0, [16#58#, 16#20#]);
       for J in 0 .. 255 loop
          Mm (J) := Cb (2 + (255 - J) / 8) (J mod 8);
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Mm /= null and then Mm'First = 0 and then Mm'Last = 255
+              and then T.All_Valid (Mm.all));
       end loop;
       Free (Cb);
       for J in 0 .. 255 loop
          Gd.Assert_Is_Bit (Cx, K, Mm (J));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              T.Ok (Cx, K) and then T.Wit (Cx, K)
+              and then T.Kept (E.St'Loop_Entry)
+              and then Mm /= null
+              and then Mm'First = 0
+              and then Mm'Last = 255
+              and then T.All_Valid (Mm.all));
       end loop;
       Item_Digest (Mm.all);
       Item_Len (Salted_Len.all);
@@ -449,6 +691,10 @@ package body Catalogue_Mso is
             Var (CH.Public_Count + CH.W_Pads + 2 * I),
             Var (CH.Public_Count + CH.W_Pads + 2 * I + 1),
             CH.Public_Count + Tags (I));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              T.Ok (Cx, K) and then T.Wit (Cx, K)
+              and then T.Kept (E.St'Loop_Entry));
       end loop;
 
       Free (Now);

@@ -256,10 +256,9 @@ package Catalogue_Mso.Templates is
    with Pre  =>
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (B)
-              and then Want'First = 0 and then Want'Length > 0
-              and then From >= B'First
-              and then From <= Natural'Last - Want'Length
-              and then From + Want'Length - 1 <= B'Last),
+              and then Want'First = 0 and then Want'Last in 0 .. 63
+              and then From >= B'First and then From <= 4096
+              and then From + Want'Last <= B'Last),
         Post =>
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old));
