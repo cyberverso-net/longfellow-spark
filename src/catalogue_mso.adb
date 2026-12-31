@@ -111,7 +111,7 @@ package body Catalogue_Mso is
       Cx : CE.Context)
    is null;
 
-   procedure Lemma_Wlt_Hi_Cells
+   procedure Lemma_Wlt_Lo_Leaf
      (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
       J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
    is
@@ -127,49 +127,133 @@ package body Catalogue_Mso is
         (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+      M : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
+   begin
+      --  Rows up to the middle are Lo's.
+      pragma Assert
+        (Wlt_Leaf_Ok (M (J1) (J0), A (J0), B (J0), Cx)
+         = Wlt_Leaf_Ok (Lo (J1) (J0), A (J0), B (J0), Cx));
+   end Lemma_Wlt_Lo_Leaf;
+
+   procedure Lemma_Wlt_Lo_Node
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+      M  : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
+      Jm : constant Wide_Pos := Wmid (J0, J1);
+   begin
+      --  Rows up to the middle are Lo's.
+      pragma Assert (Jm < J1);
+      pragma Assert
+        (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+         = Wlt_Node_Ok (Lo (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+      pragma Assert
+        (Wlt_Node_Ok (Lo (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+         = Wlt_Node_Ok (Lo (J1) (J0), Lo (Jm) (J0), Lo (J1) (Jm), Cx));
+   end Lemma_Wlt_Lo_Node;
+
+   procedure Lemma_Wlt_Hi_Leaf
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+      M : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
+      S : constant Wlt_Row := Wlt_Set (Hi (I1), I0, C);
+   begin
+      --  Row I1 of the merge is Hi's with C at column I0, and J0 is
+      --  above I0; the other rows above the middle are Hi's.
+      pragma Assert (J0 /= I0);
+      if J1 = I1 then
+         pragma Assert
+           (Wlt_Leaf_Ok (M (J1) (J0), A (J0), B (J0), Cx)
+            = Wlt_Leaf_Ok (S (J0), A (J0), B (J0), Cx));
+         pragma Assert
+           (Wlt_Leaf_Ok (S (J0), A (J0), B (J0), Cx)
+            = Wlt_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0), Cx));
+      else
+         pragma Assert
+           (Wlt_Leaf_Ok (M (J1) (J0), A (J0), B (J0), Cx)
+            = Wlt_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0), Cx));
+      end if;
+   end Lemma_Wlt_Hi_Leaf;
+
+   procedure Lemma_Wlt_Hi_Node
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Not_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Leaf_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Wlt_Node_Ok);
+      M  : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
+      Jm : constant Wide_Pos := Wmid (J0, J1);
+      S  : constant Wlt_Row := Wlt_Set (Hi (I1), I0, C);
    begin
       --  A cell at a time: row I1 of the merge is Hi's with C at column
       --  I0, read in two steps; the columns here are above I0.
-      if J1 /= J0 + 1 then
-         declare
-            M  : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
-            Jm : constant Wide_Pos := Wmid (J0, J1);
-            S  : constant Wlt_Row := Wlt_Set (Hi (I1), I0, C);
-         begin
-            pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
-            pragma Assert (J0 /= I0 and then Jm /= I0);
-            if J1 = I1 then
-               pragma Assert
-                 (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
-                  = Wlt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
-               pragma Assert
-                 (Wlt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
-                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
-                                 Cx));
-               pragma Assert
-                 (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
-                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
-               pragma Assert
-                 (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
-                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
-                                 Cx));
-            else
-               pragma Assert
-                 (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
-                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
-                                 Cx));
-               pragma Assert
-                 (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
-                  = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
-                                 Cx));
-            end if;
-            pragma Assert
-              (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
-               = Wlt_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
-                              Cx));
-         end;
+      pragma Assert (Jm > Im and then Jm < J1 and then Jm < I1);
+      pragma Assert (J0 /= I0 and then Jm /= I0);
+      if J1 = I1 then
+         pragma Assert
+           (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+            = Wlt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx));
+         pragma Assert
+           (Wlt_Node_Ok (S (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+            = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                           Cx));
+         pragma Assert
+           (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+            = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx));
+         pragma Assert
+           (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), S (Jm), Cx)
+            = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                           Cx));
+      else
+         pragma Assert
+           (Wlt_Node_Ok (M (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+            = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm),
+                           Cx));
+         pragma Assert
+           (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), M (J1) (Jm), Cx)
+            = Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm),
+                           Cx));
       end if;
-   end Lemma_Wlt_Hi_Cells;
+      pragma Assert
+        (Wlt_Node_Ok (Hi (J1) (J0), M (Jm) (J0), Hi (J1) (Jm), Cx)
+         = Wlt_Node_Ok (Hi (J1) (J0), Hi (Jm) (J0), Hi (J1) (Jm),
+                        Cx));
+   end Lemma_Wlt_Hi_Node;
 
    procedure Lemma_Wlt_Node_Cells
      (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
@@ -190,7 +274,7 @@ package body Catalogue_Mso is
       M : constant Wlt_Table := Wlt_Merge (Lo, Hi, I0, Im, I1, C);
       S : constant Wlt_Row := Wlt_Set (Hi (I1), I0, C);
    begin
-      --  A cell at a time, as in Lemma_Wlt_Hi_Cells: row I1 of the
+      --  A cell at a time, as in Lemma_Wlt_Hi_Node: row I1 of the
       --  merge is Hi's with C at column I0, and Im is not I0.
       pragma Assert (Im /= I0);
       pragma Assert
@@ -275,6 +359,9 @@ package body Catalogue_Mso is
       if J1 /= J0 + 1 then
          Lemma_Wlt_Lo (Lo, Hi, I0, Im, I1, C, J0, Wmid (J0, J1), A, B, Cx);
          Lemma_Wlt_Lo (Lo, Hi, I0, Im, I1, C, Wmid (J0, J1), J1, A, B, Cx);
+         Lemma_Wlt_Lo_Node (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      else
+         Lemma_Wlt_Lo_Leaf (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
       end if;
       Lemma_Wlt_Step (Lo, J0, J1, A, B, Cx);
       Lemma_Wlt_Step (Wlt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
@@ -303,7 +390,11 @@ package body Catalogue_Mso is
          Lemma_Wlt_Hi (Lo, Hi, I0, Im, I1, C, J0, Wmid (J0, J1), A, B, Cx);
          Lemma_Wlt_Hi (Lo, Hi, I0, Im, I1, C, Wmid (J0, J1), J1, A, B, Cx);
       end if;
-      Lemma_Wlt_Hi_Cells (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      if J1 = J0 + 1 then
+         Lemma_Wlt_Hi_Leaf (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      else
+         Lemma_Wlt_Hi_Node (Lo, Hi, I0, Im, I1, C, J0, J1, A, B, Cx);
+      end if;
       Lemma_Wlt_Step (Hi, J0, J1, A, B, Cx);
       Lemma_Wlt_Step (Wlt_Merge (Lo, Hi, I0, Im, I1, C), J0, J1, A, B, Cx);
    end Lemma_Wlt_Hi;

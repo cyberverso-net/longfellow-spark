@@ -235,25 +235,56 @@ package Catalogue_Mso is
         Subprogram_Variant => (Decreases => J1 - J0);
 
    --  The cells of the merged table that the proofs read, one lemma
-   --  each, as Catalogue_Hash's.
-   procedure Lemma_Wlt_Hi_Cells
+   --  for a leaf and one for a node, below the middle and above it.
+   procedure Lemma_Wlt_Lo_Leaf
      (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
       J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
    with Ghost => Proof_Only, Global => null,
         Pre  => CE.Context_Ok (Cx) and then Wports_Ok (A, B, J0, J1)
-                and then I0 < Im and then Im <= J0 and then J1 <= I1,
+                and then J1 <= Im and then Im < I1 and then J1 = J0 + 1,
         Post =>
-          (if J1 = J0 + 1 then
-             Wlt_Leaf_Ok (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
-                          A (J0), B (J0), Cx)
-             = Wlt_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0), Cx)
-           else
-             Wlt_Node_Ok
-               (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
-                Wlt_Merge (Lo, Hi, I0, Im, I1, C) (Wmid (J0, J1)) (J0),
-                Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Wmid (J0, J1)), Cx)
-             = Wlt_Node_Ok (Hi (J1) (J0), Hi (Wmid (J0, J1)) (J0),
-                            Hi (J1) (Wmid (J0, J1)), Cx));
+          Wlt_Leaf_Ok (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0), A (J0), B (J0), Cx)
+          = Wlt_Leaf_Ok (Lo (J1) (J0), A (J0), B (J0), Cx);
+
+   procedure Lemma_Wlt_Lo_Node
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Wports_Ok (A, B, J0, J1)
+                and then J1 <= Im and then Im < I1 and then J1 > J0 + 1,
+        Post =>
+          Wlt_Node_Ok
+            (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+             Wlt_Merge (Lo, Hi, I0, Im, I1, C) (Wmid (J0, J1)) (J0),
+             Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Wmid (J0, J1)), Cx)
+          = Wlt_Node_Ok (Lo (J1) (J0), Lo (Wmid (J0, J1)) (J0),
+                         Lo (J1) (Wmid (J0, J1)), Cx);
+
+   procedure Lemma_Wlt_Hi_Leaf
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Wports_Ok (A, B, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1
+                and then J1 = J0 + 1,
+        Post =>
+          Wlt_Leaf_Ok (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0), A (J0), B (J0), Cx)
+          = Wlt_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0), Cx);
+
+   procedure Lemma_Wlt_Hi_Node
+     (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
+      J0, J1 : Wide_Pos; A, B : CH.Bit_Vector; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Wports_Ok (A, B, J0, J1)
+                and then I0 < Im and then Im <= J0 and then J1 <= I1
+                and then J1 > J0 + 1,
+        Post =>
+          Wlt_Node_Ok
+            (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0),
+             Wlt_Merge (Lo, Hi, I0, Im, I1, C) (Wmid (J0, J1)) (J0),
+             Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (Wmid (J0, J1)), Cx)
+          = Wlt_Node_Ok (Hi (J1) (J0), Hi (Wmid (J0, J1)) (J0),
+                         Hi (J1) (Wmid (J0, J1)), Cx);
 
    procedure Lemma_Wlt_Node_Cells
      (Lo, Hi : Wlt_Table; I0, Im, I1 : Wide_Pos; C : Wlt_Cell;
