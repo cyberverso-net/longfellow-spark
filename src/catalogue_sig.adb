@@ -217,6 +217,72 @@ package body Catalogue_Sig is
       pragma Assert (not B_Of (CV.EvalV (Q.VT, V)));
    end Lemma_Eqb_At;
 
+   procedure Lemma_Widen (A : CN.Value; V : SA.Element_Array) is
+   begin
+      pragma Assert (CP.Same_Poly (CV.To_P (Widen (A)), CN.To_P (A)));
+      CP.Lemma_Eval_Cong (CV.To_P (Widen (A)), CN.To_P (A), V);
+   end Lemma_Widen;
+
+   procedure Lemma_Orx_B (A, B, R : Element) is
+   begin
+      Lemma_Zero_One;
+      if SA.Same (A, SA.Zero) then
+         SA.Lemma_Add_Comm (A, B);
+         SA.Lemma_Add_Zero (B);
+         pragma Assert (SA.Same (R, B));
+      else
+         pragma Assert (SA.Same (B, SA.Zero));
+         SA.Lemma_Add_Zero (A);
+         pragma Assert (SA.Same (R, SA.One));
+      end if;
+   end Lemma_Orx_B;
+
+   procedure Lemma_Orx_At (X, Y, R : CV.Value; V : SA.Element_Array) is
+   begin
+      CV.Lemma_Sum (R, X, Y, V);
+      Lemma_Orx_B (CV.EvalV (X, V), CV.EvalV (Y, V), CV.EvalV (R, V));
+   end Lemma_Orx_At;
+
+   procedure Lemma_A1_At
+     (Q : A1_Rec; X : CV.Value; Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      Lemma_Zero_One;
+      Lemma_Not_At (Q.N, X, Q.VT, V);
+      CE.Lemma_Done_At (Q.A, Q.VT, Cx, V);
+      pragma Assert (not B_Of (CV.EvalV (Q.VT, V)));
+   end Lemma_A1_At;
+
+   procedure Lemma_AEq_At
+     (Q : AEq_Rec; X, Y : CV.Value; Cx : CE.Context; V : SA.Element_Array)
+   is
+      XV : constant Element := CV.EvalV (X, V) with Ghost => Proof_Only;
+      YV : constant Element := CV.EvalV (Y, V) with Ghost => Proof_Only;
+   begin
+      CV.Lemma_Scaled (Q.Ng, SA.Neg (SA.One), Y, V);
+      CV.Lemma_Sum (Q.D, X, Q.Ng, V);
+      CE.Lemma_Done_At (Q.A, Q.D, Cx, V);
+      --  x + (-1) y = 0 and (-1) y = -y, so -y is -x, and y is x.
+      SA.Lemma_Mul_Comm (SA.Neg (SA.One), YV);
+      SA.RL.Lemma_Mul_Neg (YV, SA.One);
+      SA.Lemma_Mul_One (YV);
+      pragma Assert (SA.Same (SA."+" (XV, SA.Neg (YV)), SA.Zero));
+      SA.RL.Lemma_Neg_Unique (XV, SA.Neg (YV));
+      Lemma_Neg_Neg (YV);
+      Lemma_Neg_Neg (XV);
+   end Lemma_AEq_At;
+
+   procedure Lemma_Bit_At
+     (Q : Bit_Rec; X : CV.Value; Cx : CE.Context; V : SA.Element_Array)
+   is
+   begin
+      CE.Lemma_Times_At (Q.T, Cx, V);
+      CV.Lemma_EvalV_Cong (Q.T.X, X, V);
+      CV.Lemma_EvalV_Cong (Q.T.Y, X, V);
+      CV.Lemma_EvalV_Cong (Q.T.R, Q.VV, V);
+      Lemma_AEq_At ((Q.Ng, Q.D, Q.A), X, Q.VV, Cx, V);
+   end Lemma_Bit_At;
+
    procedure Xor_Pilot
      (E  : in out CE.Engine;
       Cx : CE.Context;

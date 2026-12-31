@@ -33,4 +33,4 @@ catalogue  catalogue_polynomials_gf2_128 catalogue_unfolding_gf2_128 catalogue_f
 catalogue-clauses catalogue_hash-blocks catalogue_hash-chain catalogue_hash-steps catalogue_hash-tail catalogue_hash-theorem
 relation-sig mdoc_relation-sig mdoc_relation-sig-conditions
 p256-instances local_check_p256 circuit_checker_p256 catalogue_polynomials_p256 catalogue_unfolding_p256 catalogue_forms_p256 catalogue_values_p256 catalogue_engine_p256
-catalogue-sig catalogue_sig
+catalogue-sig catalogue_values_p256_narrow catalogue_sig catalogue_sig-lt_cells catalogue_sig-compare

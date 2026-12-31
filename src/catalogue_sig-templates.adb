@@ -107,4 +107,189 @@ package body Catalogue_Sig.Templates is
       Last_Eqb := Q;
    end Assert_Eq_Bit;
 
+   procedure Narrow
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value; R : out CN.Value)
+   is
+   begin
+      if X.N <= CN.Value_Index'Last then
+         R := (N => X.N,
+               T => [for I in CN.Value_Index =>
+                       (if I <= X.N then X.T (I) else CN.Blank)]);
+      else
+         E.St := CE.Claim_Too_Large;
+         R := CN.Zero_Value;
+      end if;
+   end Narrow;
+
+   procedure Lor_Exclusive
+     (Cx : CE.Context; K : CC.Certificate;
+      A, B : Value; R : out Value)
+   is
+   begin
+      Add (Cx, K, A, B, R);
+   end Lor_Exclusive;
+
+   procedure Assert1
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value)
+   is
+      T : Value;
+      Q : A1_Rec := No_A1 with Ghost => Proof_Only;
+   begin
+      Lnot (Cx, K, X, T);
+      Q.N := Last_Not;
+      Q.VT := T;
+      Assert0 (Cx, K, T);
+      Q.A := CE.Last_Assert;
+      Last_A1 := Q;
+   end Assert1;
+
+   procedure Assert_Eq
+     (Cx : CE.Context; K : CC.Certificate;
+      A, B : Value)
+   is
+      D : Value;
+      Q : AEq_Rec := No_AEq with Ghost => Proof_Only;
+   begin
+      Sub (Cx, K, A, B, D);
+      Q.Ng := Last_Ng;
+      Q.D := D;
+      Assert0 (Cx, K, D);
+      Q.A := CE.Last_Assert;
+      Last_AEq := Q;
+   end Assert_Eq;
+
+   procedure Assert_Is_Bit
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value)
+   is
+      VV, D : Value;
+      Q : Bit_Rec := No_Bit with Ghost => Proof_Only;
+   begin
+      Times (Cx, K, X, X, VV);
+      Q.T := CE.Last_Times;
+      Q.VV := VV;
+      Sub (Cx, K, X, VV, D);
+      Q.Ng := Last_Ng;
+      Q.D := D;
+      Assert0 (Cx, K, D);
+      Q.A := CE.Last_Assert;
+      Last_Bit := Q;
+   end Assert_Is_Bit;
+
+   procedure Lt_Leaf
+     (Cx : CE.Context; K : CC.Certificate;
+      X, Y : CN.Value; Eq, Lt : out CN.Value)
+   is
+      WX : constant Value := Widen (X);
+      WY : constant Value := Widen (Y);
+      AXB, NA, QEq, QLt : Value;
+      Xr     : Xor_Rec := No_Xor with Ghost => Proof_Only;
+      NE, NN : Not_Rec := No_Not with Ghost => Proof_Only;
+      TL     : CE.Times_Rec := CE.No_Times with Ghost => Proof_Only;
+      C      : LC.Lt_Cell := LC.No_Lt_Cell with Ghost => Proof_Only;
+   begin
+      Lxor (Cx, K, WX, WY, AXB);
+      Xr := Last_Xor;
+      Lnot (Cx, K, AXB, QEq);
+      NE := Last_Not;
+      Lnot (Cx, K, WX, NA);
+      NN := Last_Not;
+      Land (Cx, K, NA, WY, QLt);
+      TL := CE.Last_Times;
+      C := LC.Make_Leaf (Xr, AXB, NE, NN, NA, TL, QEq, QLt);
+      if E.St = CE.Running then
+         LC.Lemma_Make_Leaf (Xr, AXB, NE, NN, NA, TL, QEq, QLt, X, Y, Cx);
+      end if;
+      Narrow (Cx, K, QEq, Eq);
+      Narrow (Cx, K, QLt, Lt);
+      if E.St = CE.Running then
+         CV.Lemma_Same_Value_Trans (LC.Eq (C), QEq, Widen (Eq));
+         CV.Lemma_Same_Value_Trans (LC.Lt (C), QLt, Widen (Lt));
+      end if;
+      Last_Cell := C;
+   end Lt_Leaf;
+
+   procedure Lt_Node
+     (Cx : CE.Context; K : CC.Certificate;
+      Eq0, Lt0, Eq1, Lt1 : CN.Value; Eq, Lt : out CN.Value)
+   is
+      WE0 : constant Value := Widen (Eq0);
+      WL0 : constant Value := Widen (Lt0);
+      WE1 : constant Value := Widen (Eq1);
+      WL1 : constant Value := Widen (Lt1);
+      T, QEq, QLt : Value;
+      TE, TL : CE.Times_Rec := CE.No_Times with Ghost => Proof_Only;
+      C      : LC.Lt_Cell := LC.No_Lt_Cell with Ghost => Proof_Only;
+   begin
+      Land (Cx, K, WE1, WE0, QEq);
+      TE := CE.Last_Times;
+      Land (Cx, K, WE1, WL0, T);
+      TL := CE.Last_Times;
+      Lor_Exclusive (Cx, K, WL1, T, QLt);
+      C := LC.Make_Node (TE, TL, WE0, WL0, WE1, WL1, T, QEq, QLt);
+      if E.St = CE.Running then
+         LC.Lemma_Make_Node (TE, TL, WE0, WL0, WE1, WL1, T, QEq, QLt, Cx);
+      end if;
+      Narrow (Cx, K, QEq, Eq);
+      Narrow (Cx, K, QLt, Lt);
+      if E.St = CE.Running then
+         CV.Lemma_Same_Value_Trans (LC.Eq (C), QEq, Widen (Eq));
+         CV.Lemma_Same_Value_Trans (LC.Lt (C), QLt, Widen (Lt));
+      end if;
+      Last_Cell := C;
+   end Lt_Node;
+
+   procedure Lt_Reduce
+     (Cx : CE.Context; K : CC.Certificate;
+      I0, I1 : Natural; A, B : Bit_Vector; Eq, Lt : out CN.Value)
+   is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Lt_Ok);
+      Eq0, Lt0, Eq1, Lt1 : CN.Value;
+      Im : Natural;
+      Lo : Lt_Table := Last_Lt with Ghost => Proof_Only;
+      C  : LC.Lt_Cell := LC.No_Lt_Cell with Ghost => Proof_Only;
+   begin
+      if I1 - I0 > 1 then
+         Im := I0 + (I1 - I0) / 2;
+         Lt_Reduce (Cx, K, I0, Im, A, B, Eq0, Lt0);
+         Lo := Last_Lt;
+         Lt_Reduce (Cx, K, Im, I1, A, B, Eq1, Lt1);
+         Lt_Node (Cx, K, Eq0, Lt0, Eq1, Lt1, Eq, Lt);
+         C := Last_Cell;
+         if E.St = CE.Running then
+            LC.Lemma_Node_Cong
+              (C, Widen (Eq0), Widen (Lt0), Widen (Eq1), Widen (Lt1),
+               LC.Eq (Lo (Im) (I0)), LC.Lt (Lo (Im) (I0)),
+               LC.Eq (Last_Lt (I1) (Im)), LC.Lt (Last_Lt (I1) (Im)), Cx);
+            pragma Assert
+              (Lt_Node_Ok (C, Lo (Im) (I0), Last_Lt (I1) (Im), Cx));
+         end if;
+         Lemma_Lt_Node (Lo, Last_Lt, I0, Im, I1, C, A, B, Cx);
+         Last_Lt := Lt_Merge (Lo, Last_Lt, I0, Im, I1, C);
+      else
+         Lt_Leaf (Cx, K, A (I0), B (I0), Eq, Lt);
+         C := Last_Cell;
+         Lemma_Lt_Leaf (Last_Lt, I0, C, A, B, Cx);
+         Last_Lt := Lt_Put (Last_Lt, I0, I1, C);
+      end if;
+      if E.St = CE.Running then
+         CV.Lemma_Same_Value_Trans
+           (LC.Eq (Last_Lt (I1) (I0)), LC.Eq (C), Widen (Eq));
+         CV.Lemma_Same_Value_Trans
+           (LC.Lt (Last_Lt (I1) (I0)), LC.Lt (C), Widen (Lt));
+      end if;
+   end Lt_Reduce;
+
+   procedure Vlt
+     (Cx : CE.Context; K : CC.Certificate;
+      A, B : Bit_Vector; R : out CN.Value)
+   is
+      Eq : CN.Value;
+   begin
+      Lt_Reduce (Cx, K, 0, A'Length, A, B, Eq, R);
+   end Vlt;
+
 end Catalogue_Sig.Templates;

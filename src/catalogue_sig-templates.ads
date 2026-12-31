@@ -18,10 +18,16 @@
 
 pragma SPARK_Mode (On);
 
+with Catalogue_Sig.Lt_Cells;
+with Catalogue_Sig.Compare;
+
 generic
    --  The engine of the run that instantiates the templates.
    E : in out CE.Engine;
 package Catalogue_Sig.Templates is
+
+   use Catalogue_Sig.Compare;
+   package LC renames Catalogue_Sig.Lt_Cells;
 
    subtype Value is CV.Value;
 
@@ -47,6 +53,15 @@ package Catalogue_Sig.Templates is
    Last_Not : Not_Rec := No_Not with Ghost => Proof_Only;
    Last_Xor : Xor_Rec := No_Xor with Ghost => Proof_Only;
    Last_Eqb : Eqb_Rec := No_Eqb with Ghost => Proof_Only;
+   Last_A1  : A1_Rec := No_A1 with Ghost => Proof_Only;
+   Last_AEq : AEq_Rec := No_AEq with Ghost => Proof_Only;
+   Last_Bit : Bit_Rec := No_Bit with Ghost => Proof_Only;
+
+   --  The record of the last comparison, and the cell of the last leaf
+   --  or node of lt_reduce.
+   Last_Lt   : Lt_Table := [others => [others => LC.No_Lt_Cell]]
+   with Ghost => Proof_Only;
+   Last_Cell : LC.Lt_Cell := LC.No_Lt_Cell with Ghost => Proof_Only;
 
    function Const (C : Element) return Value is (CV.Const (C))
    with Post => CV.Valid (Const'Result);
@@ -195,5 +210,162 @@ package Catalogue_Sig.Templates is
               Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
               and then
               (if E.St = CE.Running then Eqb_Ok (Last_Eqb, A, B, Cx)));
+
+   --  A value of the engine as a narrow value: its terms, or a refusal
+   --  (Claim_Too_Large) when it has more than the narrow capacity.
+   procedure Narrow
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value; R : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (X)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (R)
+              and then
+              (if E.St = CE.Running then CV.Same_Value (X, Widen (R))));
+
+   --  lor_exclusive, 278: a + b, for bits that are not both one.
+   procedure Lor_Exclusive
+     (Cx : CE.Context; K : CC.Certificate;
+      A, B : Value; R : out Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (A)
+              and then CV.Valid (B)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CV.Valid (R)
+              and then (if E.St = CE.Running then Orx_Ok (A, B, R)));
+
+   --  assert1, 192 to 195.
+   procedure Assert1
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (X)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then
+              (if E.St = CE.Running then A1_Ok (Last_A1, X, Cx)));
+
+   --  assert_eq of two elements, 197 to 199.
+   procedure Assert_Eq
+     (Cx : CE.Context; K : CC.Certificate;
+      A, B : Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (A)
+              and then CV.Valid (B)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then
+              (if E.St = CE.Running then AEq_Ok (Last_AEq, A, B, Cx)));
+
+   --  assert_is_bit, 218 to 221: v - v v = 0.
+   procedure Assert_Is_Bit
+     (Cx : CE.Context; K : CC.Certificate;
+      X : Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CV.Valid (X)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then
+              (if E.St = CE.Running then Bit_Ok (Last_Bit, X, Cx)));
+
+   --  A leaf of lt_reduce, 1192 to 1196, on the bits X and Y of the
+   --  ports; its cell in Last_Cell.
+   procedure Lt_Leaf
+     (Cx : CE.Context; K : CC.Certificate;
+      X, Y : CN.Value; Eq, Lt : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CN.Valid (X)
+              and then CN.Valid (Y)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (Eq) and then CN.Valid (Lt)
+              and then
+              (if E.St = CE.Running then
+                 Lt_Leaf_Ok (Last_Cell, X, Y, Cx)
+                 and then CV.Same_Value (LC.Eq (Last_Cell), Widen (Eq))
+                 and then CV.Same_Value (LC.Lt (Last_Cell), Widen (Lt))));
+
+   --  A node of lt_reduce, 1184 to 1191, from the results of its low
+   --  half (Eq0, Lt0) and its high half (Eq1, Lt1); its cell in
+   --  Last_Cell.
+   procedure Lt_Node
+     (Cx : CE.Context; K : CC.Certificate;
+      Eq0, Lt0, Eq1, Lt1 : CN.Value; Eq, Lt : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then CN.Valid (Eq0)
+              and then CN.Valid (Lt0) and then CN.Valid (Eq1)
+              and then CN.Valid (Lt1)),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (Eq) and then CN.Valid (Lt)
+              and then
+              (if E.St = CE.Running then
+                 LC.Node_Ok (Last_Cell, Widen (Eq0), Widen (Lt0),
+                             Widen (Eq1), Widen (Lt1), Cx)
+                 and then CV.Same_Value (LC.Eq (Last_Cell), Widen (Eq))
+                 and then CV.Same_Value (LC.Lt (Last_Cell), Widen (Lt))));
+
+   --  lt_reduce, 1182 to 1197: Eq and Lt of A and B from I0 to I1 - 1.
+   procedure Lt_Reduce
+     (Cx : CE.Context; K : CC.Certificate;
+      I0, I1 : Natural; A, B : Bit_Vector; Eq, Lt : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (A)
+              and then All_Valid (B)
+              and then I0 < I1
+              and then A'Last < Natural'Last
+              and then B'Last < Natural'Last
+              and then I0 >= A'First and then I0 >= B'First
+              and then I1 <= A'Last + 1 and then I1 <= B'Last + 1
+              and then I1 <= Red_Pos'Last),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (Eq) and then CN.Valid (Lt)
+              and then
+              (if E.St = CE.Running then
+                 Lt_Ok (Last_Lt, I0, I1, A, B, Cx)
+                 and then CV.Same_Value (LC.Eq (Last_Lt (I1) (I0)), Widen (Eq))
+                 and then CV.Same_Value (LC.Lt (Last_Lt (I1) (I0)), Widen (Lt)))),
+        Subprogram_Variant => (Decreases => I1 - I0);
+
+   --  vlt, 934 to 937, through lt, 698 to 707: A below B, on 1 to 256
+   --  bits.
+   procedure Vlt
+     (Cx : CE.Context; K : CC.Certificate;
+      A, B : Bit_Vector; R : out CN.Value)
+   with Pre  =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (A)
+              and then All_Valid (B)
+              and then A'First = 0 and then B'First = 0
+              and then A'Length = B'Length
+              and then A'Length in 1 .. Red_Pos'Last),
+        Post =>
+           (Proof_Only =>
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then CN.Valid (R)
+              and then
+              (if E.St = CE.Running then
+                 Lt_Ok (Last_Lt, 0, A'Length, A, B, Cx)
+                 and then CV.Same_Value (LC.Lt (Last_Lt (A'Length) (0)),
+                                         Widen (R))));
 
 end Catalogue_Sig.Templates;

@@ -22,6 +22,7 @@ with Catalogue_Forms_P256;
 with Catalogue_Unfolding_P256;
 with Catalogue_Polynomials_P256;
 with Catalogue_Values_P256;
+with Catalogue_Values_P256_Narrow;
 with Sumcheck_Algebra_P256;
 with Field_P256;
 with Proof_Levels;
@@ -34,6 +35,7 @@ package Catalogue_Sig is
    package CU renames Catalogue_Unfolding_P256;
    package CP renames Catalogue_Polynomials_P256;
    package CV renames Catalogue_Values_P256;
+   package CN renames Catalogue_Values_P256_Narrow;
    package SA renames Sumcheck_Algebra_P256;
    use type CE.Status;
 
@@ -79,7 +81,7 @@ package Catalogue_Sig is
    with Ghost => Proof_Only, Global => null,
         Pre  => Is_B (A) and then Is_B (B)
                 and then SA.Same (R, SA."*" (A, B)),
-        Post => Is_B (R) and then B_Of (R) = (B_Of (A) and B_Of (B));
+        Post => Is_B (R) and then B_Of (R) = (B_Of (A) and then B_Of (B));
 
    --  lxor_aux's value on elements A and B.
    function Xor_P (A, B : Element) return Element is
@@ -138,7 +140,7 @@ package Catalogue_Sig is
         Post => CV.Model_Fits and then Is_B (CV.EvalV (R, V))
                 and then B_Of (CV.EvalV (R, V))
                          = (B_Of (CV.EvalV (X, V))
-                            and B_Of (CV.EvalV (Y, V)));
+                            and then B_Of (CV.EvalV (Y, V)));
 
    --  lxor, logic.h 258 to 263, over a prime field (lxor_aux, 1071 to
    --  1081): A1 = 1 + (-2) a and B1 = 1 + (-2) b (rebase, the scaled
@@ -225,6 +227,145 @@ package Catalogue_Sig is
                 and then Is_B (CV.EvalV (X, V))
                 and then Is_B (CV.EvalV (Y, V)),
         Post => B_Of (CV.EvalV (X, V)) = B_Of (CV.EvalV (Y, V));
+
+   ----------------------------------------------------------------
+   --  Narrow values: the entries of vectors of bits
+   ----------------------------------------------------------------
+
+   --  A narrow value as a value of the engine: the same terms.
+   function Widen (A : CN.Value) return CV.Value is
+     (N => A.N,
+      T => [for I in CV.Value_Index =>
+              (if I <= A.N then A.T (I) else CV.Blank)])
+   with Global => null,
+        Post => (if CN.Valid (A) then CV.Valid (Widen'Result));
+
+   --  The same polynomial, so the same value at V.
+   procedure Lemma_Widen (A : CN.Value; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Post => CV.Model_Fits and then CN.Model_Fits
+                and then SA.Same (CV.EvalV (Widen (A), V),
+                                  CN.EvalV (A, V));
+
+   --  The bits of a vector, narrow values.
+   type Bit_Vector is array (Natural range <>) of CN.Value;
+
+   function All_Valid (A : Bit_Vector) return Boolean is
+     (for all I in A'Range => CN.Valid (A (I)))
+   with Global => null;
+
+   ----------------------------------------------------------------
+   --  lor_exclusive and the assertions, logic.h 192 to 221 and 278
+   ----------------------------------------------------------------
+
+   --  lor_exclusive, 278: a + b, for bits that are not both one.
+   function Orx_Ok (X, Y, R : CV.Value) return Boolean is
+     (CV.Model_Fits and then CV.Is_Sum (R, X, Y))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Orx_B (A, B, R : Element)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Is_B (A) and then Is_B (B)
+                and then not (B_Of (A) and then B_Of (B))
+                and then SA.Same (R, SA."+" (A, B)),
+        Post => Is_B (R) and then B_Of (R) = (B_Of (A) or else B_Of (B));
+
+   procedure Lemma_Orx_At (X, Y, R : CV.Value; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Orx_Ok (X, Y, R)
+                and then Is_B (CV.EvalV (X, V))
+                and then Is_B (CV.EvalV (Y, V))
+                and then not (B_Of (CV.EvalV (X, V))
+                              and then B_Of (CV.EvalV (Y, V))),
+        Post => Is_B (CV.EvalV (R, V))
+                and then B_Of (CV.EvalV (R, V))
+                         = (B_Of (CV.EvalV (X, V))
+                            or else B_Of (CV.EvalV (Y, V)));
+
+   --  assert1, 192 to 195: lnot of the bit (VT, its record N),
+   --  asserted zero (A).
+   type A1_Rec is record
+      N  : Not_Rec;
+      VT : CV.Value;
+      A  : CE.Assert_Done;
+   end record;
+
+   No_A1 : constant A1_Rec :=
+     (N => No_Not, VT => CV.Zero_Value, A => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   function A1_Ok (Q : A1_Rec; X : CV.Value; Cx : CE.Context)
+     return Boolean
+   is (Not_Ok (Q.N, X, Q.VT) and then CE.Done_Ok (Q.A, Q.VT, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_A1_At
+     (Q : A1_Rec; X : CV.Value; Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then A1_Ok (Q, X, Cx)
+                and then Facts_At (Cx, V)
+                and then Is_B (CV.EvalV (X, V)),
+        Post => B_Of (CV.EvalV (X, V));
+
+   --  assert_eq of two elements, 197 to 199: sub (a, b), as Sub
+   --  writes it (Ng = -1 b, D = a + Ng), asserted zero (A).
+   type AEq_Rec is record
+      Ng, D : CV.Value;
+      A     : CE.Assert_Done;
+   end record;
+
+   No_AEq : constant AEq_Rec :=
+     (Ng | D => CV.Zero_Value, A => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   function AEq_Ok (Q : AEq_Rec; X, Y : CV.Value; Cx : CE.Context)
+     return Boolean
+   is (CV.Model_Fits
+       and then CV.Is_Scaled (Q.Ng, SA.Neg (SA.One), Y)
+       and then CV.Is_Sum (Q.D, X, Q.Ng)
+       and then CE.Done_Ok (Q.A, Q.D, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_AEq_At
+     (Q : AEq_Rec; X, Y : CV.Value; Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then AEq_Ok (Q, X, Y, Cx)
+                and then Facts_At (Cx, V),
+        Post => CV.Model_Fits
+                and then SA.Same (CV.EvalV (X, V), CV.EvalV (Y, V));
+
+   --  assert_is_bit, 218 to 221: v - v v (the product T, VV its value,
+   --  then Sub's Ng and D), asserted zero (A). At V it gives v v = v;
+   --  that v is then 0 or 1 needs a field without zero divisors, which
+   --  the clause of the bits states.
+   type Bit_Rec is record
+      T     : CE.Times_Rec;
+      VV    : CV.Value;
+      Ng, D : CV.Value;
+      A     : CE.Assert_Done;
+   end record;
+
+   No_Bit : constant Bit_Rec :=
+     (T => CE.No_Times, VV | Ng | D => CV.Zero_Value, A => CE.No_Done)
+   with Ghost => Proof_Only;
+
+   function Bit_Ok (Q : Bit_Rec; X : CV.Value; Cx : CE.Context)
+     return Boolean
+   is (And_Ok (Q.T, X, X, Q.VV, Cx)
+       and then AEq_Ok ((Q.Ng, Q.D, Q.A), X, Q.VV, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   procedure Lemma_Bit_At
+     (Q : Bit_Rec; X : CV.Value; Cx : CE.Context; V : SA.Element_Array)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Bit_Ok (Q, X, Cx)
+                and then Facts_At (Cx, V),
+        Post => CV.Model_Fits
+                and then SA.Same (SA."*" (CV.EvalV (X, V), CV.EvalV (X, V)),
+                                  CV.EvalV (X, V));
 
    --  The pilot's instance of the templates: one xor of two bits, then
    --  the assertion that they are equal (assert_eq_bit's form,
