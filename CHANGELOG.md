@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- The logic of bits over P-256 (#173, ADR 0100 proposed, block 6's third pull request). The templates of upstream's gadgets that the signature circuit uses, over the base field of P-256, in a new proof partition, `catalogue-sig`:
+  - not, and, the prime field's xor (`lxor_aux`) and lor_exclusive;
+  - the assertions assert1, assert_eq, assert_eq_bit and assert_is_bit;
+  - `lt_reduce` and `vlt` on up to 256 bits, and parity;
+  - the plucker of two bits, its coefficients a parameter.
+
+  Each template keeps a record of how the engine ran it. A lemma reads the record, at values where the circuit's facts hold, as the template's Boolean function. A second instance of `Catalogue_Values`, with room for 27 terms, holds the entries of the vectors of bits. `P256_Field` gains `Half_Limbs` and two proved lemmas, 2 = 1 + 1 and 1/2 + 1/2 = 1. `Field_P256.Half` is now computed from `Half_Limbs`; `p256_kat` tests that it equals the former literal. The records that hold other records are private types in units of their own: the provers ran out of memory on the tables' lemmas when the records were visible. Chapter 10 Section 4.5 explains the templates and this rule.
 - The circuit checker and the catalogue over P-256 (#173, ADR 0100 proposed, block 6's second pull request): seven instances of the generic units over the base field of P-256, with the limits of ADR 0100, in a new proof partition, `p256-instances`. 8,140 checks, all proved. Three generic bodies change so that their lemmas prove over P-256: `circuit_checker-lemma_accepts.adb`, `catalogue_forms.adb` and `catalogue_values.adb`. Their proofs are split into smaller steps, with no contract, generic parameter or prover setting changed. The GF(2^128) instances are proved again with them: four of the five changed lemmas are faster, and the fifth takes 0.2 seconds more. ADR 0100's point 1 no longer says that no generic unit changes. Chapter 10 Section 4.4 explains the instances and the changes.
 - The relation of the version 7 signature circuit (#173, ADR 0100 proposed, block 6's first pull request). `Mdoc_Relation.Sig` states the circuit's checks as the circuit makes them, in ghost SPARK:
   - the public bits and the plucked elements of the MACs;

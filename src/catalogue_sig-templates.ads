@@ -1,7 +1,9 @@
 --  The templates of upstream's logic gadgets over the base field of
---  P-256 (lib/circuits/logic/logic.h at 0d92f80c): the engine's
---  operations, lnot, land, lxor (lxor_aux for a prime field) and
---  assert_eq_bit. Each runs the gadget's operations over the engine in
+--  P-256 (lib/circuits/logic at 0d92f80c): the engine's operations;
+--  lnot, land, lxor (lxor_aux for a prime field), lor_exclusive and
+--  assert_eq_bit; assert1, assert_eq and assert_is_bit; lt_reduce and
+--  vlt; parity; the plucker of two bits (bit_plucker.h, with
+--  polynomial.h's eval). Each runs the gadget's operations over the engine in
 --  the order of upstream's code and keeps the record of its last
 --  instance, which the caller copies to its place in the layout.
 --

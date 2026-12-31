@@ -8,7 +8,21 @@
 --  (logic.h 1071 to 1081), which maps each bit to 1 - 2 x, multiplies,
 --  and maps back by 1/2 - 1/2 p. Each operation has a record of how
 --  the engine ran it and a lemma that reads the record at values V
---  where the forms hold: bits in, the Boolean operation out.
+--  where the forms hold: bits in, the Boolean operation out. The
+--  assertions (assert1, assert_eq, assert_is_bit) have records and
+--  lemmas of the same kind.
+--
+--  The children:
+--  - Templates: the gadgets as upstream's code runs them;
+--  - Lt_Cells, Par_Cells, Pluck_Cells: the records of lt_reduce, of
+--    parity and of the plucker of two bits, as private types;
+--  - Compare: the tables of lt_reduce and parity, and their meaning.
+--
+--  The records are opaque to the proofs that only carry them: an
+--  expression function's body is hidden (Hide_Info), and a record
+--  that holds other records is a private type in a unit of its own,
+--  its private part hidden from clients. The provers ran out of memory
+--  when such records were visible (chapter 10, Section 4.5).
 --
 --  Nothing here is trusted. The records and the lemmas are ghost.
 --
@@ -374,10 +388,11 @@ package Catalogue_Sig is
    type Pluck_Coefs is array (Pow_Index) of Element;
    type Pluck_Table is array (0 .. 1) of Pluck_Coefs;
 
-   --  The pilot's instance of the templates: one xor of two bits, then
-   --  the assertion that they are equal (assert_eq_bit's form,
-   --  lxor then assert0), on the run's engine.
-   procedure Xor_Pilot
+   --  An instance of the templates on a run's engine, so that each
+   --  template is proved, until the check of the circuit instantiates
+   --  them: one xor of two bits, then the assertion that they are equal
+   --  (assert_eq_bit's form, lxor then assert0).
+   procedure Templates_Instance
      (E  : in out CE.Engine;
       Cx : CE.Context;
       K  : CC.Certificate;

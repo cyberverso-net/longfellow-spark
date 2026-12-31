@@ -283,7 +283,7 @@ package body Catalogue_Sig is
       Lemma_AEq_At ((Q.Ng, Q.D, Q.A), X, Q.VV, Cx, V);
    end Lemma_Bit_At;
 
-   procedure Xor_Pilot
+   procedure Templates_Instance
      (E  : in out CE.Engine;
       Cx : CE.Context;
       K  : CC.Certificate;
@@ -294,6 +294,6 @@ package body Catalogue_Sig is
    begin
       T.Lxor (Cx, K, A, B, R);
       T.Assert_Eq_Bit (Cx, K, A, B);
-   end Xor_Pilot;
+   end Templates_Instance;
 
 end Catalogue_Sig;
