@@ -444,7 +444,7 @@ Where it is in the code:
 | D10.12 | [`Catalogue_Engine`](../../src/catalogue_engine.ads) | `Point`, `Times`, `Assert0` | Silver; partition `catalogue` | `catalogue_kat` (one case per status) | ADR 0095 | none |
 | D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads), [`Catalogue_Hash.Templates`](../../src/catalogue_hash-templates.ads) | `Run`, `Check`, `Check_Files`, `Lemma_Hash_Bits`; the templates that read no shape | Silver on the run; `Check`'s postcondition proved (Gold); the lemmas at V Gold, over Lean lemmas where they use G1 (row L3); partition `catalogue` | the `cli` step: the registered pair accepted, four hostile cases refused (Section 5.4) | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
 | D10.14 | [`Catalogue_Hash.Blocks`](../../src/catalogue_hash-blocks.ads), [`Catalogue_Hash.Chain`](../../src/catalogue_hash-chain.ads), [`Catalogue_Hash.Steps`](../../src/catalogue_hash-steps.ads), [`Catalogue_Hash.Tail`](../../src/catalogue_hash-tail.ads), [`Catalogue_Hash.Theorem`](../../src/catalogue_hash-theorem.ads) | `Lemma_Transform_Block`, `Lemma_Assert_Hash`, `Lemma_Zero_Padding`, `Lemma_Extract_Vind`, `Lemma_Hash_Circuit` | Gold over Lean lemmas (rows L3, L4); partition `catalogue-clauses` | none: lemmas; their premises shown satisfiable by the `cli` step and `relation_cases` (Section 3.9) | ADR 0095 | `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
-| D10.15 | [`Catalogue_Sig`](../../src/catalogue_sig.ads), [`Catalogue_Sig.Templates`](../../src/catalogue_sig-templates.ads), [`Catalogue_Sig.Lt_Cells`](../../src/catalogue_sig-lt_cells.ads), [`Catalogue_Sig.Par_Cells`](../../src/catalogue_sig-par_cells.ads), [`Catalogue_Sig.Pluck_Cells`](../../src/catalogue_sig-pluck_cells.ads), [`Catalogue_Sig.Compare`](../../src/catalogue_sig-compare.ads) | `Lemma_Xor_At`, `Lemma_Lt_At`, `Lemma_Par_At`, `Lemma_Pluck_At`; the templates `Lxor`, `Vlt`, `Parity`, `Pluck` | the lemmas Gold, Silver on the templates; partition `catalogue-sig` (Section 4.5) | none yet: the templates run with the check of the signature circuit | ADR 0100 | `logic.h`, `bit_plucker.h`, `polynomial.h` at 0d92f80c |
+| D10.15 | [`Catalogue_Sig`](../../src/catalogue_sig.ads), [`Catalogue_Sig.Templates`](../../src/catalogue_sig-templates.ads), [`Catalogue_Sig.Lt_Cells`](../../src/catalogue_sig-lt_cells.ads), [`Catalogue_Sig.Par_Cells`](../../src/catalogue_sig-par_cells.ads), [`Catalogue_Sig.Pluck_Cells`](../../src/catalogue_sig-pluck_cells.ads), [`Catalogue_Sig.Compare`](../../src/catalogue_sig-compare.ads) | `Lemma_Xor_At`, `Lemma_Lt_At`, `Lemma_Par_At`, `Lemma_Pluck_At`; the templates `Lxor`, `Vlt`, `Parity`, `Pluck` | the lemmas Gold, Silver on the templates; partition `catalogue-sig` (Section 4.5) | `sig_templates_kat`, `sig_templates.txt` (Section 5.5) | ADR 0100 | `logic.h`, `bit_plucker.h`, `polynomial.h` at 0d92f80c |
 
 ### 3.1 What the checker computes
 
@@ -929,7 +929,7 @@ An assertion gives the fact it asserts. For assert_is_bit the fact is v · v = v
 
 The second rule was found the hard way. The lemmas that move cells between the tables of `lt_reduce` ran out of memory, after about 140 seconds, whenever the cells' components were visible. The size of the table was not the cause, and neither was the cell's contents as such. A table of cells that hold two values proved the same lemma in under a second. With the cell made private in its own unit, the tables' lemmas take under 6 seconds.
 
-**Not yet here.** The coefficients of the plucker are a parameter of its template. Their values over P-256, and how the proofs know them, come with the check of the circuit. Until then, one instance of the templates on a run's engine (`Templates_Instance`) has each template proved. The templates are proved, and not yet exercised by any test. Tests that run them on a small circuit over P-256 come next, before the message authentication code: runs that pass, sections of the certificate cut short or malformed, and the limit of 27 and 28 terms of a narrow value. The comparison with upstream's results comes with the check of the signature circuit, which brings a real circuit.
+**Not yet here.** The coefficients of the plucker are a parameter of its template. Their values over P-256, and how the proofs know them, come with the check of the circuit. Until then, one instance of the templates on a run's engine (`Templates_Instance`) has each template proved. The templates also run on a small circuit over P-256 (`sig_templates_kat`, Section 5.5). The comparison with upstream's results comes with the check of the signature circuit, which brings a real circuit.
 
 **What the proofs guarantee.** For every circuit, certificate and input that meet the preconditions, GNATprove proves:
 - **Silver** for every unit and template: no run-time error, and every recursive function terminates;
@@ -1113,6 +1113,83 @@ What it shows:
 - **The bounds are tight on the honest circuit.** The deepest honest claim has 18 variables in a monomial, the bound, and it is a product of `BitAdder::add` in block 0 (`scripts/bindings.py`, which unfolds every claim by the same rule), the gadget of the sums that the round constants enter. A difference that does not cancel in such a claim goes past it.
 
 The results: `catalogue_kat` 18 cases, none failed; the step `cli` on the proving machine (run of 12 December 2026): the registered pair `walk: accepted`, `catalogue: accepted`; the first three hostile cases `walk: accepted` and refused as in the table, exit status 1 each; the fourth, added on 13 December 2026, `walk: accepted` and `catalogue: not run`, exit status 1, in the gate of the pull request of #222 (14 December 2026). With the item's blocks (#172, run of 24 December 2026 on the proving machine, with the certificate of version 4): `catalogue_kat` 40 checks, none failed, and `checker_kat` 45; the registered pair `walk: accepted`, `catalogue: accepted`; the four cases above refused as in the table; the output named `walk: accepted`, `catalogue: claim_mismatch`; version 3 `certificate refused: old_version`; exit status 1 each.
+
+
+### 5.5 The templates over P-256
+
+**`tests/src/sig_templates_kat.adb`,** in `make test` (#304), runs the templates of Section 4.5 on the engine over P-256, with the library's executable contracts on.
+
+**The circuit.** The templates need a circuit that holds the variables their binding points name and the assertions they require. `tests/vectors/gen_sig_templates_vectors.py` writes one, `s1`, with the sections of its certificate (`tests/vectors/sig_templates.txt`):
+- The generator follows each scenario of the harness, operation by operation, in the order of `Catalogue_Sig.Templates`, over polynomials in the circuit's variables. It uses the engine's rules for binding points: one before each operand of a product that is not short, one after the product, among those the template asks for.
+- In the mode "bind", each binding point gets a new declared variable whose form is the value at that point. In the mode "none", each point gets none, and the value stays.
+- Each required assertion X gets a wire whose meaning is X, and an assertion term that reads it with the constant one.
+- The wires are laid out in layers from the inputs. 28 inputs, x1 to x28, six layers, 137 variables; the honest certificate is census.py's.
+
+Nothing in the generator is trusted. The engine checks every binding and every assertion by unfolding, and the harness checks every result by its value. A wrong binding or term from the generator can only make a case fail. `make vectors` writes the file again and requires it unchanged.
+
+**What the harness checks, for each case:**
+- the engine's status at the end of the run;
+- whether every entry of the section was read;
+- for a run that passes, the value of each result at every input tried. The values of the declared variables come from the forms the proved walk computes, not from the generator. The expected value is the template's Boolean function: xor, and, not, the exclusive or, a < b over the bits of two vectors (bit i of weight 2^i), the parity. For the plucker, the expected values are the two bits at each of its four points -3, -1, 1 and 3. The coefficients are upstream's (`bit_plucker.h` 125 to 152), computed in the field from 1/2, 7/12, 1/12, 13/24 and 1/24.
+
+**The cases that pass:**
+
+| Scenario | Modes | Inputs tried |
+|---|---|---|
+| `lxor`, `land`, `lnot`, `lor_exclusive` | none, bind | the four pairs of bits |
+| `assert_eq_bit`, `assert1`, `assert_eq`, `assert_is_bit` | none, bind | (the run, its assertions closed) |
+| `vlt` over 1 and 2 bits | none, bind | every pair of vectors |
+| `vlt` over 3, 4 and 5 bits | bind | every pair of vectors |
+| `vlt` over 8 bits | bind | 512 pairs, a fixed sample |
+| `parity` over 0, 1 and 4 bits | none | every vector |
+| `parity` over 2, 5 and 8 bits | bind | every vector |
+| the plucker | bind | the four points |
+| a narrow value of 27 terms | none | one input; its 27 terms kept |
+
+**The cases refused,** each one change from an honest run:
+
+| Case | What changes | Status |
+|---|---|---|
+| a narrow value of 28 terms | one term more than the narrow values hold | `Claim_Too_Large` |
+| `parity` over 5 bits, `vlt` over 3 and 4 bits, with no bindings | the values grow past 27 terms | `Claim_Too_Large` |
+| a binding cut | the section of `vlt` over 4 bits without its last binding | `Bindings_Short` |
+| a binding added | one binding more, none | passes with an entry left (`Bindings_Left`) |
+| a binding to an input | the first binding names x1, which is not declared | `Bad_Binding` |
+| a binding beyond the variables | the first binding names the first number with no variable | `Bad_Binding` |
+| a binding to another variable | the first binding names the second binding's variable | `Claim_Mismatch` |
+| a term cut | the section of the assertions without its last term | `Bindings_Short` |
+| a term added | the last term once more | passes with an entry left |
+| a term not an assertion | the first term names term 1, which has a constant other than zero | `Not_An_Assertion` |
+| another assertion | the first term names the second assertion | `Claim_Mismatch` |
+| a decoy assertion | `assert1 (x3)` named the circuit's assertion 2 - x3, whose highest monomial and coefficient are those of 1 - x3 | `Claim_Mismatch` |
+
+**The certificate's reader** reads the section of `vlt` over 4 bits and that of the assertions whole (`Ok`), and each cut short by the file's last bytes (`Truncated`).
+
+**The harness shows at each run that it can fail** (#295). Before the cases it runs two known wrong ones: the scenario of the logic gadgets expected to be refused with `Bad_Binding`, and xor compared with and at the bits 1, 1. Each must be counted as a failure, or the harness stops with an error.
+
+**Each group of cases was shown able to fail.** A defect was put in the code under test, the harness was run, and the defect was taken out, on 1 January 2027:
+- `lnot` computing 0 - x: 72 checks failed (the values of `lnot`, and the cases whose templates use it);
+- `lt_node` reading Eq0 and Lt1: 11 (the values of `vlt` without bindings; the runs with bindings refused with `Claim_Mismatch`);
+- `par_node` taking the xor of one half with itself: 28 (the values of `parity`);
+- the plucker's row scaling x^3 by the coefficient of x: 1 (its run refused with `Claim_Mismatch`);
+- `Narrow` refusing 27 terms: 1;
+- the engine accepting a binding to a variable not declared: 2 (the two cases of `Bad_Binding`);
+- the engine not closing the claim of a binding: 1 (the binding to another variable);
+- the engine not closing the claim of an assertion: 1 (the decoy assertion);
+- the section counted as read with entries left: 2;
+- the reader given the whole section where the cut one was expected: 1.
+
+**What it found.** The harness could not be built at first. Two assertions in the body of `Catalogue_Sig.Templates` named ghost entities of the level `Proof_Only` without being at that level (Section 4.5 says why the records are ghost). The proof accepts such an assertion; the build with assertions on refuses it, and until this harness no build with assertions on compiled the unit (`docs/guide/verification-approach.md`). The two assertions are now at the level `Proof_Only`, which changes nothing in the proof.
+
+The result, on the laptop on 1 January 2027: 38 cases, 2,543 checks, none failed, in about 9 seconds.
+
+To reproduce:
+
+```
+alr exec -- gprbuild -P tests/longfellow_spark_tests.gpr -p
+tests/bin/sig_templates_kat tests/vectors/sig_templates.txt
+python3 -I tests/vectors/gen_sig_templates_vectors.py   # the vectors again
+```
 
 ## 6. What stays trusted
 
