@@ -29,6 +29,7 @@ with Kat_Sections;
 with Interfaces;  use Interfaces;
 with Bytes;       use type Bytes.Byte_Array;
 with P256_Field;  use P256_Field;
+with Field_P256;
 
 procedure P256_KAT is
 
@@ -280,6 +281,23 @@ procedure P256_KAT is
             & Ada.Exceptions.Exception_Message (E));
    end Check_Case;
 
+   --  Field_P256.Half is defined from P256_Field.Half_Limbs. That it
+   --  equals the literal it replaced, (p + 1) / 2 written out below,
+   --  and that Half + Half = One, are tested here, not proved.
+   procedure Check_Field_P256_Constants is
+      Former_Half : constant Limb_Array :=
+        [16#0000000000000000#, 16#0000000080000000#,
+         16#8000000000000000#, 16#7FFFFFFF80000000#];
+   begin
+      Kat_Sections.Start ("Field_P256 constants", Passed, Failed);
+      Line_No := 0;
+      Check (Field_P256.Half = From_Canonical (Former_Half),
+             "Field_P256.Half differs from (p + 1) / 2");
+      Check (Add (Field_P256.Half, Field_P256.Half) = One,
+             "Field_P256.Half + Field_P256.Half /= One");
+      Kat_Sections.Count ("half", Passed, Failed);
+   end Check_Field_P256_Constants;
+
    procedure Run_File (Path : String) is
       File : TIO.File_Type;
    begin
@@ -313,6 +331,7 @@ begin
          Run_File (Ada.Command_Line.Argument (I));
       end loop;
    end if;
+   Check_Field_P256_Constants;
 
    Kat_Sections.Print;
    TIO.Put_Line ("passed" & Passed'Image & ", failed" & Failed'Image);

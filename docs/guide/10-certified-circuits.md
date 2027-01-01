@@ -11,7 +11,7 @@ What the chapter holds today, blocks 1 (#168) to 3 (#170):
 - what the proofs guarantee (Section 4);
 - the test of the relation against the registered circuit, case by case, and the checker's harness (Section 5);
 - what stays trusted (Section 6).
-- block 6 (#173): the relation of the version 7 signature circuit, its hypotheses and its limits (Section 7).
+- block 6 (#173): the checker and the catalogue over P-256, and the logic of bits over P-256 (Sections 4.4 and 4.5); the relation of the version 7 signature circuit, its hypotheses and its limits (Section 7).
 
 The relation is in `src/mdoc_relation.ads`, `src/mdoc_relation-hash.ads` and `src/mdoc_relation-hash-conditions.ads`, with the ghost compression function of `src/sha256-trace.ads`. All of it is ghost: it is never compiled into the library.
 
@@ -444,6 +444,7 @@ Where it is in the code:
 | D10.12 | [`Catalogue_Engine`](../../src/catalogue_engine.ads) | `Point`, `Times`, `Assert0` | Silver; partition `catalogue` | `catalogue_kat` (one case per status) | ADR 0095 | none |
 | D10.13 | [`Catalogue_Hash`](../../src/catalogue_hash.ads), [`Catalogue_Hash.Templates`](../../src/catalogue_hash-templates.ads) | `Run`, `Check`, `Check_Files`, `Lemma_Hash_Bits`; the templates that read no shape | Silver on the run; `Check`'s postcondition proved (Gold); the lemmas at V Gold, over Lean lemmas where they use G1 (row L3); partition `catalogue` | the `cli` step: the registered pair accepted, four hostile cases refused (Section 5.4) | ADR 0095 | `logic.h`, `bit_adder.h`, `bit_plucker.h`, `polynomial.h`, `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
 | D10.14 | [`Catalogue_Hash.Blocks`](../../src/catalogue_hash-blocks.ads), [`Catalogue_Hash.Chain`](../../src/catalogue_hash-chain.ads), [`Catalogue_Hash.Steps`](../../src/catalogue_hash-steps.ads), [`Catalogue_Hash.Tail`](../../src/catalogue_hash-tail.ads), [`Catalogue_Hash.Theorem`](../../src/catalogue_hash-theorem.ads) | `Lemma_Transform_Block`, `Lemma_Assert_Hash`, `Lemma_Zero_Padding`, `Lemma_Extract_Vind`, `Lemma_Hash_Circuit` | Gold over Lean lemmas (rows L3, L4); partition `catalogue-clauses` | none: lemmas; their premises shown satisfiable by the `cli` step and `relation_cases` (Section 3.9) | ADR 0095 | `flatsha256_circuit.h`, `mdoc_hash.h` at 0d92f80c |
+| D10.15 | [`Catalogue_Sig`](../../src/catalogue_sig.ads), [`Catalogue_Sig.Templates`](../../src/catalogue_sig-templates.ads), [`Catalogue_Sig.Lt_Cells`](../../src/catalogue_sig-lt_cells.ads), [`Catalogue_Sig.Par_Cells`](../../src/catalogue_sig-par_cells.ads), [`Catalogue_Sig.Pluck_Cells`](../../src/catalogue_sig-pluck_cells.ads), [`Catalogue_Sig.Compare`](../../src/catalogue_sig-compare.ads) | `Lemma_Xor_At`, `Lemma_Lt_At`, `Lemma_Par_At`, `Lemma_Pluck_At`; the templates `Lxor`, `Vlt`, `Parity`, `Pluck` | the lemmas Gold, Silver on the templates; partition `catalogue-sig` (Section 4.5) | none yet: the templates run with the check of the signature circuit | ADR 0100 | `logic.h`, `bit_plucker.h`, `polynomial.h` at 0d92f80c |
 
 ### 3.1 What the checker computes
 
@@ -895,6 +896,66 @@ The verification conditions of the partition `p256-instances`, from a run on the
 In all, 8,140 checks, 7,490 discharged by the provers. The flow analysis prints 12 warnings, none about a check. They are of the kinds Section 4.2 lists: initial values overwritten before they are read, and statements that have no effect after the return. The largest step counts are 270,832 in `Catalogue_Forms_P256` and 263,635 in `Circuit_Checker_P256`, 45 % and 44 % of the limit. The partition took 23.5 minutes on the server.
 
 What the proofs guarantee for each instance is what Sections 4.2 and 4.3 state for the generic, over P-256. The instances have no user yet: the templates of the signature circuit and the driver that runs the check on it come with the next steps of block 6.
+
+### 4.5 The bits over P-256
+
+The signature circuit computes in the base field of P-256, a prime field. Its logic of bits is upstream's `logic.h`, `bit_plucker.h` and `polynomial.h`, at 0d92f80c. The partition `catalogue-sig` holds the templates of that logic, in the unit `Catalogue_Sig` and its children. Like the hash circuit's templates (Section 3.6), each template runs the gadget's operations on the engine in the order of upstream's code, and keeps a record of what the engine did.
+
+**A bit in a prime field.** A bit is a field element that is 0 or 1:
+- not x is 1 − x, with no gate;
+- x and y is the product x · y;
+- x xor y cannot be x + y, as it is over GF(2^128), because 1 + 1 is 2 here, not 0. Upstream's `lxor_aux` (`logic.h` 1071 to 1081) maps each bit to 1 − 2x, which is 1 or −1. It multiplies the two, which multiplies the signs, and maps back by 1/2 − (1/2)p. The constants −2, 1/2 and −1/2 are field elements. `P256_Field` proves that 2 is 1 + 1 and that 1/2 + 1/2 = 1 (`Lemma_P2`, `Lemma_Half`).
+
+**The templates:**
+- the operations above, and lor_exclusive, which is x + y and is used only when x and y are never both 1;
+- the assertions assert1 (x is 1), assert_eq (x − y is 0), assert_eq_bit (x xor y is 0) and assert_is_bit (x − x · x is 0);
+- `lt_reduce` and `vlt` (`logic.h` 698 to 707 and 1182 to 1197): A below B, on up to 256 bits, compared by halves;
+- parity (`logic.h` 1200 to 1211): the xor of a vector of bits, by halves;
+- the plucker of two bits (`bit_plucker.h` 140 to 152): two bits from one packed field element E. It computes x², x³ and, for each bit, a polynomial of degree 3 at E, then asserts that the result is a bit.
+
+**What the records give.** For each template, a lemma reads the record at values V where the circuit's facts hold: the forms of the engine hold at V, and every assertion's product is zero there. If the inputs are bits at V, the output is a bit at V and is the template's Boolean function:
+- `Lemma_Xor_At`: the xor;
+- `Lemma_Lt_At`: Eq is "A and B agree on the range", Lt is "A is below B, with the last bit the most significant";
+- `Lemma_Par_At`: the xor of the bits of the range;
+- `Lemma_Pluck_At`: each output is the polynomial at E, and v · v = v.
+
+An assertion gives the fact it asserts. For assert_is_bit the fact is v · v = v, not yet v ∈ {0, 1}: going from one to the other needs a field without zero divisors. The clause of the bits states that step.
+
+**The narrow values.** The engine's values over P-256 have room for 1,027 terms, which makes each one about 82 KB. The entries of the vectors of bits have at most a few terms. They use a second instance of `Catalogue_Values` with room for 27 terms, about 2 KB, `Catalogue_Values_P256_Narrow`. `Widen` and `Narrow` move a value between the two, keeping its terms. `Narrow` stops the run with `Claim_Too_Large` when a value has more terms than fit.
+
+**Why the records are opaque.** A record that holds the engine's values is large. A proof that has all of a record's components in its context can exhaust the provers' memory, even when it only moves the record from one place to another. Two rules keep the records out of the proofs that only carry them:
+- a predicate on a record that the proofs pass along is an expression function whose body is hidden (`Hide_Info "Expression_Function_Body"`). A lemma opens it where it is needed (`Lemma_Xor_Intro`, `Lemma_Xor_At`);
+- a record that holds other records, such as a cell of `lt_reduce`'s table, is a private type in a unit of its own, `Lt_Cells`, `Par_Cells` or `Pluck_Cells`. Its private part is hidden from clients (`Hide_Info "Private_Part"`), and clients read it only through its predicates and lemmas.
+
+The second rule was found the hard way. The lemmas that move cells between the tables of `lt_reduce` ran out of memory, after about 140 seconds, whenever the cells' components were visible. The size of the table was not the cause, and neither was the cell's contents as such. A table of cells that hold two values proved the same lemma in under a second. With the cell made private in its own unit, the tables' lemmas take under 6 seconds.
+
+**Not yet here.** The coefficients of the plucker are a parameter of its template. Their values over P-256, and how the proofs know them, come with the check of the circuit. Until then, one instance of the templates on a run's engine (`Templates_Instance`) has each template proved. The templates are proved, and not yet exercised by any test. Tests that run them on a small circuit over P-256 come next, before the message authentication code: runs that pass, sections of the certificate cut short or malformed, and the limit of 27 and 28 terms of a narrow value. The comparison with upstream's results comes with the check of the signature circuit, which brings a real circuit.
+
+**What the proofs guarantee.** For every circuit, certificate and input that meet the preconditions, GNATprove proves:
+- **Silver** for every unit and template: no run-time error, and every recursive function terminates;
+- **Gold** for the records and their lemmas: each template, when the engine is still running after it, leaves the record its postcondition states, and each lemma at V gives the Boolean function above.
+
+The verification conditions of the partition, from a run on the proving machine on 31 December 2026, with the same toolchain and prover configuration as above; command `make prove-partition PARTITION=catalogue-sig`, then `python3 -I scripts/vc-count.py --partition catalogue-sig`:
+
+| Check | `Catalogue_Values_P256_Narrow` | `Catalogue_Sig` | `.Lt_Cells` | `.Par_Cells` | `.Pluck_Cells` | `.Compare` | Discharged by |
+|---|---|---|---|---|---|---|---|
+| Data dependencies (`Global`) | 59 | 32 | 11 | 10 | 13 | 38 | flow analysis |
+| Initialisation | 11 | 64 | 0 | 0 | 0 | 0 | flow analysis |
+| Termination | 33 | 18 | 6 | 5 | 8 | 20 | flow analysis |
+| Range checks | 76 | 33 | 0 | 0 | 0 | 25 | provers |
+| Division checks (`/`, `mod`) | 0 | 2 | 0 | 0 | 0 | 1 | provers |
+| Overflow checks | 8 | 11 | 0 | 0 | 0 | 7 | provers |
+| Index checks | 96 | 41 | 0 | 0 | 0 | 34 | provers |
+| Null dereferences | 0 | 6 | 0 | 0 | 0 | 0 | provers |
+| Type predicates | 251 | 198 | 25 | 10 | 49 | 19 | provers |
+| Preconditions of the calls | 284 | 312 | 56 | 23 | 78 | 249 | provers |
+| Assertions | 30 | 29 | 0 | 0 | 0 | 44 | provers |
+| Loop invariants (base case and preservation) | 32 | 0 | 0 | 0 | 0 | 6 | provers |
+| Postconditions | 31 | 46 | 7 | 7 | 7 | 18 | provers |
+| Variants of the recursive functions | 15 | 4 | 0 | 0 | 0 | 18 | provers |
+| **Total** | **926** | **796** | **105** | **55** | **155** | **479** | all proved: none justified, none unproved, no `pragma Assume` |
+
+The templates are generic, so their checks are counted in the unit that instantiates them, `Catalogue_Sig`. In all, 2,516 checks, 2,188 discharged by the provers. The flow analysis prints 49 warnings, none about a check: 4 in `Catalogue_Values_P256_Narrow`, statements with no effect; 45 in `Catalogue_Sig`, most of them initial values of the templates' records overwritten before they are read, and records set by a template and not read after it. The largest check took 24 seconds, the largest of the tables' lemmas 6 seconds. The partition took 9 minutes.
 
 ## 5. What is only tested
 

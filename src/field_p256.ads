@@ -13,6 +13,9 @@
 --  and re-checked by the harness sumcheck_kat with Mul at every run:
 --  tested, not proved (register row V11).
 --  Limbs are little-endian, as in P256_Field.
+--  Half is defined from P256_Field.Half_Limbs: Half + Half = One is
+--  proved (P256_Field.Lemma_Half); that it equals the literal it
+--  replaced is tested by p256_kat, not proved.
 --
 --  Proof status: Silver, and Gold on the contracts the unit declares
 --  (chapter 3 Section 3.1). Checked_Inv: Ok implies R * D = One, which
@@ -43,11 +46,13 @@ package Field_P256 is
    --  the Montgomery form of P256_Field at elaboration (ADR 0069).
    P2 : constant P256_Field.Element := P256_Field.Of_Natural (2);
 
-   --  (p + 1) / 2 = 1 / 2
+   --  (p + 1) / 2 = 1 / 2, from P256_Field.Half_Limbs, whose lemma
+   --  Lemma_Half proves Half + Half = One. That it equals the literal it
+   --  replaced (the same four limbs written out) is tested by p256_kat,
+   --  not proved. Like the other constants, it is computed once at
+   --  elaboration, from public limbs.
    Half : constant P256_Field.Element :=
-     P256_Field.From_Canonical
-       ([16#0000000000000000#, 16#0000000080000000#,
-         16#8000000000000000#, 16#7FFFFFFF80000000#]);
+     P256_Field.From_Canonical (P256_Field.Half_Limbs);
 
    --  p - 1 = -1 = 1 / (-1)
    Minus_One : constant P256_Field.Element :=
