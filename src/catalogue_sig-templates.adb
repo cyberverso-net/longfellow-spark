@@ -265,7 +265,8 @@ package body Catalogue_Sig.Templates is
                LC.Eq (Lo (Im) (I0)), LC.Lt (Lo (Im) (I0)),
                LC.Eq (Last_Lt (I1) (Im)), LC.Lt (Last_Lt (I1) (Im)), Cx);
             pragma Assert
-              (Lt_Node_Ok (C, Lo (Im) (I0), Last_Lt (I1) (Im), Cx));
+              (Proof_Only =>
+                 Lt_Node_Ok (C, Lo (Im) (I0), Last_Lt (I1) (Im), Cx));
          end if;
          Lemma_Lt_Node (Lo, Last_Lt, I0, Im, I1, C, A, B, Cx);
          Last_Lt := Lt_Merge (Lo, Last_Lt, I0, Im, I1, C);
@@ -349,7 +350,8 @@ package body Catalogue_Sig.Templates is
               (C, Widen (R0), Widen (R1),
                PC.R (Lo (Im) (I0)), PC.R (Last_Par (I1) (Im)), Cx);
             pragma Assert
-              (Par_Node_Ok (C, Lo (Im) (I0), Last_Par (I1) (Im), Cx));
+              (Proof_Only =>
+                 Par_Node_Ok (C, Lo (Im) (I0), Last_Par (I1) (Im), Cx));
          end if;
          Lemma_Par_Node (Lo, Last_Par, I0, Im, I1, C, A, Cx);
          Last_Par := Par_Merge (Lo, Last_Par, I0, Im, I1, C);
