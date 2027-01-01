@@ -15,6 +15,10 @@
 --  Proof status: proved in each instance (Gold on the records, Silver
 --  on the engine's operations). Partition catalogue-sig.
 --
+--  Tested: tests/src/sig_templates_kat.adb runs each template on a
+--  small circuit over P-256, its results checked at every input tried
+--  (chapter 10 Section 5.5).
+--
 --  Constant time: NOT APPLICABLE. The templates run over public data,
 --  the circuit and its certificate.
 
