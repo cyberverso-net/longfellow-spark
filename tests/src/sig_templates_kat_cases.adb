@@ -5,6 +5,7 @@
 pragma SPARK_Mode (Off);
 
 with Ada.Command_Line;
+with Ada.Unchecked_Deallocation;
 with Ada.Exceptions;
 with Ada.Text_IO;
 with Interfaces;    use Interfaces;
@@ -15,6 +16,7 @@ with Circuit_Certificates;
 with Circuit_Reader_P256;
 with Sumcheck_Algebra_P256;
 with Catalogue_Forms_P256;
+with Catalogue_Unfolding_P256;
 with Catalogue_Engine_P256;
 with Catalogue_Values_P256;
 with Catalogue_Values_P256_Narrow;
@@ -227,6 +229,15 @@ procedure Sig_Templates_KAT_Cases is
      ([0 => [Frac (1, 2), Frac (-7, 12), SA.Zero, Frac (1, 12)],
        1 => [Frac (1, 2), Frac (13, 24), SA.Zero, Frac (-1, 24)]]);
 
+   --  The tables Build allocates, freed after each scenario: a pool of
+   --  forms over P-256 is about 20 MB.
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Catalogue_Unfolding_P256.Slot_Pool, CF.Pool_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Catalogue_Unfolding_P256.Start_Array, CF.Start_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (CF.Assert_Table, CF.Assert_Access);
+
    --  Runs scenario Name on certificate K; St and Read as the engine
    --  gives them. When the run passes, checks its results (Msg names
    --  the case).
@@ -420,6 +431,9 @@ procedure Sig_Templates_KAT_Cases is
          Read := CE.Section_Read (E, K);
          CE.End_Run (E);
       end;
+      Free (Pool);
+      Free (Start);
+      Free (Asserts);
    end Scenario;
 
    -------------------------------------------------------------------
