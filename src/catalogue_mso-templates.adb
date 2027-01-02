@@ -372,22 +372,43 @@ package body Catalogue_Mso.Templates is
       Amount : Len_Bits; Count : Positive; First, N : Natural;
       B : out Table_Ptr)
    is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Srcs);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Sel_Values);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Cell_At);
       --  The rows the routing writes: those below Count + 512, the
       --  first round's reach, and below N.
-      Rows : constant Positive :=
-        Natural'Max (Count, Natural'Min (N, Count + 512));
+      Rows : constant Positive := Sh_Rows (Count, N);
       Is_Amount : Bit_Vector (0 .. 7) := [others => CV.Zero_Value];
       Am, Cs    : Bit_Vector (0 .. 2);
-      R, Pr, S  : Value;
       Lo        : Natural range 0 .. 9;
       Sh        : Natural range 1 .. 512;
+
+      --  The records: the shift's, the round's, and those of the cell
+      --  being computed (its products, their values, the sums, the
+      --  sources).
+      Sr  : Shift_Rec := No_Shift_Rec with Ghost => Proof_Only;
+      Rd  : Sh_Round_Rec := No_Sh_Round_Rec with Ghost => Proof_Only;
+      Cl  : Sh_Cell_Table := No_Sh_Round_Rec.Cells with Ghost => Proof_Only;
+      Prev : Sh_Table := No_Shift_Rec.Sn (0) with Ghost => Proof_Only;
+      Nc  : SC.Cell := No_Sh_Round_Rec.Cells (0, 0) with Ghost => Proof_Only;
 
       --  Byte I's bit W before this round: a row written, an input
       --  byte, or the zero byte past the end of A.
       function Src (I : Natural; W : Natural) return Value is
         (if I < Rows then B (I) (W)
          elsif I < N then Var (First + 8 * I + W)
-         else Bit (False))
+         else CV.Zero_Value)
       with Pre  =>
              (Runtime    =>
                 B /= null and then B'First = 0
@@ -397,65 +418,209 @@ package body Catalogue_Mso.Templates is
                 and then First <= Natural'Last - 8 * 4096,
               Proof_Only => All_Valid (B.all)),
            Post => (Proof_Only => CV.Valid (Src'Result));
-   begin
-      B := new Byte_Table'(0 .. Rows - 1 => [others => CV.Zero_Value]);
-      for I in 0 .. Rows - 1 loop
-         if I < N then
-            for W in Byte_Bits'Range loop
-               B (I) (W) := Var (First + 8 * I + W);
-               pragma Loop_Invariant
-                 (Proof_Only =>
-                    B /= null and then B'First = 0
-                    and then B'Last = Rows - 1
-                    and then All_Valid (B.all));
-            end loop;
-         end if;
-         pragma Loop_Invariant
-           (Proof_Only =>
-              B /= null and then B'First = 0 and then B'Last = Rows - 1
-              and then All_Valid (B.all));
-      end loop;
-      --  ceil (12 / 4) = 3 bits a round, from the top: the amount's
-      --  bits Lo to Lo + 2, a shift of 2 ** Lo (238 to 246).
-      for Round in 1 .. 4 loop
-         Lo := 12 - 3 * Round;
-         Sh := (case Round is
-                   when 1 => 2 ** 9, when 2 => 2 ** 6,
-                   when 3 => 2 ** 3, when 4 => 2 ** 0);
-         Am := [for J in 0 .. 2 => Amount (Lo + J)];
-         --  shift_step, 310 to 315: whether those bits are J.
+
+      --  One cell of a round: output I, bit W, the sum of the eight
+      --  products of a selector and its source (really_shift, 408 to
+      --  420). Its record is Nc.
+      procedure Shift_Cell
+        (I : Natural; W : Byte_Bit; Round : Sh_Round; Rs : out Value)
+      with Pre  =>
+             (Proof_Only =>
+                Ok (Cx, K) and then Wit (Cx, K)
+                and then All_Valid (Is_Amount)
+                and then B /= null and then B'First = 0
+                and then B'Last = Rows - 1 and then All_Valid (B.all)
+                and then Count <= 1024 and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096
+                and then Rows = Sh_Rows (Count, N) and then Rows <= 1536
+                and then Sh = Sh_Of (Round)
+                and then I < Natural'Min (N, Count + Sh)
+                and then
+                (for all X in I + 1 .. Rows - 1 =>
+                   (for all W2 in Byte_Bit =>
+                      CV.Same_Value
+                        (B (X) (W2), Sr.Sn (Round - 1) (X) (W2))))
+                and then
+                (for all W2 in W .. 7 =>
+                   CV.Same_Value
+                     (B (I) (W2), Sr.Sn (Round - 1) (I) (W2)))
+                and then
+                (if E.St = CE.Running then
+                   (for all J in SC.Sel_Index =>
+                      SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx)
+                      and then CV.Same_Value
+                                 (Is_Amount (J), SC.Sel_Out (Rd.Sel (J)))))),
+           Post =>
+             (Proof_Only =>
+                Ok (Cx, K) and then Wit (Cx, K)
+                and then Kept (E.St'Old) and then CV.Valid (Rs)
+                and then
+                (if E.St = CE.Running then
+                   Cell_At
+                     (Nc, Rd.Sel, Sr.Sn (Round - 1), Rows, N, First, Sh, I,
+                      W, Cx)
+                   and then CV.Same_Value (Rs, SC.Out_Of (Nc))));
+
+      procedure Shift_Cell
+        (I : Natural; W : Byte_Bit; Round : Sh_Round; Rs : out Value)
+      is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Srcs);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Sel_Values);
+         Pr, S : Value;
+         Prs : SC.Prods := [others => CE.No_Times] with Ghost => Proof_Only;
+         Pvs : SC.Sel_Values := [others => CV.Zero_Value]
+         with Ghost => Proof_Only;
+         Xs  : SC.Sel_Values := [others => CV.Zero_Value]
+         with Ghost => Proof_Only;
+         Sms : SC.Sums := [others => CV.Zero_Value] with Ghost => Proof_Only;
+      begin
+         Rs := CV.Zero_Value;
          for J in 0 .. 7 loop
-            Gd.Vbit (Unsigned_64 (J), Cs);
-            Gd.Eq_Reduce (Cx, K, 0, 3, Cs, Am, Is_Amount (J));
+            Xs (J) := Src (I + J * Sh, W);
+            Lemma_Same_Value_Refl (Xs (J));
+            pragma Assert
+              (Proof_Only =>
+                 CV.Same_Value
+                   (Xs (J),
+                    Sh_Src (Sr.Sn (Round - 1), Rows, N, First,
+                            I + J * Sh, W)));
+            Gd.Times (Cx, K, Is_Amount (J), Src (I + J * Sh, W), Pr);
+            Prs (J) := CE.Last_Times;
+            Pvs (J) := Pr;
+            if E.St = CE.Running then
+               Lemma_And_Intro
+                 (Prs (J), Is_Amount (J), Xs (J), Pvs (J), Cx);
+            end if;
+            Sms (J) := Rs;
+            Gd.Lor_Exclusive (Cx, K, Rs, Pr, S);
+            Rs := S;
             pragma Loop_Invariant
               (Proof_Only =>
                  Ok (Cx, K) and then Wit (Cx, K)
                  and then Kept (E.St'Loop_Entry)
-                 and then All_Valid (Is_Amount) and then All_Valid (Am));
+                 and then CV.Valid (Rs));
             pragma Loop_Invariant
               (Proof_Only =>
-                 B /= null and then B'First = 0 and then B'Last = Rows - 1
+                 B /= null and then B'First = 0
+                 and then B'Last = Rows - 1
                  and then All_Valid (B.all));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 CV.Same_Value (Sms (0), CV.Zero_Value)
+                 and then
+                 (for all J2 in 0 .. J =>
+                    CV.Same_Value
+                      (Xs (J2),
+                       Sh_Src (Sr.Sn (Round - 1), Rows, N, First,
+                               I + J2 * Sh, W))));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all J2 in 0 .. J =>
+                       CH.And_Ok (Prs (J2), Is_Amount (J2), Xs (J2),
+                                  Pvs (J2), Cx))
+                    and then
+                    (for all J2 in 0 .. J - 1 =>
+                       CH.Xor_Ok (Sms (J2), Pvs (J2), Sms (J2 + 1)))
+                    and then CH.Xor_Ok (Sms (J), Pvs (J), Rs)));
          end loop;
-         --  really_shift, 408 to 420.
+         Sms (8) := Rs;
+         Nc := SC.Make_Cell (Prs, Pvs, Sms);
+         if E.St = CE.Running then
+            SC.Lemma_Make_Cell
+              (Prs, Pvs, Sms, SC.Sel_Values (Is_Amount), Xs, Cx);
+            Lemma_Sels_Same (SC.Sel_Values (Is_Amount), Rd.Sel);
+            Lemma_Srcs_Same
+              (Xs, Sr.Sn (Round - 1), Rows, N, First, Sh, I, W);
+            SC.Lemma_Cell_Cong
+              (Nc, SC.Sel_Values (Is_Amount), Xs,
+               Sh_Sel_Values (Rd.Sel),
+               Sh_Srcs (Sr.Sn (Round - 1), Rows, N, First, Sh, I, W),
+               Cx);
+         end if;
+      end Shift_Cell;
+
+      --  The rows of a round: the cells below Count + Sh and N (really_shift,
+      --  408 to 420). The rows above are kept.
+      procedure Shift_Rows (Round : Sh_Round)
+      with Pre  =>
+             (Proof_Only =>
+                Ok (Cx, K) and then Wit (Cx, K)
+                and then All_Valid (Is_Amount)
+                and then B /= null and then B'First = 0
+                and then B'Last = Rows - 1 and then All_Valid (B.all)
+                and then Count <= 1024 and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096
+                and then Rows = Sh_Rows (Count, N) and then Rows <= 1536
+                and then Sh = Sh_Of (Round)
+                and then
+                (for all X in 0 .. Rows - 1 =>
+                   (for all W2 in Byte_Bit =>
+                      CV.Same_Value
+                        (B (X) (W2), Sr.Sn (Round - 1) (X) (W2))))
+                and then
+                (if E.St = CE.Running then
+                   (for all J in SC.Sel_Index =>
+                      SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx)
+                      and then CV.Same_Value
+                                 (Is_Amount (J), SC.Sel_Out (Rd.Sel (J)))))),
+           Post =>
+             (Proof_Only =>
+                Ok (Cx, K) and then Wit (Cx, K)
+                and then Kept (E.St'Old)
+                and then B /= null and then B'First = 0
+                and then B'Last = Rows - 1 and then All_Valid (B.all)
+                and then
+                (for all X in Natural'Min (N, Count + Sh) .. Rows - 1 =>
+                   (for all W2 in Byte_Bit =>
+                      CV.Same_Value
+                        (B (X) (W2), Sr.Sn (Round - 1) (X) (W2))))
+                and then
+                (if E.St = CE.Running then
+                   (for all I2 in 0 .. Natural'Min (N, Count + Sh) - 1 =>
+                      (for all W2 in Byte_Bit =>
+                         Cell_At
+                           (Cl (I2, W2), Rd.Sel, Sr.Sn (Round - 1), Rows, N,
+                            First, Sh, I2, W2, Cx)))
+                   and then
+                   (for all I2 in 0 .. Natural'Min (N, Count + Sh) - 1 =>
+                      (for all W2 in Byte_Bit =>
+                         CV.Same_Value
+                           (B (I2) (W2), SC.Out_Of (Cl (I2, W2)))))));
+
+      procedure Shift_Rows (Round : Sh_Round) is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CH.Xor_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CH.And_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CE.Place_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Srcs);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Sel_Values);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Cell_At);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CV.Same_Value);
+         R : Value;
+      begin
          for I in 0 .. Natural'Min (N, Count + Sh) - 1 loop
             for W in Byte_Bits'Range loop
-               R := Bit (False);
-               for J in 0 .. 7 loop
-                  Gd.Times (Cx, K, Is_Amount (J), Src (I + J * Sh, W), Pr);
-                  Gd.Lor_Exclusive (Cx, K, R, Pr, S);
-                  R := S;
-                  pragma Loop_Invariant
-                    (Proof_Only =>
-                       Ok (Cx, K) and then Wit (Cx, K)
-                       and then Kept (E.St'Loop_Entry)
-                       and then CV.Valid (R));
-                  pragma Loop_Invariant
-                    (Proof_Only =>
-                       B /= null and then B'First = 0
-                       and then B'Last = Rows - 1
-                       and then All_Valid (B.all));
-               end loop;
+               Shift_Cell (I, W, Round, R);
+               Cl (I, W) := Nc;
                B (I) (W) := R;
                pragma Loop_Invariant
                  (Proof_Only =>
@@ -465,6 +630,40 @@ package body Catalogue_Mso.Templates is
                  (Proof_Only =>
                     B /= null and then B'First = 0 and then B'Last = Rows - 1
                     and then All_Valid (B.all));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    (for all X in I + 1 .. Rows - 1 =>
+                       (for all W2 in Byte_Bit =>
+                          CV.Same_Value
+                            (B (X) (W2), Sr.Sn (Round - 1) (X) (W2))))
+                    and then
+                    (for all W2 in W + 1 .. 7 =>
+                       CV.Same_Value
+                         (B (I) (W2), Sr.Sn (Round - 1) (I) (W2))));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    (if E.St = CE.Running then
+                       (for all J in SC.Sel_Index =>
+                          SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx)
+                          and then CV.Same_Value
+                                     (Is_Amount (J), SC.Sel_Out (Rd.Sel (J))))
+                       and then
+                       (for all I2 in 0 .. I - 1 =>
+                          (for all W2 in Byte_Bit =>
+                             Cell_At
+                               (Cl (I2, W2), Rd.Sel, Sr.Sn (Round - 1), Rows,
+                                N, First, Sh, I2, W2, Cx)
+                             and then CV.Same_Value
+                                        (B (I2) (W2),
+                                         SC.Out_Of (Cl (I2, W2)))))
+                       and then
+                       (for all W2 in 0 .. W =>
+                          Cell_At
+                            (Cl (I, W2), Rd.Sel, Sr.Sn (Round - 1), Rows, N,
+                             First, Sh, I, W2, Cx)
+                          and then CV.Same_Value
+                                     (B (I) (W2),
+                                      SC.Out_Of (Cl (I, W2))))));
             end loop;
             pragma Loop_Invariant
               (Proof_Only =>
@@ -474,7 +673,216 @@ package body Catalogue_Mso.Templates is
               (Proof_Only =>
                  B /= null and then B'First = 0 and then B'Last = Rows - 1
                  and then All_Valid (B.all));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all X in I + 1 .. Rows - 1 =>
+                    (for all W2 in Byte_Bit =>
+                       CV.Same_Value
+                         (B (X) (W2), Sr.Sn (Round - 1) (X) (W2)))));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all J in SC.Sel_Index =>
+                       SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx)
+                       and then CV.Same_Value
+                                  (Is_Amount (J), SC.Sel_Out (Rd.Sel (J))))
+                    and then
+                    (for all I2 in 0 .. I =>
+                       (for all W2 in Byte_Bit =>
+                          Cell_At
+                            (Cl (I2, W2), Rd.Sel, Sr.Sn (Round - 1), Rows,
+                             N, First, Sh, I2, W2, Cx)
+                          and then CV.Same_Value
+                                     (B (I2) (W2),
+                                      SC.Out_Of (Cl (I2, W2)))))));
          end loop;
+      end Shift_Rows;
+
+      --  The round's record from what Shift_Rows gives, in a context of
+      --  its own: the cells in Cl, the table in B, then in Sr.Sn (Round).
+      procedure Round_Intro (Round : Sh_Round; Prev : Sh_Table)
+      with Ghost => Proof_Only,
+           Pre  =>
+             CE.Context_Ok (Cx) and then Count <= 1024 and then N <= 4096
+             and then First <= Natural'Last - 8 * 4096
+             and then Rows = Sh_Rows (Count, N) and then Rows <= 1536
+             and then Sh = Sh_Of (Round)
+             and then Natural'Min (N, Count + Sh) = Sh_Lim (Round, Count, N)
+             and then B /= null and then B'First = 0
+             and then B'Last = Rows - 1
+             and then Rd.Cells = Cl
+             and then
+             (for all J in SC.Sel_Index =>
+                SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx))
+             and then
+             (for all X in 0 .. Rows - 1 =>
+                (for all W2 in Byte_Bit =>
+                   CV."=" (Sr.Sn (Round) (X) (W2), B (X) (W2))))
+             and then
+             (for all I2 in 0 .. Natural'Min (N, Count + Sh) - 1 =>
+                (for all W2 in Byte_Bit =>
+                   Cell_At
+                     (Cl (I2, W2), Rd.Sel, Prev, Rows, N,
+                      First, Sh, I2, W2, Cx)))
+             and then
+             (for all I2 in 0 .. Natural'Min (N, Count + Sh) - 1 =>
+                (for all W2 in Byte_Bit =>
+                   CV.Same_Value
+                     (B (I2) (W2), SC.Out_Of (Cl (I2, W2)))))
+             and then
+             (for all X in Natural'Min (N, Count + Sh) .. Rows - 1 =>
+                (for all W2 in Byte_Bit =>
+                   CV.Same_Value (B (X) (W2), Prev (X) (W2)))),
+           Post =>
+             Round_Ok
+               (Rd, Round, Prev, Sr.Sn (Round), Count, N, First,
+                Cx);
+
+      procedure Round_Intro (Round : Sh_Round; Prev : Sh_Table) is
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Round_Ok);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Srcs);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Sh_Sel_Values);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", Cell_At);
+         pragma Annotate
+           (GNATprove, Hide_Info, "Expression_Function_Body", CV.Same_Value);
+         Lim : constant Natural := Sh_Lim (Round, Count, N);
+      begin
+         pragma Assert
+           (for all I2 in 0 .. Lim - 1 =>
+              (for all W2 in Byte_Bit =>
+                 Cell_At
+                   (Rd.Cells (I2, W2), Rd.Sel, Prev,
+                    Sh_Rows (Count, N), N, First, Sh_Of (Round), I2, W2,
+                    Cx)));
+         --  The rows the round writes: the table's bit is the cell's
+         --  output, through B.
+         for I2 in 0 .. Lim - 1 loop
+            for W2 in Byte_Bit loop
+               Lemma_Same_Value_Eq (Sr.Sn (Round) (I2) (W2), B (I2) (W2));
+               CV.Lemma_Same_Value_Trans
+                 (Sr.Sn (Round) (I2) (W2), B (I2) (W2),
+                  SC.Out_Of (Cl (I2, W2)));
+               pragma Loop_Invariant
+                 (for all W3 in 0 .. W2 =>
+                    CV.Same_Value
+                      (Sr.Sn (Round) (I2) (W3), SC.Out_Of (Cl (I2, W3))));
+            end loop;
+            pragma Loop_Invariant
+              (for all I3 in 0 .. I2 =>
+                 (for all W3 in Byte_Bit =>
+                    CV.Same_Value
+                      (Sr.Sn (Round) (I3) (W3), SC.Out_Of (Cl (I3, W3)))));
+         end loop;
+         pragma Assert
+           (for all I2 in 0 .. Lim - 1 =>
+              (for all W2 in Byte_Bit =>
+                 CV.Same_Value
+                   (Sr.Sn (Round) (I2) (W2), SC.Out_Of (Rd.Cells (I2, W2)))));
+         --  The rows it keeps.
+         for I2 in Lim .. Rows - 1 loop
+            for W2 in Byte_Bit loop
+               Lemma_Same_Value_Eq (Sr.Sn (Round) (I2) (W2), B (I2) (W2));
+               CV.Lemma_Same_Value_Trans
+                 (Sr.Sn (Round) (I2) (W2), B (I2) (W2),
+                  Prev (I2) (W2));
+               pragma Loop_Invariant
+                 (for all W3 in 0 .. W2 =>
+                    CV.Same_Value
+                      (Sr.Sn (Round) (I2) (W3), Prev (I2) (W3)));
+            end loop;
+            pragma Loop_Invariant
+              (for all I3 in Lim .. I2 =>
+                 (for all W3 in Byte_Bit =>
+                    CV.Same_Value
+                      (Sr.Sn (Round) (I3) (W3),
+                       Prev (I3) (W3))));
+         end loop;
+         Lemma_Round_Intro
+           (Rd, Round, Prev, Sr.Sn (Round), Count, N, First, Cx);
+      end Round_Intro;
+
+
+   begin
+      B := new Byte_Table'
+        (for I in 0 .. Rows - 1 =>
+           [for W in Byte_Bits'Range => Sh_Init (N, First, I, W)]);
+      pragma Assert
+        (Proof_Only =>
+           (for all I in 0 .. Rows - 1 =>
+              (for all W in Byte_Bits'Range =>
+                 CV.Valid (Sh_Init (N, First, I, W)))));
+      Sr.Sn (0) := To_Sh (B.all);
+      Lemma_Sh_Refl (Sr.Sn (0), Rows);
+      --  ceil (12 / 4) = 3 bits a round, from the top: the amount's
+      --  bits Lo to Lo + 2, a shift of 2 ** Lo (238 to 246).
+      for Round in 1 .. 4 loop
+         Lo := 12 - 3 * Round;
+         Sh := (case Round is
+                   when 1 => 2 ** 9, when 2 => 2 ** 6,
+                   when 3 => 2 ** 3, when 4 => 2 ** 0);
+         pragma Assert (Proof_Only => Lo = Sh_Lo (Round)
+                                      and then Sh = Sh_Of (Round));
+         Am := [for J in 0 .. 2 => Amount (Lo + J)];
+         Rd := No_Sh_Round_Rec;
+         Rd.Am := Am;
+         for J in 0 .. 2 loop
+            Lemma_Same_Value_Refl (Am (J));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all J2 in 0 .. J =>
+                    CV.Same_Value (Rd.Am (J2), Amount (Lo + J2))));
+         end loop;
+         --  shift_step, 310 to 315: whether those bits are J.
+         for J in 0 .. 7 loop
+            Gd.Vbit (Unsigned_64 (J), Cs);
+            Gd.Eq_Reduce (Cx, K, 0, 3, Cs, Am, Is_Amount (J));
+            Rd.Sel (J) := SC.Make_Sel (Cs, Gd.Last_Eq, Is_Amount (J));
+            if E.St = CE.Running then
+               SC.Lemma_Make_Sel
+                 (Cs, Gd.Last_Eq, Is_Amount (J), J, Rd.Am, Cx);
+            end if;
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 Ok (Cx, K) and then Wit (Cx, K)
+                 and then Kept (E.St'Loop_Entry)
+                 and then All_Valid (Is_Amount) and then All_Valid (Am));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 B /= null and then B'First = 0 and then B'Last = Rows - 1
+                 and then All_Valid (B.all));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all J2 in 0 .. 2 =>
+                    CV.Same_Value (Rd.Am (J2), Amount (Lo + J2))));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all J2 in 0 .. J =>
+                       SC.Sel_Ok (Rd.Sel (J2), J2, Rd.Am, Cx)
+                       and then CV.Same_Value
+                                  (Is_Amount (J2),
+                                   SC.Sel_Out (Rd.Sel (J2))))));
+         end loop;
+         --  really_shift, 408 to 420. Prev is the table before the
+         --  round, named so that the facts of Shift_Rows reach
+         --  Round_Intro as they are stated.
+         Prev := Sr.Sn (Round - 1);
+         Shift_Rows (Round);
+         Sr.Sn (Round) := To_Sh (B.all);
+         Lemma_Sh_Refl (Sr.Sn (Round), Rows);
+         Rd.Cells := Cl;
+         pragma Assert
+           (Proof_Only =>
+              Rows = Sh_Rows (Count, N) and then Sh = Sh_Of (Round)
+              and then Natural'Min (N, Count + Sh) = Sh_Lim (Round, Count, N));
+         if E.St = CE.Running then
+            Round_Intro (Round, Prev);
+         end if;
+         Sr.Rd (Round) := Rd;
          pragma Loop_Invariant
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K)
@@ -484,7 +892,30 @@ package body Catalogue_Mso.Templates is
            (Proof_Only =>
               B /= null and then B'First = 0 and then B'Last = Rows - 1
               and then All_Valid (B.all));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (for all X in 0 .. Rows - 1 =>
+                 (for all W in Byte_Bit =>
+                    CV.Same_Value (B (X) (W), Sr.Sn (Round) (X) (W))))
+              and then
+              (for all I in 0 .. Rows - 1 =>
+                 (for all W in Byte_Bit =>
+                    CV.Same_Value
+                      (Sr.Sn (0) (I) (W), Sh_Init (N, First, I, W)))));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (for all R2 in 1 .. Round =>
+                 (for all J in 0 .. 2 =>
+                    CV.Same_Value
+                      (Sr.Rd (R2).Am (J), Amount (Sh_Lo (R2) + J)))));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 (for all R2 in 1 .. Round =>
+                    Round_Ok (Sr.Rd (R2), R2, Sr.Sn (R2 - 1), Sr.Sn (R2),
+                              Count, N, First, Cx))));
       end loop;
+      Last_Shift := Sr;
    end Shift;
 
    ---------------------
@@ -495,22 +926,43 @@ package body Catalogue_Mso.Templates is
      (Cx : CE.Context; K : CC.Certificate;
       B : Byte_Table; From : Natural; Want : Byte_List)
    is
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", CH.AEq_Ok);
+      Ar : Ab_Recs := No_Ab_Recs with Ghost => Proof_Only;
    begin
       for I in Want'Range loop
          for T in Byte_Bits'Range loop
-            Gd.Assert_Eq
-              (Cx, K, B (From + I) (T),
-               Bit (Bit_Of (Unsigned_64 (Want (I)), T)));
+            Gd.Assert_Eq (Cx, K, B (From + I) (T), Pat_Bit (Want (I), T));
+            Ar (I, T) := Gd.Last_AEq;
             pragma Loop_Invariant
               (Proof_Only =>
                  Ok (Cx, K) and then Wit (Cx, K)
                  and then Kept (E.St'Loop_Entry));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (if E.St = CE.Running then
+                    (for all I2 in 0 .. I - 1 =>
+                       (for all T2 in Byte_Bit =>
+                          CH.AEq_Ok (Ar (I2, T2), B (From + I2) (T2),
+                                     Pat_Bit (Want (I2), T2), Cx)))
+                    and then
+                    (for all T2 in 0 .. T =>
+                       CH.AEq_Ok (Ar (I, T2), B (From + I) (T2),
+                                  Pat_Bit (Want (I), T2), Cx))));
          end loop;
          pragma Loop_Invariant
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K)
               and then Kept (E.St'Loop_Entry));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (if E.St = CE.Running then
+                 (for all I2 in 0 .. I =>
+                    (for all T2 in Byte_Bit =>
+                       CH.AEq_Ok (Ar (I2, T2), B (From + I2) (T2),
+                                  Pat_Bit (Want (I2), T2), Cx)))));
       end loop;
+      Last_Bytes := Ar;
    end Assert_Bytes_At;
 
    -------------------

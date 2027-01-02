@@ -23,11 +23,13 @@
 pragma SPARK_Mode (On);
 
 with Bytes;
+with Interfaces;
 with Circuit_Certificates;
 with Circuit_Check_GF2_128;
 with Circuit_Checker_GF2_128;
 with Catalogue_Engine_GF2_128;
 with Catalogue_Hash;
+with Catalogue_Shift_Cells;
 with Packed_Circuits_GF2_128;
 with Sumcheck_Algebra_GF2_128;
 with Proof_Levels;
@@ -60,6 +62,11 @@ package Catalogue_Mso is
    W_Slot_Lengths  : constant := 84_104;
    W_Perm          : constant := 84_152;
 
+   --  The MSO's bytes after its 7-byte prefix, as the shifts read
+   --  them (mdoc_hash.h 198 to 200): kMaxMsoLen bytes from in_ + 7.
+   Mso_First : constant := CH.Public_Count + CH.W_Message + 8 * 7;
+   Mso_Count : constant := 64 * CH.Max_Blocks - 9 - CH.Prefix_Length;
+
    --  The subfield boundary of the registered circuit: the public
    --  inputs and the private ones before the MAC's pads (ADR 0099,
    --  point 10).
@@ -73,6 +80,7 @@ package Catalogue_Mso is
 
    package CVG renames CH.CVG;
    use type CVG.Value;
+   use type Interfaces.Unsigned_64;
    package CPG renames CH.CPG;
 
    --  A place (ADR 0099, point 6) at V: where the point was made and
@@ -243,7 +251,8 @@ package Catalogue_Mso is
         Pre  => CE.Context_Ok (Cx) and then Wports_Ok (A, B, J0, J1)
                 and then J1 <= Im and then Im < I1 and then J1 = J0 + 1,
         Post =>
-          Wlt_Leaf_Ok (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0), A (J0), B (J0), Cx)
+          Wlt_Leaf_Ok
+            (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0), A (J0), B (J0), Cx)
           = Wlt_Leaf_Ok (Lo (J1) (J0), A (J0), B (J0), Cx);
 
    procedure Lemma_Wlt_Lo_Node
@@ -268,7 +277,8 @@ package Catalogue_Mso is
                 and then I0 < Im and then Im <= J0 and then J1 <= I1
                 and then J1 = J0 + 1,
         Post =>
-          Wlt_Leaf_Ok (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0), A (J0), B (J0), Cx)
+          Wlt_Leaf_Ok
+            (Wlt_Merge (Lo, Hi, I0, Im, I1, C) (J1) (J0), A (J0), B (J0), Cx)
           = Wlt_Leaf_Ok (Hi (J1) (J0), A (J0), B (J0), Cx);
 
    procedure Lemma_Wlt_Hi_Node
@@ -472,12 +482,491 @@ package Catalogue_Mso is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx) and then Pos <= CH.W_Pads;
 
+   --  Index_Ok's first facts: the index's bits are its witness's.
+   procedure Lemma_Index_Vars
+     (R : Index_Rec; Pos : Natural; Hs : CH.Shape_State; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Pos <= CH.W_Pads
+                and then Index_Ok (R, Pos, Hs, Cx),
+        Post => (for all J in Ix_Bit =>
+                   CVG.Same_Value
+                     (R.Ix (J), CVG.Var (CH.Public_Count + Pos + J)));
+
    type Index_Recs is array (Index_Site) of Index_Rec;
 
-   --  The records of the second run.
+   --  Routing::shift (routing.h 217 to 257), unroll 3, of a twelve bit
+   --  amount: four rounds, from the amount's top three bits. Round R
+   --  reads the amount's bits Lo .. Lo + 2, Lo = 12 - 3 R, as J and
+   --  moves the byte at I + J Sh to I, Sh = 2 ** Lo, for I below the
+   --  round's reach. The table before round R is Sn (R - 1), after it
+   --  Sn (R); a row past the table reads the input, or the zero byte
+   --  past the end of the input.
+   package SC renames Catalogue_Shift_Cells;
+
+   subtype Sh_Row is Natural range 0 .. 1535;
+   subtype Sh_Round is Positive range 1 .. 4;
+   subtype Sh_Stage is Natural range 0 .. 4;
+   subtype Byte_Bit is Natural range 0 .. 7;
+
+   function Sh_Of (R : Sh_Stage) return Positive is
+     (case R is
+        when 0 => 4096, when 1 => 512, when 2 => 64, when 3 => 8,
+        when 4 => 1)
+   with Ghost => Proof_Only, Global => null;
+
+   function Sh_Lo (R : Sh_Round) return Natural is (12 - 3 * R)
+   with Ghost => Proof_Only, Global => null;
+
+   --  The rows the routing writes, and those round R writes.
+   function Sh_Rows (Count, N : Natural) return Natural is
+     (Natural'Max (Count, Natural'Min (N, Count + 512)))
+   with Global => null, Pre => Count <= 1024;
+
+   function Sh_Lim (R : Sh_Round; Count, N : Natural) return Natural is
+     (Natural'Min (N, Count + Sh_Of (R)))
+   with Ghost => Proof_Only, Global => null, Pre => Count <= 1024;
+
+   type Sh_Table is array (Sh_Row) of CH.Bit_Vector (0 .. 7)
+   with Ghost => Proof_Only;
+   type Sh_Tables is array (Sh_Stage) of Sh_Table
+   with Ghost => Proof_Only;
+   type Sh_Sel_Row is array (SC.Sel_Index) of SC.Sel
+   with Ghost => Proof_Only;
+   type Sh_Cell_Table is array (Sh_Row, Byte_Bit) of SC.Cell
+   with Ghost => Proof_Only;
+
+   --  A round: the amount's three bits, the selectors, the cells.
+   type Sh_Round_Rec is record
+      Am    : SC.Bit3;
+      Sel   : Sh_Sel_Row;
+      Cells : Sh_Cell_Table;
+   end record
+   with Ghost => Proof_Only;
+
+   type Sh_Round_Recs is array (Sh_Round) of Sh_Round_Rec
+   with Ghost => Proof_Only;
+
+   type Shift_Rec is record
+      Rd : Sh_Round_Recs;
+      Sn : Sh_Tables;
+   end record
+   with Ghost => Proof_Only;
+
+   No_Sh_Round_Rec : constant Sh_Round_Rec :=
+     (Am    => [others => CVG.Zero_Value],
+      Sel   => [others => SC.No_Sel],
+      Cells => [others => [others => SC.No_Cell]])
+   with Ghost => Proof_Only;
+
+   No_Shift_Rec : constant Shift_Rec :=
+     (Rd => [others => No_Sh_Round_Rec],
+      Sn => [others => [others => [others => CVG.Zero_Value]]])
+   with Ghost => Proof_Only;
+
+   --  Bit W of input byte I, or of the zero byte past the N bytes.
+   function Sh_Init (N, First, I : Natural; W : Byte_Bit) return CVG.Value
+   is (if I < N then CVG.Var (First + 8 * I + W) else CVG.Zero_Value)
+   with Global => null,
+        Pre => N <= 4096 and then First <= Natural'Last - 8 * 4096;
+
+   --  Every value of the first Rows rows of Tb has its own terms.
+   procedure Lemma_Sh_Refl (Tb : Sh_Table; Rows : Natural)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Rows <= 1536,
+        Post => (for all I in 0 .. Rows - 1 =>
+                   (for all W in Byte_Bit =>
+                      CVG.Same_Value (Tb (I) (W), Tb (I) (W))));
+
+   --  Bit W of row X before a round whose table is Tb.
+   function Sh_Src
+     (Tb : Sh_Table; Rows, N, First, X : Natural; W : Byte_Bit)
+      return CVG.Value
+   is (if X < Rows then Tb (X) (W)
+       elsif X < N then CVG.Var (First + 8 * X + W)
+       else CVG.Zero_Value)
+   with Ghost => Proof_Only, Global => null,
+        Pre => Rows <= 1536 and then N <= 4096
+               and then First <= Natural'Last - 8 * 4096;
+
+   --  The eight sources of output I, bit W, of a round of step Sh.
+   function Sh_Srcs
+     (Tb : Sh_Table; Rows, N, First, Sh, I : Natural; W : Byte_Bit)
+      return SC.Sel_Values
+   is ([for J in SC.Sel_Index => Sh_Src (Tb, Rows, N, First, I + J * Sh, W)])
+   with Ghost => Proof_Only, Global => null,
+        Pre => Rows <= 1536 and then N <= 4096
+               and then First <= Natural'Last - 8 * 4096
+               and then Sh <= 4096 and then I <= 4096;
+
+   function Sh_Sel_Values (Sl : Sh_Sel_Row) return SC.Sel_Values
+   is ([for J in SC.Sel_Index => SC.Sel_Out (Sl (J))])
+   with Ghost => Proof_Only, Global => null;
+
+   --  Cell I, bit W of a round: the sum of the products of the
+   --  selectors Sl and the sources in Tb, a shift Sh apart.
+   function Cell_At
+     (C : SC.Cell; Sl : Sh_Sel_Row; Tb : Sh_Table;
+      Rows, N, First, Sh, I : Natural; W : Byte_Bit; Cx : CE.Context)
+      return Boolean
+   is (SC.Cell_Ok
+         (C, Sh_Sel_Values (Sl), Sh_Srcs (Tb, Rows, N, First, Sh, I, W), Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Rows <= 1536
+               and then N <= 4096 and then First <= Natural'Last - 8 * 4096
+               and then Sh <= 4096 and then I <= 4096;
+
+   --  The sources and the selectors as rows, for the template that
+   --  keeps Sh_Srcs and Sh_Sel_Values opaque.
+   procedure Lemma_Srcs_Same
+     (Xs : SC.Sel_Values; Tb : Sh_Table; Rows, N, First, Sh, I : Natural;
+      W : Byte_Bit)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Rows <= 1536 and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096
+                and then Sh <= 4096 and then I <= 4096
+                and then
+                (for all J in SC.Sel_Index =>
+                   CVG.Same_Value
+                     (Xs (J), Sh_Src (Tb, Rows, N, First, I + J * Sh, W))),
+        Post => (for all J in SC.Sel_Index =>
+                   CVG.Same_Value
+                     (Xs (J), Sh_Srcs (Tb, Rows, N, First, Sh, I, W) (J)));
+
+   procedure Lemma_Sels_Same (S : SC.Sel_Values; Sl : Sh_Sel_Row)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => (for all J in SC.Sel_Index =>
+                   CVG.Same_Value (S (J), SC.Sel_Out (Sl (J)))),
+        Post => (for all J in SC.Sel_Index =>
+                   CVG.Same_Value (S (J), Sh_Sel_Values (Sl) (J)));
+
+   --  And_Ok from the facts of a product, for the templates that keep
+   --  it opaque.
+   procedure Lemma_And_Intro
+     (T : CE.Times_Rec; X, Y, R : CVG.Value; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then CE.Times_Ok (T, Cx)
+                and then CVG.Same_Value (T.X, X)
+                and then CVG.Same_Value (T.Y, Y)
+                and then CVG.Same_Value (T.R, R),
+        Post => CH.And_Ok (T, X, Y, R, Cx);
+
+   --  Round R from the table Prev to the table Next: the selectors, the
+   --  rows it writes, the rows it keeps.
+   function Round_Ok
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context) return Boolean
+   is ((for all J in SC.Sel_Index => SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx))
+       and then
+       (for all I in 0 .. Sh_Lim (R, Count, N) - 1 =>
+          (for all W in Byte_Bit =>
+             SC.Cell_Ok
+               (Rd.Cells (I, W), Sh_Sel_Values (Rd.Sel),
+                Sh_Srcs (Prev, Sh_Rows (Count, N), N, First, Sh_Of (R),
+                         I, W),
+                Cx)
+             and then CVG.Same_Value
+                        (Next (I) (W), SC.Out_Of (Rd.Cells (I, W)))))
+       and then
+       (for all I in Sh_Lim (R, Count, N) .. Sh_Rows (Count, N) - 1 =>
+          (for all W in Byte_Bit =>
+             CVG.Same_Value (Next (I) (W), Prev (I) (W)))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Count in 1 .. 1024
+               and then N <= 4096
+               and then First <= Natural'Last - 8 * 4096;
+
+   --  Round_Ok from its facts, for the template that keeps it opaque.
+   procedure Lemma_Round_Intro
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Count in 1 .. 1024
+                and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096
+                and then
+                (for all J in SC.Sel_Index =>
+                   SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx))
+                and then
+                (for all I in 0 .. Sh_Lim (R, Count, N) - 1 =>
+                   (for all W in Byte_Bit =>
+                      Cell_At
+                        (Rd.Cells (I, W), Rd.Sel, Prev, Sh_Rows (Count, N),
+                         N, First, Sh_Of (R), I, W, Cx)
+                      and then CVG.Same_Value
+                                 (Next (I) (W), SC.Out_Of (Rd.Cells (I, W)))))
+                and then
+                (for all I in
+                   Sh_Lim (R, Count, N) .. Sh_Rows (Count, N) - 1 =>
+                     (for all W in Byte_Bit =>
+                        CVG.Same_Value (Next (I) (W), Prev (I) (W)))),
+        Post => Round_Ok (Rd, R, Prev, Next, Count, N, First, Cx);
+
+   --  Round_Ok at one row and bit, for the lemmas that keep it opaque.
+   procedure Lemma_Round_Elim
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context; I : Natural;
+      W : Byte_Bit)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Count in 1 .. 1024
+                and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096
+                and then Round_Ok (Rd, R, Prev, Next, Count, N, First, Cx)
+                and then I < Sh_Rows (Count, N),
+        Post => (if I < Sh_Lim (R, Count, N) then
+                   SC.Cell_Ok
+                     (Rd.Cells (I, W), Sh_Sel_Values (Rd.Sel),
+                      Sh_Srcs (Prev, Sh_Rows (Count, N), N, First,
+                               Sh_Of (R), I, W),
+                      Cx)
+                   and then CVG.Same_Value
+                              (Next (I) (W), SC.Out_Of (Rd.Cells (I, W)))
+                 else CVG.Same_Value (Next (I) (W), Prev (I) (W)));
+
+   --  Round_Ok's selectors.
+   procedure Lemma_Round_Sels
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Count in 1 .. 1024
+                and then N <= 4096
+                and then First <= Natural'Last - 8 * 4096
+                and then Round_Ok (Rd, R, Prev, Next, Count, N, First, Cx),
+        Post => (for all J in SC.Sel_Index =>
+                   SC.Sel_Ok (Rd.Sel (J), J, Rd.Am, Cx));
+
+   --  The shift of N input bytes from First by Amount, Count rows.
+   function Shift_Ok
+     (Sr : Shift_Rec; Amount : CH.Bit_Vector; Count, N, First : Natural;
+      Cx : CE.Context) return Boolean
+   is ((for all R in Sh_Round =>
+          (for all I in 0 .. 2 =>
+             CVG.Same_Value (Sr.Rd (R).Am (I), Amount (Sh_Lo (R) + I))))
+       and then
+       (for all I in 0 .. Sh_Rows (Count, N) - 1 =>
+          (for all W in Byte_Bit =>
+             CVG.Same_Value (Sr.Sn (0) (I) (W), Sh_Init (N, First, I, W))))
+       and then
+       (for all R in Sh_Round =>
+          Round_Ok (Sr.Rd (R), R, Sr.Sn (R - 1), Sr.Sn (R), Count, N, First,
+                    Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Count in 1 .. 1024
+               and then N <= 4096
+               and then First <= Natural'Last - 8 * 4096
+               and then Amount'First = 0 and then Amount'Last = 11;
+
+   --  Memcmp::leq (memcmp.h 48 to 64) of twenty bytes, A from row Fa
+   --  of Ta and B from row Fb of Tb, then assert1: arrange puts the
+   --  last byte first, bit J of byte I at 8 (19 - I) + J (Ra, Rb);
+   --  lt_reduce gives B below A (Tb, R); its lnot (Ng, N) is asserted
+   --  (A1).
+   subtype Leq_Bit is Natural range 0 .. 159;
+
+   type Leq_Rec is record
+      Ra, Rb : CH.Bit_Vector (Leq_Bit);
+      Tb     : Wlt_Table;
+      R, N   : CVG.Value;
+      Ng     : CH.Not_Rec;
+      A1     : CH.A1_Rec;
+   end record
+   with Ghost => Proof_Only;
+
+   No_Leq_Rec : constant Leq_Rec :=
+     (Ra | Rb => [others => CVG.Zero_Value],
+      Tb      => [others => [others => No_Wlt_Cell]],
+      R | N   => CVG.Zero_Value,
+      Ng      => CH.No_Not,
+      A1      => CH.No_A1)
+   with Ghost => Proof_Only;
+
+   function Leq_Ok
+     (Lr : Leq_Rec; Ta : Sh_Table; Fa : Natural; Tb : Sh_Table;
+      Fb : Natural; Cx : CE.Context) return Boolean
+   is ((for all I in 0 .. 19 =>
+          (for all J in Byte_Bit =>
+             CVG.Same_Value (Lr.Ra (8 * (19 - I) + J), Ta (Fa + I) (J))
+             and then
+             CVG.Same_Value (Lr.Rb (8 * (19 - I) + J), Tb (Fb + I) (J))))
+       and then Wlt_Ok (Lr.Tb, 0, 160, Lr.Rb, Lr.Ra, Cx)
+       and then CVG.Same_Value (Lr.Tb (160) (0).Lt, Lr.R)
+       and then CH.Not_Ok (Lr.Ng, Lr.R, Lr.N)
+       and then CH.A1_Ok (Lr.A1, Lr.N, Cx))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Fa <= Sh_Row'Last - 19
+               and then Fb <= Sh_Row'Last - 19;
+
+   --  assert_bytes_at (mdoc_hash.h 322 to 328): each bit of the rows
+   --  From on equals the pattern's bit, a constant.
+   type Byte_List is array (Natural range <>) of Interfaces.Unsigned_8;
+
+   function Pat_Bit (B : Interfaces.Unsigned_8; T : Byte_Bit) return CVG.Value
+   is (CVG.Const
+         (if (Interfaces.Shift_Right (Interfaces.Unsigned_64 (B), T) and 1)
+             = 1
+          then SA.One else SA.Zero))
+   with Global => null;
+
+   type Ab_Recs is array (0 .. 63, Byte_Bit) of CH.AEq_Rec
+   with Ghost => Proof_Only;
+
+   No_Ab_Recs : constant Ab_Recs :=
+     [others => [others => (VT => CVG.Zero_Value, A => CE.No_Done)]]
+   with Ghost => Proof_Only;
+
+   function Bytes_Ok
+     (Ar : Ab_Recs; Tb : Sh_Table; From : Natural; Want : Byte_List;
+      Cx : CE.Context) return Boolean
+   is (for all I in 0 .. Want'Last =>
+         (for all T in Byte_Bit =>
+            CH.AEq_Ok (Ar (I, T), Tb (From + I) (T), Pat_Bit (Want (I), T),
+                       Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Want'First = 0
+               and then Want'Last in 0 .. 63
+               and then From <= Sh_Row'Last - Want'Last;
+
+   --  The patterns of validFrom and validUntil (mdoc_hash.h 508 to
+   --  540): 69 "validFrom" C0 74 and 6A "validUntil" C0 74.
+   Valid_From_Key : constant Byte_List :=
+     [16#69#, 16#76#, 16#61#, 16#6C#, 16#69#, 16#64#, 16#46#, 16#72#,
+      16#6F#, 16#6D#, 16#C0#, 16#74#];
+   Valid_Until_Key : constant Byte_List :=
+     [16#6A#, 16#76#, 16#61#, 16#6C#, 16#69#, 16#64#, 16#55#, 16#6E#,
+      16#74#, 16#69#, 16#6C#, 16#C0#, 16#74#];
+
+   --  The two dates (mdoc_hash.h 202 to 216), validFrom then
+   --  validUntil: the index's bits (Am), the shift of the MSO by it
+   --  (Sh) and its rows (Cb), the key's bytes (Ab), the comparison
+   --  with now (Lq).
+   subtype Date_Site is Natural range 0 .. 1;
+
+   function Date_Count (S : Date_Site) return Positive is
+     (if S = 0 then 12 + 20 else 13 + 20)
+   with Ghost => Proof_Only, Global => null;
+
+   function Date_Key (S : Date_Site) return Byte_List is
+     (if S = 0 then Valid_From_Key else Valid_Until_Key)
+   with Ghost => Proof_Only, Global => null;
+
+   type Date_Rec is record
+      Am : CH.Bit_Vector (Ix_Bit);
+      Sh : Shift_Rec;
+      Cb : Sh_Table;
+      Ab : Ab_Recs;
+      Lq : Leq_Rec;
+   end record
+   with Ghost => Proof_Only;
+
+   type Date_Recs is array (Date_Site) of Date_Rec
+   with Ghost => Proof_Only;
+
+   No_Date_Rec : constant Date_Rec :=
+     (Am => [others => CVG.Zero_Value],
+      Sh => No_Shift_Rec,
+      Cb => [others => [others => CVG.Zero_Value]],
+      Ab => No_Ab_Recs,
+      Lq => No_Leq_Rec)
+   with Ghost => Proof_Only;
+
+   --  Date S, with now's bits in Nw.
+   function Date_Ok
+     (D : Date_Rec; S : Date_Site; Nw : Sh_Table; Cx : CE.Context)
+      return Boolean
+   is ((for all J in Ix_Bit =>
+          CVG.Same_Value
+            (D.Am (J), CVG.Var (CH.Public_Count + Index_Pos (S) + J)))
+       and then Shift_Ok (D.Sh, D.Am, Date_Count (S), Mso_Count, Mso_First,
+                          Cx)
+       and then
+       (for all I in 0 .. Date_Count (S) - 1 =>
+          (for all W in Byte_Bit =>
+             CVG.Same_Value (D.Cb (I) (W), D.Sh.Sn (4) (I) (W))))
+       and then Bytes_Ok (D.Ab, D.Cb, 0, Date_Key (S), Cx)
+       and then
+       (if S = 0 then Leq_Ok (D.Lq, D.Cb, 12, Nw, 0, Cx)
+        else Leq_Ok (D.Lq, Nw, 0, D.Cb, 13, Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  The facts of a date site as they are made, packaged for Run,
+   --  which keeps them opaque: the amount's variables, the shift and
+   --  its rows, the Now bits.
+   function Am_Ok (Am : CH.Bit_Vector; S : Date_Site) return Boolean
+   is (for all J in Ix_Bit =>
+         CVG.Same_Value
+           (Am (J), CVG.Var (CH.Public_Count + Index_Pos (S) + J)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => Am'First = 0 and then Am'Last = 11;
+
+   function Rows_Ok
+     (Am : CH.Bit_Vector; Sh : Shift_Rec; Cb : Sh_Table; S : Date_Site;
+      Cx : CE.Context) return Boolean
+   is (Shift_Ok (Sh, Am, Date_Count (S), Mso_Count, Mso_First, Cx)
+       and then
+       (for all I in 0 .. Date_Count (S) - 1 =>
+          (for all W in Byte_Bit =>
+             CVG.Same_Value (Cb (I) (W), Sh.Sn (4) (I) (W)))))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx) and then Am'First = 0
+               and then Am'Last = 11;
+
+   function Now_Ok (Nw : Sh_Table) return Boolean
+   is (for all I in 0 .. 19 =>
+         (for all W in Byte_Bit =>
+            CVG.Same_Value (Nw (I) (W), CVG.Var (X_Now + 8 * I + W))))
+   with Ghost => Proof_Only, Global => null;
+
+   procedure Lemma_Am_Intro (Am : CH.Bit_Vector; S : Date_Site)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => Am'First = 0 and then Am'Last = 11
+                and then
+                (for all J in 0 .. 11 =>
+                   CVG.Same_Value
+                     (Am (J), CVG.Var (CH.Public_Count + Index_Pos (S) + J))),
+        Post => Am_Ok (Am, S);
+
+   procedure Lemma_Rows_Intro
+     (Am : CH.Bit_Vector; Sh : Shift_Rec; Cb : Sh_Table; S : Date_Site;
+      Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx) and then Am'First = 0
+                and then Am'Last = 11
+                and then Shift_Ok (Sh, Am, Date_Count (S), Mso_Count,
+                                   Mso_First, Cx)
+                and then
+                (for all I in 0 .. Date_Count (S) - 1 =>
+                   (for all W in Byte_Bit =>
+                      CVG.Same_Value (Cb (I) (W), Sh.Sn (4) (I) (W)))),
+        Post => Rows_Ok (Am, Sh, Cb, S, Cx);
+
+   procedure Lemma_Now_Intro (Nw : Sh_Table)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => (for all I in 0 .. 19 =>
+                   (for all W in Byte_Bit =>
+                      CVG.Same_Value
+                        (Nw (I) (W), CVG.Var (X_Now + 8 * I + W)))),
+        Post => Now_Ok (Nw);
+
+   --  Date_Ok from its facts, for Run, which keeps it opaque.
+   procedure Lemma_Date_Intro
+     (D : Date_Rec; S : Date_Site; Nw : Sh_Table; Cx : CE.Context)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx)
+                and then Am_Ok (D.Am, S)
+                and then Rows_Ok (D.Am, D.Sh, D.Cb, S, Cx)
+                and then Bytes_Ok (D.Ab, D.Cb, 0, Date_Key (S), Cx)
+                and then
+                (if S = 0 then Leq_Ok (D.Lq, D.Cb, 12, Nw, 0, Cx)
+                 else Leq_Ok (D.Lq, Nw, 0, D.Cb, 13, Cx)),
+        Post => Date_Ok (D, S, Nw, Cx);
+
+   --  The records of the second run: check_index, the dates, now.
    type Shape_State is record
       Ix : Index_Recs;
-   end record;
+      Dt : Date_Recs;
+      Nw : Sh_Table;
+   end record
+   with Ghost => Proof_Only;
 
    No_Index_Rec : constant Index_Rec :=
      (Ix | Mid => [others => CVG.Zero_Value],
@@ -490,7 +979,10 @@ package Catalogue_Mso is
       A1       => CH.No_A1)
    with Ghost => Proof_Only;
 
-   Shape : Shape_State := (Ix => [others => No_Index_Rec])
+   Shape : Shape_State :=
+     (Ix => [others => No_Index_Rec],
+      Dt => [others => No_Date_Rec],
+      Nw => [others => [others => CVG.Zero_Value]])
    with Ghost => Proof_Only;
 
    function Shape_Index
@@ -501,11 +993,32 @@ package Catalogue_Mso is
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 
+   --  Now's bits (X_Now) and the two dates.
+   function Shape_Dates (Sm : Shape_State; Cx : CE.Context) return Boolean
+   is ((for all I in 0 .. 19 =>
+          (for all W in Byte_Bit =>
+             CVG.Same_Value (Sm.Nw (I) (W), CVG.Var (X_Now + 8 * I + W))))
+       and then (for all S in Date_Site => Date_Ok (Sm.Dt (S), S, Sm.Nw, Cx)))
+   with Ghost => Proof_Only, Global => null,
+        Pre => CE.Context_Ok (Cx);
+
+   --  Shape_Dates from its facts, for Run, which keeps it opaque.
+   procedure Lemma_Dates_Intro
+     (Sm : Shape_State; Cx : CE.Context; On : Boolean)
+   with Ghost => Proof_Only, Global => null,
+        Pre  => CE.Context_Ok (Cx)
+                and then
+                (if On then
+                   Now_Ok (Sm.Nw)
+                   and then Date_Ok (Sm.Dt (0), 0, Sm.Nw, Cx)
+                   and then Date_Ok (Sm.Dt (1), 1, Sm.Nw, Cx)),
+        Post => (if On then Shape_Dates (Sm, Cx));
+
    --  The records of a second run that is not refused.
    function Run_Shape
      (Sm : Shape_State; Hs : CH.Shape_State; Cx : CE.Context)
       return Boolean
-   is (Shape_Index (Sm, Hs, Cx))
+   is (Shape_Index (Sm, Hs, Cx) and then Shape_Dates (Sm, Cx))
    with Ghost => Proof_Only, Global => null,
         Pre => CE.Context_Ok (Cx);
 

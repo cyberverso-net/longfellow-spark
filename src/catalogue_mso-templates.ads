@@ -58,7 +58,6 @@ package Catalogue_Mso.Templates is
    type Table_Ptr is access Byte_Table;
    type Vector_Ptr is access Bit_Vector;
 
-   type Byte_List is array (Natural range <>) of Unsigned_8;
 
    function All_Valid (A : Bit_Vector) return Boolean is
      (for all I in A'Range => CV.Valid (A (I)));
@@ -257,7 +256,17 @@ package Catalogue_Mso.Templates is
    --  bit amount: B (I) = A (I + amount) for I < Count, the zero byte
    --  past the end of A. A is N bytes of input variables, byte P's bit
    --  T at First + 8 P + T. B is allocated here; its rows from Count
-   --  on are the routing's work, not the result.
+   --  on are the routing's work, not the result. The records are
+   --  Last_Shift's, and B's rows are its last table's.
+   Last_Shift : Shift_Rec := No_Shift_Rec
+   with Ghost => Proof_Only;
+
+   --  A table of bytes as the records hold it.
+   function To_Sh (Tb : Byte_Table) return Sh_Table is
+     ([for I in Sh_Row =>
+         (if I in Tb'Range then Tb (I) else [others => CV.Zero_Value])])
+   with Ghost => Proof_Only;
+
    procedure Shift
      (Cx : CE.Context; K : CC.Certificate;
       Amount : Len_Bits; Count : Positive; First, N : Natural;
@@ -271,10 +280,22 @@ package Catalogue_Mso.Templates is
            (Proof_Only =>
               Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
               and then B /= null and then B'First = 0
-              and then B'Last >= Count - 1 and then All_Valid (B.all));
+              and then B'Last = Sh_Rows (Count, N) - 1
+              and then B'Last >= Count - 1 and then All_Valid (B.all)
+              and then
+              (if E.St = CE.Running then
+                 Shift_Ok (Last_Shift, Amount, Count, N, First, Cx)
+                 and then
+                 (for all I in 0 .. Sh_Rows (Count, N) - 1 =>
+                    (for all W in Byte_Bit =>
+                       CV.Same_Value
+                         (B (I) (W), Last_Shift.Sn (4) (I) (W))))));
 
    --  assert_bytes_at, mdoc_hash.h 322 to 328: the bytes of B from
-   --  From on are Want.
+   --  From on are Want. The records are Last_Bytes'.
+   Last_Bytes : Ab_Recs := No_Ab_Recs
+   with Ghost => Proof_Only;
+
    procedure Assert_Bytes_At
      (Cx : CE.Context; K : CC.Certificate;
       B : Byte_Table; From : Natural; Want : Byte_List)
@@ -283,10 +304,14 @@ package Catalogue_Mso.Templates is
               Ok (Cx, K) and then Wit (Cx, K) and then All_Valid (B)
               and then Want'First = 0 and then Want'Last in 0 .. 63
               and then From >= B'First and then From <= 4096
-              and then From + Want'Last <= B'Last),
+              and then From + Want'Last <= B'Last
+              and then From + Want'Last <= Sh_Row'Last),
         Post =>
            (Proof_Only =>
-              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old));
+              Ok (Cx, K) and then Wit (Cx, K) and then Kept (E.St'Old)
+              and then
+              (if E.St = CE.Running then
+                 Bytes_Ok (Last_Bytes, To_Sh (B), From, Want, Cx)));
 
    --  The fields of decode_one_v8 that check_cbor_length reads.
    type Cbor_Fields is record

@@ -77,6 +77,122 @@ package body Catalogue_Mso is
       end loop;
    end Lemma_Same_Vars;
 
+   -------------------
+   -- Lemma_Sh_Refl --
+   -------------------
+
+   procedure Lemma_Sh_Refl (Tb : Sh_Table; Rows : Natural) is
+   begin
+      for I in 0 .. Rows - 1 loop
+         for W in Byte_Bit loop
+            Lemma_Same_Value_Refl (Tb (I) (W));
+            pragma Loop_Invariant
+              (for all W2 in 0 .. W =>
+                 CVG.Same_Value (Tb (I) (W2), Tb (I) (W2)));
+         end loop;
+         pragma Loop_Invariant
+           (for all I2 in 0 .. I =>
+              (for all W in Byte_Bit =>
+                 CVG.Same_Value (Tb (I2) (W), Tb (I2) (W))));
+      end loop;
+   end Lemma_Sh_Refl;
+
+   --------------------
+   -- Lemma_Am_Intro --
+   --------------------
+
+   procedure Lemma_Am_Intro (Am : CH.Bit_Vector; S : Date_Site) is null;
+
+   ----------------------
+   -- Lemma_Rows_Intro --
+   ----------------------
+
+   procedure Lemma_Rows_Intro
+     (Am : CH.Bit_Vector; Sh : Shift_Rec; Cb : Sh_Table; S : Date_Site;
+      Cx : CE.Context)
+   is null;
+
+   ---------------------
+   -- Lemma_Now_Intro --
+   ---------------------
+
+   procedure Lemma_Now_Intro (Nw : Sh_Table) is null;
+
+   ---------------------
+   -- Lemma_Srcs_Same --
+   ---------------------
+
+   procedure Lemma_Srcs_Same
+     (Xs : SC.Sel_Values; Tb : Sh_Table; Rows, N, First, Sh, I : Natural;
+      W : Byte_Bit)
+   is null;
+
+   ---------------------
+   -- Lemma_Sels_Same --
+   ---------------------
+
+   procedure Lemma_Sels_Same (S : SC.Sel_Values; Sl : Sh_Sel_Row) is null;
+
+   ---------------------
+   -- Lemma_And_Intro --
+   ---------------------
+
+   procedure Lemma_And_Intro
+     (T : CE.Times_Rec; X, Y, R : CVG.Value; Cx : CE.Context)
+   is null;
+
+   ----------------------
+   -- Lemma_Index_Vars --
+   ----------------------
+
+   procedure Lemma_Index_Vars
+     (R : Index_Rec; Pos : Natural; Hs : CH.Shape_State; Cx : CE.Context)
+   is null;
+
+   -----------------------
+   -- Lemma_Round_Intro --
+   -----------------------
+
+   procedure Lemma_Round_Intro
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context)
+   is null;
+
+   ----------------------
+   -- Lemma_Round_Sels --
+   ----------------------
+
+   procedure Lemma_Round_Sels
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context)
+   is null;
+
+   ----------------------
+   -- Lemma_Round_Elim --
+   ----------------------
+
+   procedure Lemma_Round_Elim
+     (Rd : Sh_Round_Rec; R : Sh_Round; Prev, Next : Sh_Table;
+      Count, N, First : Natural; Cx : CE.Context; I : Natural;
+      W : Byte_Bit)
+   is null;
+
+   ----------------------
+   -- Lemma_Date_Intro --
+   ----------------------
+
+   procedure Lemma_Date_Intro
+     (D : Date_Rec; S : Date_Site; Nw : Sh_Table; Cx : CE.Context)
+   is null;
+
+   -----------------------
+   -- Lemma_Dates_Intro --
+   -----------------------
+
+   procedure Lemma_Dates_Intro
+     (Sm : Shape_State; Cx : CE.Context; On : Boolean)
+   is null;
+
    --------------------
    -- Lemma_Place_At --
    --------------------
@@ -516,6 +632,22 @@ package body Catalogue_Mso is
    is
       pragma Annotate
         (GNATprove, Hide_Info, "Expression_Function_Body", Index_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Shift_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Bytes_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Leq_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Date_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Shape_Dates);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Am_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Rows_Ok);
+      pragma Annotate
+        (GNATprove, Hide_Info, "Expression_Function_Body", Now_Ok);
       package T is new Catalogue_Mso.Templates (E);
       package Gd renames T.Gd;
 
@@ -543,23 +675,17 @@ package body Catalogue_Mso is
       function Var (I : Natural) return Value is (CV.Var (I))
       with Post => CV.Valid (Var'Result);
 
-      --  The first byte of the MSO, in_ + 5 + 2 (mdoc_hash.h 196 to
-      --  200), and its count of bytes, kMaxMsoLen (mdoc_constants.h 39).
-      Mso_First : constant := CH.Public_Count + CH.W_Message + 8 * 7;
-      Mso_Count : constant :=
-        64 * CH.Max_Blocks - 9 - CH.Prefix_Length;
-
       --  The item's bytes, its 128 first ones.
       Item_First : constant := CH.Public_Count + CH.W_Item;
 
       --  The prefixes of format_element, 330 to 342: the CBOR head of a
       --  text of 17 bytes, then elementIdentifier; of 12, then
       --  elementValue.
-      Prefix_Id    : constant T.Byte_List :=
+      Prefix_Id    : constant Byte_List :=
         [16#71#, 16#65#, 16#6C#, 16#65#, 16#6D#, 16#65#, 16#6E#, 16#74#,
          16#49#, 16#64#, 16#65#, 16#6E#, 16#74#, 16#69#, 16#66#, 16#69#,
          16#65#, 16#72#];
-      Prefix_Value : constant T.Byte_List :=
+      Prefix_Value : constant Byte_List :=
         [16#6C#, 16#65#, 16#6C#, 16#65#, 16#6D#, 16#65#, 16#6E#, 16#74#,
          16#56#, 16#61#, 16#6C#, 16#75#, 16#65#];
 
@@ -695,7 +821,9 @@ package body Catalogue_Mso is
 
       --  Memcmp::leq, memcmp.h 48 to 54, of twenty bytes each, A from
       --  row Fa of Ta, B from row Fb of Tb: arrange, 57 to 64, puts the
-      --  last byte first. Then assert1.
+      --  last byte first. Then assert1. The records are Last_Leq's.
+      Last_Leq : Leq_Rec := No_Leq_Rec with Ghost => Proof_Only;
+
       procedure Assert_Leq
         (Ta : T.Byte_Table; Fa : Natural; Tb : T.Byte_Table; Fb : Natural)
       with Pre  =>
@@ -705,20 +833,29 @@ package body Catalogue_Mso is
                 and then Fa >= Ta'First and then Fa <= 4096
                 and then Fa + 19 <= Ta'Last
                 and then Fb >= Tb'First and then Fb <= 4096
-                and then Fb + 19 <= Tb'Last),
+                and then Fb + 19 <= Tb'Last
+                and then Fa + 19 <= Sh_Row'Last
+                and then Fb + 19 <= Sh_Row'Last),
            Post =>
              (Proof_Only =>
                 T.Ok (Cx, K) and then T.Wit (Cx, K)
-                and then T.Kept (E.St'Old))
+                and then T.Kept (E.St'Old)
+                and then
+                (if E.St = CE.Running then
+                   Leq_Ok (Last_Leq, T.To_Sh (Ta), Fa, T.To_Sh (Tb), Fb,
+                           Cx)))
       is
          Ra : T.Vector_Ptr := new CH.Bit_Vector'(0 .. 159 => CV.Zero_Value);
          Rb : T.Vector_Ptr := new CH.Bit_Vector'(0 .. 159 => CV.Zero_Value);
          R, N : Value;
+         Lr   : Leq_Rec := No_Leq_Rec with Ghost => Proof_Only;
       begin
          for I in 0 .. 19 loop
             for J in Byte_Bits'Range loop
                Ra (8 * (19 - I) + J) := Ta (Fa + I) (J);
                Rb (8 * (19 - I) + J) := Tb (Fb + I) (J);
+               Lemma_Same_Value_Refl (Ta (Fa + I) (J));
+               Lemma_Same_Value_Refl (Tb (Fb + I) (J));
                pragma Loop_Invariant
                  (Proof_Only =>
                     Ra /= null and then Ra'First = 0 and then Ra'Last = 159
@@ -726,6 +863,22 @@ package body Catalogue_Mso is
                     and then Rb'Last = 159
                     and then T.All_Valid (Ra.all)
                     and then T.All_Valid (Rb.all));
+               pragma Loop_Invariant
+                 (Proof_Only =>
+                    (for all I2 in 0 .. I - 1 =>
+                       (for all J2 in Byte_Bit =>
+                          CV.Same_Value
+                            (Ra (8 * (19 - I2) + J2), Ta (Fa + I2) (J2))
+                          and then
+                          CV.Same_Value
+                            (Rb (8 * (19 - I2) + J2), Tb (Fb + I2) (J2))))
+                    and then
+                    (for all J2 in 0 .. J =>
+                       CV.Same_Value
+                         (Ra (8 * (19 - I) + J2), Ta (Fa + I) (J2))
+                       and then
+                       CV.Same_Value
+                         (Rb (8 * (19 - I) + J2), Tb (Fb + I) (J2))));
             end loop;
             pragma Loop_Invariant
               (Proof_Only =>
@@ -734,10 +887,27 @@ package body Catalogue_Mso is
                  and then Rb'Last = 159
                  and then T.All_Valid (Ra.all)
                  and then T.All_Valid (Rb.all));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all I2 in 0 .. I =>
+                    (for all J2 in Byte_Bit =>
+                       CV.Same_Value
+                         (Ra (8 * (19 - I2) + J2), Ta (Fa + I2) (J2))
+                       and then
+                       CV.Same_Value
+                         (Rb (8 * (19 - I2) + J2), Tb (Fb + I2) (J2)))));
          end loop;
          T.Vlt (Cx, K, Rb.all, Ra.all, False, R);
+         Lr.Ra := Ra.all;
+         Lr.Rb := Rb.all;
+         Lr.Tb := T.Last_Wlt;
+         Lr.R := R;
          Gd.Lnot (Cx, K, R, N);
+         Lr.Ng := Gd.Last_Not;
+         Lr.N := N;
          Gd.Assert1 (Cx, K, N);
+         Lr.A1 := Gd.Last_A1;
+         Last_Leq := Lr;
          Free (Ra);
          Free (Rb);
       end Assert_Leq;
@@ -1169,23 +1339,76 @@ package body Catalogue_Mso is
       Index      : Len_Bits;
       Tags       : constant array (0 .. 2) of Natural :=
         [CH.W_E, W_Dpk_X, W_Dpk_Y];
+      --  The records of the dates and of now's bits, stored in Shape at
+      --  the end: Check_Index writes Shape.
+      Dts        : Date_Recs := [others => No_Date_Rec]
+      with Ghost => Proof_Only;
+      Nws        : Sh_Table := [others => [others => CV.Zero_Value]]
+      with Ghost => Proof_Only;
       --  The status after the five check_index.
       Ix_St      : CE.Status := E.St with Ghost => Proof_Only;
    begin
       for I in 0 .. 19 loop
          Now (I) := Byte_At (X_Now + 8 * I);
+         for W in Byte_Bit loop
+            Lemma_Same_Value_Refl (Now (I) (W));
+            pragma Loop_Invariant
+              (Proof_Only =>
+                 (for all W2 in 0 .. W =>
+                    CV.Same_Value
+                      (Now (I) (W2), CV.Var (X_Now + 8 * I + W2))));
+         end loop;
+         pragma Loop_Invariant
+           (Proof_Only =>
+              Now /= null and then Now'First = 0 and then Now'Last = 19
+              and then T.All_Valid (Now.all));
+         pragma Loop_Invariant
+           (Proof_Only =>
+              (for all I2 in 0 .. I =>
+                 (for all W2 in Byte_Bit =>
+                    CV.Same_Value
+                      (Now (I2) (W2), CV.Var (X_Now + 8 * I2 + W2)))));
       end loop;
+      Nws := T.To_Sh (Now.all);
+      pragma Assert
+        (Proof_Only =>
+           (for all I in 0 .. 19 =>
+              (for all W in Byte_Bit =>
+                 CV.Same_Value (Nws (I) (W), CV.Var (X_Now + 8 * I + W)))));
+      Lemma_Now_Intro (Nws);
 
       --  validFrom, 202 to 208.
       Index := Ind (CH.W_Valid_From);
       Check_Index (0, Index);
+      Dts (0).Am := Index;
+      Lemma_Same_Vars (Dts (0).Am, Index_Pos (0));
+      Lemma_Am_Intro (Dts (0).Am, 0);
       T.Shift (Cx, K, Index, 12 + 20, Mso_First, Mso_Count, Cb);
-      T.Assert_Bytes_At
-        (Cx, K, Cb.all, 0,
-         [16#69#, 16#76#, 16#61#, 16#6C#, 16#69#, 16#64#, 16#46#, 16#72#,
-          16#6F#, 16#6D#, 16#C0#, 16#74#]);
+      Dts (0).Sh := T.Last_Shift;
+      Dts (0).Cb := T.To_Sh (Cb.all);
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = CE.Running then
+              Shift_Ok (Dts (0).Sh, Dts (0).Am, Date_Count (0),
+                        Mso_Count, Mso_First, Cx)
+              and then
+              (for all I in 0 .. Date_Count (0) - 1 =>
+                 (for all W in Byte_Bit =>
+                    CV.Same_Value
+                      (Dts (0).Cb (I) (W),
+                       Dts (0).Sh.Sn (4) (I) (W))))));
+      if E.St = CE.Running then
+         Lemma_Rows_Intro
+           (Dts (0).Am, Dts (0).Sh, Dts (0).Cb, 0, Cx);
+      end if;
+      T.Assert_Bytes_At (Cx, K, Cb.all, 0, Valid_From_Key);
+      Dts (0).Ab := T.Last_Bytes;
       Assert_Leq (Cb.all, 12, Now.all, 0);
+      Dts (0).Lq := Last_Leq;
       Free (Cb);
+      if E.St = CE.Running then
+         Lemma_Date_Intro (Dts (0), 0, Nws, Cx);
+      end if;
 
       --  validUntil, 210 to 216.
       Index := Ind (W_Valid_Until);
@@ -1195,13 +1418,40 @@ package body Catalogue_Mso is
            (if E.St = CE.Running then
               Index_Ok (Shape.Ix (0), Index_Pos (0), CH.Shape, Cx)
               and then Index_Ok (Shape.Ix (1), Index_Pos (1), CH.Shape, Cx)));
+      Dts (1).Am := Index;
+      Lemma_Same_Vars (Dts (1).Am, Index_Pos (1));
+      Lemma_Am_Intro (Dts (1).Am, 1);
       T.Shift (Cx, K, Index, 13 + 20, Mso_First, Mso_Count, Cb);
-      T.Assert_Bytes_At
-        (Cx, K, Cb.all, 0,
-         [16#6A#, 16#76#, 16#61#, 16#6C#, 16#69#, 16#64#, 16#55#, 16#6E#,
-          16#74#, 16#69#, 16#6C#, 16#C0#, 16#74#]);
+      Dts (1).Sh := T.Last_Shift;
+      Dts (1).Cb := T.To_Sh (Cb.all);
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = CE.Running then
+              Shift_Ok (Dts (1).Sh, Dts (1).Am, Date_Count (1),
+                        Mso_Count, Mso_First, Cx)
+              and then
+              (for all I in 0 .. Date_Count (1) - 1 =>
+                 (for all W in Byte_Bit =>
+                    CV.Same_Value
+                      (Dts (1).Cb (I) (W),
+                       Dts (1).Sh.Sn (4) (I) (W))))));
+      if E.St = CE.Running then
+         Lemma_Rows_Intro
+           (Dts (1).Am, Dts (1).Sh, Dts (1).Cb, 1, Cx);
+      end if;
+      T.Assert_Bytes_At (Cx, K, Cb.all, 0, Valid_Until_Key);
+      Dts (1).Ab := T.Last_Bytes;
       Assert_Leq (Now.all, 0, Cb.all, 13);
+      Dts (1).Lq := Last_Leq;
       Free (Cb);
+      if E.St = CE.Running then
+         Lemma_Date_Intro (Dts (1), 1, Nws, Cx);
+      end if;
+      pragma Assert
+        (Proof_Only =>
+           (if E.St = CE.Running then
+              Date_Ok (Dts (0), 0, Nws, Cx)
+              and then Date_Ok (Dts (1), 1, Nws, Cx)));
 
       --  deviceKeyInfo, 218 to 227.
       Index := Ind (W_Device_Key);
@@ -1246,9 +1496,14 @@ package body Catalogue_Mso is
       Index := Ind (CH.W_Digest_Index);
       Check_Index (4, Index);
       Ix_St := E.St;
+      Shape.Dt := Dts;
+      Shape.Nw := Nws;
+      Lemma_Dates_Intro (Shape, Cx, Ix_St = CE.Running);
       pragma Assert
         (Proof_Only =>
-           (if Ix_St = CE.Running then Shape_Index (Shape, CH.Shape, Cx)));
+           (if Ix_St = CE.Running then
+              Shape_Index (Shape, CH.Shape, Cx)
+              and then Shape_Dates (Shape, Cx)));
       T.Shift (Cx, K, Index, 2 + 32, Mso_First, Mso_Count, Cb);
       T.Assert_Bytes_At (Cx, K, Cb.all, 0, [16#58#, 16#20#]);
       for J in 0 .. 255 loop
